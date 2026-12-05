@@ -7,7 +7,7 @@ import {
 } from "@/entities/note";
 import { alignParagraphSelection, selectionAlignment, type ParagraphAlignmentHandler } from "@/features/align-text";
 import type { TranslationKey } from "@/shared/lib/i18n";
-import { noteLinkAtCaret, useNoteLinkSuggestions } from "@/features/suggest-note-link";
+import { useNoteLinkSuggestions } from "@/features/suggest-note-link";
 import { layoutTextFlow, type TextFlowLayout } from "../../lib/text-flow-layout";
 import { layoutFormattedText } from "../../lib/formatted-text-layout";
 import { EMPTY_CHARACTER, syncEditableTextDom } from "../../lib/editable-text-dom";
@@ -23,9 +23,12 @@ import { expandDeletionRange, touchesProtectedTable as selectionTouchesProtected
 import { readNoteClipboardEvent } from "./clipboard";
 import { prepareTextFormatting } from "./text-formatting";
 import { toggleMarkdownTask } from "./task-toggle";
+import {
+	consumeBracketDeletion, decideBracketKey, detectBracketDeletion, unwrapLinkBrackets,
+} from "./link-brackets";
+import { targetEmptyLineOffset } from "./empty-line-navigation";
 
 const IMAGE_TEXT_MARGIN = 15;
-const LINK_BRACKET_INTERVAL = 250;
 const HIGH_SURROGATE = /[\uD800-\uDBFF]/;
 type CaretPlacement = (clientX: number, clientY: number) => boolean;
 type CaretGeometry = { left: number; top: number; height: number };
@@ -982,17 +985,8 @@ export const useNoteTextNodeController = (props: NoteTextNodeProps) => {
 		if (!root || !selection?.focusNode || !selection.anchorNode || !root.contains(selection.focusNode) ||
 			(!selection.isCollapsed && !event.shiftKey)) return false;
 		const offset = getOffsetBeforeNode(root, selection.focusNode, selection.focusOffset);
-		const starts = paragraphStarts(draft());
-		const paragraph = paragraphIndexAt(starts, offset);
-		const end = starts[paragraph + 1] === undefined ? draft().length : starts[paragraph + 1]! - 1;
-		if (draft().slice(starts[paragraph], end).length) return false;
-		const previous = event.key === "ArrowUp";
-		const target = previous ? paragraph - 1 : paragraph + 1;
-		if (target < 0 || target >= starts.length) return false;
-		const nextOffset = previous ? starts[paragraph]! - 1 : starts[target]!;
-		const table = layout().fragments.find((fragment) => fragment.format?.block.kind === "table" &&
-			nextOffset >= fragment.start && nextOffset < fragment.end);
-		if (table && !layout().fragments.some((fragment) => fragment.beforeTable && fragment.start === nextOffset)) return false;
+		const nextOffset = targetEmptyLineOffset(draft(), offset, event.key === "ArrowUp", layout().fragments);
+		if (nextOffset === undefined) return false;
 		const position = findTextPosition(root, nextOffset);
 		if (!position) return false;
 		event.preventDefault();
@@ -1024,29 +1018,21 @@ export const useNoteTextNodeController = (props: NoteTextNodeProps) => {
 			pendingBracketDeletion = undefined;
 			const range = selectionOffsets();
 			const text = draft();
-			if (range.start === range.end && previous?.key === event.key && previous.offset === range.start && previous.text === text) {
+			const consumed = consumeBracketDeletion(text, range, event.key, previous);
+			if (consumed) {
 				event.preventDefault();
-				replaceSelection(text.slice(previous.start + 1, previous.close), { start: previous.start, end: previous.close + 2 }, 0);
+				replaceSelection(consumed.replacement, consumed.range, consumed.caret);
 				return;
 			}
-			if (range.end - range.start === 2 && text.slice(range.start, range.end) === "[[") {
-				const context = noteLinkAtCaret(text, range.end);
-				if (context?.start === range.start) {
-					event.preventDefault();
-					replaceSelection(text.slice(range.end, context.end - 2), { start: range.start, end: context.end }, 0);
-					return;
-				}
+			const unwrapped = unwrapLinkBrackets(text, range);
+			if (unwrapped) {
+				event.preventDefault();
+				replaceSelection(unwrapped.replacement, unwrapped.range, unwrapped.caret);
+				return;
 			}
 			if (range.start === range.end) {
-				const backward = event.key === "Backspace";
-				const context = noteLinkAtCaret(text, backward ? range.start : range.start + 2);
-				if (context?.start === (backward ? range.start - 2 : range.start)) {
-					const removed = backward ? range.start - 1 : range.start;
-					pendingBracketDeletion = {
-						key: event.key, offset: removed, start: context.start, close: context.end - 3,
-						text: text.slice(0, removed) + text.slice(removed + 1)
-					};
-				}
+				const detected = detectBracketDeletion(text, range, event.key);
+				if (detected) pendingBracketDeletion = detected;
 			}
 		}
 		if (props.editable && !props.locked && event.key === "[" && !event.metaKey && (!event.ctrlKey || event.altKey || event.getModifierState("AltGraph"))) {
@@ -1054,25 +1040,14 @@ export const useNoteTextNodeController = (props: NoteTextNodeProps) => {
 			lastOpeningBracket = undefined;
 			if (event.repeat) return;
 			const range = selectionOffsets();
-			const elapsed = previous ? event.timeStamp - previous.time : Infinity;
-			const wrappingSelection = previous?.selectedText !== undefined && previous.expectedText === draft();
-			if (range.start === range.end && previous?.offset === range.start &&
-				(wrappingSelection || (elapsed >= 0 && elapsed <= LINK_BRACKET_INTERVAL)) && draft()[range.start - 1] === "[") {
+			const decision = decideBracketKey(draft(), range, previous, event.timeStamp, props.element().paragraphAlignments?.slice());
+			if (decision.kind === "wrap") {
 				event.preventDefault();
 				pendingHistoryKind = "insertText";
-				const body = wrappingSelection ? previous.selectedText! : "";
-				const closing = !wrappingSelection && draft().slice(range.start, range.start + 2) === "]]" ? "" : "]]";
-				replaceSelection(`[${body}${closing}`, range, 1 + body.length, wrappingSelection ? previous.paragraphAlignments : undefined);
+				replaceSelection(`[${decision.body}${decision.closing}`, range, decision.caret, decision.paragraphAlignments);
 				return;
 			}
-			lastOpeningBracket = {
-				time: event.timeStamp, offset: range.start + 1,
-				...(range.end > range.start ? {
-					selectedText: draft().slice(range.start, range.end),
-					expectedText: draft().slice(0, range.start) + "[" + draft().slice(range.end),
-					paragraphAlignments: props.element().paragraphAlignments?.slice(),
-				} : {}),
-			};
+			lastOpeningBracket = decision.state;
 			return;
 		}
 		if (props.editable && linkSuggestions.handleKeyDown(event)) return;
