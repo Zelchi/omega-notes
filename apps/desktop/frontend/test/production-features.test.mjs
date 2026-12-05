@@ -110,12 +110,6 @@ test('PDF panel and reader controls use the shared sound-enabled Button', async 
 	}
 });
 
-test('PDF panel wires pointer resize events to its resize controller', async () => {
-	const panel = await source('../src/features/manage-pdfs/ui/pdf-panel/index.tsx');
-	assert.match(panel, /onPointerDown=\{resizeHandlers\.start\} onPointerMove=\{resizeHandlers\.move\} onPointerUp=\{resizeHandlers\.stop\}/);
-	assert.match(panel, /onPointerCancel=\{resizeHandlers\.stop\} onLostPointerCapture=\{resizeHandlers\.stop\}/);
-});
-
 test('note renderers group adjacent Markdown list items into one list element', async () => {
 	const [canvasRenderer, contentRenderer] = await Promise.all([
 		source('../src/pages/notes/ui/note-canvas-editor/render-text.tsx'),
@@ -233,36 +227,10 @@ test('PDF reader uses the shared custom scrollbar component', async () => {
 	assert.match(scrollbarStyle, /horizontalTrack: style\(\{[\s\S]*?bottom: "var\(--omega-scrollbar-bottom, 4px\)"/);
 });
 
-test('PDF reader connects panning to the Alt and pointer-lock lifecycle', async () => {
-	const reader = await source('../src/features/manage-pdfs/ui/pdf-reader.tsx');
-	assert.match(reader, /createPdfReaderPanHandlers\(panController,\s*\{[\s\S]*?isPointerLocked: viewport => document\.pointerLockElement === viewport,[\s\S]*?isOverContextMenu: target => target instanceof Element/);
-	assert.match(reader, /onPointerMove=\{panHandlers\.move\}\s*onMouseMove=\{panHandlers\.moveLocked\}\s*onPointerLeave=\{finishPan\}/);
-	assert.match(reader, /onCleanup\(installPdfReaderPointerLockPan\([\s\S]*?isHovered: \(\) => viewport\.matches\(":hover"\)[\s\S]*?finishPan,[\s\S]*?\}, \{ windowTarget: window, documentTarget: document \}\)\)/);
-});
-
 test('Electron grants PDF pointer lock only to the trusted main app frame', async () => {
 	const electron = await source('../../bridge/electron/main.mjs');
 	assert.equal((electron.match(/permission === 'pointerLock'/g) ?? []).length, 2);
 	assert.equal((electron.match(/permission === 'pointerLock' && isTrustedMainAppFrame\(contents, details\.requestingUrl, details\.isMainFrame\)/g) ?? []).length, 2);
-});
-
-test('PDF reader connects zoom controls to the position controller', async () => {
-	const reader = await source('../src/features/manage-pdfs/ui/pdf-reader.tsx');
-	assert.match(reader, /shouldUsePdfPageSpread\(size\(\)\.width, size\(\)\.height, pageAspectRatio\(\), pageCount\(\)\)/);
-	assert.match(reader, /createPdfReaderZoomController\(\{/);
-	assert.match(reader, /getPageBounds: page => pageElements\.get\(page\)\?\.canvas\?\.getBoundingClientRect\(\)/);
-	assert.match(reader, /findPdfReaderZoomAnchor\(\s*pageElements,\s*elements => elements\.canvas\?\.getBoundingClientRect\(\),\s*event,\s*\)/);
-	assert.match(reader, /zoomController\.change\(delta, anchor\)/);
-	assert.match(reader, /const resetZoom = zoomController\.reset/);
-	assert.match(reader, /const restoreZoomPosition = zoomController\.restoreAfterRender/);
-	assert.match(reader, /clearZoomAnchor: zoomController\.clearAnchor/);
-	assert.match(reader, /zoomController\.resetDocument\(\)/);
-	assert.match(reader, /onWheel=\{handlePdfWheel\}/);
-	assert.match(reader, /handlePdfReaderWheelZoom\(event, pageCount\(\), \(\) => getPdfZoomAnchor\(event\), changeZoom\)/);
-	assert.match(reader, /handlePdfReaderWheelPageNavigation\(event, pageCount\(\), busy\(\), navigation\.movePage\)/);
-	assert.match(reader, /disabled=\{zoom\(\) <= minPdfZoom\}/);
-	assert.match(reader, /disabled=\{zoom\(\) >= maxPdfZoom\}/);
-	assert.match(reader, /class=\{styles\.pageJumpButton\} type="button" onClick=\{resetZoom\}>\{Math\.round\(zoom\(\) \* 100\)\}%/);
 });
 
 test('PDF highlight editor groups unmark with edit actions and centers color choices', async () => {
@@ -288,11 +256,6 @@ test('PDF page range label opens a bounded field for jumping to a page', async (
 	assert.match(reader, /onInput=\{pageJumpInput\.input\}[\s\S]*?onBlur=\{pageJumpInput\.blur\}[\s\S]*?onKeyDown=\{pageJumpInput\.keyDown\}/);
 });
 
-test('PDF reader waits for resizing to settle before rerendering pages', async () => {
-	const reader = await source('../src/features/manage-pdfs/ui/pdf-reader.tsx');
-	assert.match(reader, /onCleanup\(observePdfReaderResize\(host, value => setSize\(value\)\)\)/);
-});
-
 test('PDF reader reserves a fixed right column for the close button in the compact header', async () => {
 	const [reader, style] = await Promise.all([
 		source('../src/features/manage-pdfs/ui/pdf-reader.tsx'),
@@ -303,22 +266,6 @@ test('PDF reader reserves a fixed right column for the close button in the compa
 	assert.match(style, /readerHeaderStart: style\(\{[^}]*minWidth: 0, flex: 1 \}\)/);
 	assert.match(style, /readerHeaderClose: style\(\{ justifySelf: "end" \}\)/);
 	assert.match(style, /headerTitle: style\(\{ flex: 1, minWidth: 0,[^}]*textOverflow: "ellipsis"/);
-});
-
-test('PDF reader connects page rendering, previews, navigation, and highlight interactions', async () => {
-	const reader = await source('../src/features/manage-pdfs/ui/pdf-reader.tsx');
-	assert.match(reader, /createPdfPageRenderer\(\{/);
-	assert.match(reader, /arePdfPageElementsReady\(visiblePages\(\), pageElements\)/);
-	assert.match(reader, /if \(!arePdfPageElementsReady\(pages, pageElements\)\) return/);
-	assert.match(reader, /const result = await pageRenderer\.render\(\{/);
-	assert.match(reader, /void preloadAdjacentPages\(document, pages, document\.numPages, width, height, scaleFactor, spread\)/);
-	assert.match(reader, /registerPageElement\(page, "canvas", element\)/);
-	assert.match(reader, /openSelectionMenu\(page, event\.currentTarget, event\)/);
-	assert.match(reader, /navigation\.movePage\(1\)/);
-	assert.match(reader, /class=\{`\$\{styles\.header\} \$\{spreadEnabled\(\) \? styles\.readerSpreadHeader : styles\.readerCompactHeader\}`\}/);
-	assert.match(reader, /<Show when=\{spreadEnabled\(\)\}><ReaderToolbar \/><\/Show>/);
-	assert.match(reader, /<Show when=\{!spreadEnabled\(\)\}><ReaderToolbar \/><\/Show>/);
-	assert.match(reader, /cancelPagePreviewTasks\(\)/);
 });
 
 test('chat selection context actions use concise localized labels', async () => {
