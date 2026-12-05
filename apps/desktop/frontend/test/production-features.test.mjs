@@ -222,7 +222,7 @@ test('PDF reader uses the shared custom scrollbar component', async () => {
 	assert.match(reader, /const scroll = useCustomScrollArea\(\)/);
 	assert.match(reader, /class=\{styles\.readerSurface\} ref=\{element => \{ host = element; scroll\.setViewport\(element\); \}\} data-omega-scroll-viewport=""/);
 	assert.match(reader, /<CustomScrollbars scroll=\{scroll\} \/>/);
-	assert.match(style, /readerScrollRoot: style\(\{[^}]*overflow: "hidden"[^}]*vars: \{ "--omega-scrollbar-right": "0px", "--omega-scrollbar-bottom": "0px" \}/);
+	assert.match(style, /readerScrollRoot: style\(\{[^}]*overflow: "hidden"[^}]*vars: \{ "--omega-scrollbar-right": "0px", "--omega-scrollbar-bottom": "0px", "--omega-scrollbar-horizontal-left": "11px", "--omega-scrollbar-horizontal-right": "7px", "--omega-scrollbar-vertical-bottom": "7px" \}/);
 	assert.match(style, /readerSurface: style\(\{ position: "relative", display: "block", width: "100%", height: "100%", overflow: "auto", overscrollBehavior: "contain" \}\)/);
 	assert.doesNotMatch(style, /::-webkit-scrollbar/);
 	assert.match(scrollbarStyle, /horizontalTrack: style\(\{[\s\S]*?bottom: "var\(--omega-scrollbar-bottom, 4px\)"/);
