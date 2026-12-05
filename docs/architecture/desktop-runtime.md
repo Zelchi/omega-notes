@@ -63,3 +63,23 @@ O workflow de release só publica após validação gráfica explicitamente habi
 `yarn dev:desktop` e `yarn build:desktop` selecionam o host pelo sistema: Electron no Linux e Tauri no Windows. Há comandos explícitos `dev:desktop:electron`, `build:desktop:electron`, `dev:desktop:tauri` e `build:desktop:tauri` para cada host.
 
 O renderer usa a mesma saída Vite. O build Tauri define `VITE_DESKTOP_RUNTIME=tauri` e ativa o adapter Tauri antes do bootstrap SolidJS. A API pública da interface permanece comum.
+
+## Paridade de integrações nativas
+
+Inventário de 05/12/2026. "Contrato comum" é o teste que roda em qualquer host; as colunas Electron/Linux e Windows/Tauri indicam onde a integração é verificada. Lacunas ficam explícitas.
+
+| Integração | Contrato comum | Electron/Linux | Windows/Tauri |
+| --- | --- | --- | --- |
+| Comandos RPC (90) | `desktop-command-contract.test.mjs` confere allowlist, `dispatch.rs`, consumidores e rota Tauri | allowlist em `bridge/electron/backend-commands.json` aplicada em `main.mjs` | `desktop-tauri.ts` encaminha sem tradução |
+| Canais e streams | `desktop-channel-contract.test.mjs` (eventos tardios, saída por exit/erro) | IPC `omega:channel` | encaminhamento Tauri |
+| Imagem de nota | `note-image-url.test.mjs` cobre os dois formatos de URL | `bridge/electron/test/image-protocol.test.mjs` | origem `omega-image.localhost` no CSP |
+| Mídia e stream | `media-import`, `media-catalog`, `note-media-playback` | backend `media/stream.rs` (testes Rust) | mesmo backend; CSP `media-src` |
+| Clipboard | `note-clipboard.test.mjs` | permission handler restrito ao frame confiável em `main.mjs` | webview; sem permissão dedicada no capability |
+| Pointer lock | `pdf-pointer-lock-pan.test.mjs` | permission handler restrito em `main.mjs` | sem verificação de concessão por host |
+| Updater | `desktop-release.test.mjs` (manifesto e aliases) | `bridge/electron/test/updater-install.test.mjs` | plugin updater e `.exe.sig` |
+| Tray | — | `bridge/electron/test/tray-menu.test.mjs` | `cargo test` do host no `quality.yml` |
+| Janela e controles | `window-controls`, `window-axis`, `window-visibility` | `main.mjs` (frameless, min/max) | capabilities `core:window:*` |
+| Single instance | — | `requestSingleInstanceLock` em `main.mjs` | `tauri-plugin-single-instance`; sem teste por host |
+| Diálogos | `pdfs.test.mjs` exercita `dialog_open`/`dialog_confirm` com bridge simulada | `main.mjs` | `dialog:default` |
+
+O contrato de comandos é o único teste que cruza os três lados (frontend, Electron e Tauri) de forma automatizada. As demais integrações dependem de verificação por host. Duas lacunas ficaram explícitas: pointer lock e single instance não possuem verificação de concessão por host; hoje dependem de revisão.
