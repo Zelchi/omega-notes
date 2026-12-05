@@ -58,6 +58,14 @@ Windows usa o plugin updater do Tauri. A instalação inicial e as atualizaçõe
 
 O workflow de release só publica após validação gráfica explicitamente habilitada. Builds locais não publicam nem enviam pacotes.
 
+### CSP em desenvolvimento e produção
+
+A CSP é injetada no documento apenas no build, pelo plugin em `apps/desktop/frontend/vite.config.ts` (`transformIndexHtml`). O `index.html` de origem não tem CSP; em desenvolvimento a proteção fica a cargo do host (Electron/Tauri) e do servidor Vite. Uma CSP de desenvolvimento precisaria aceitar o HMR do Vite (websocket e módulos), por isso não usa a mesma diretiva de produção. Decisão: manter a CSP apenas em produção e registrar a diferença aqui; introduzir CSP de desenvolvimento só com uma diretiva testada contra HMR.
+
+### Limites da ponte Electron
+
+`apps/desktop/bridge/electron/backend.mjs` limita cada mensagem a 256 MiB e cada requisição a 15 minutos. Os maiores payloads legítimos hoje são documentos de nota (texto e, em formatos legados, `dataUrl` de mídia) e respostas longas de IA; streams (`stream_note_summaries`, `read_studies`, terminal) trafegam por canais, não em uma única resposta. Decisão: manter 256 MiB como teto de segurança contra mensagem corrompida e 15 min para operações longas de IA; revisitar se algum comando passar a devolver documentos com mídia embutida em uma única resposta.
+
 ## Desenvolvimento e builds
 
 `yarn dev:desktop` e `yarn build:desktop` selecionam o host pelo sistema: Electron no Linux e Tauri no Windows. Há comandos explícitos `dev:desktop:electron`, `build:desktop:electron`, `dev:desktop:tauri` e `build:desktop:tauri` para cada host.
@@ -83,3 +91,12 @@ Inventário de 05/12/2026. "Contrato comum" é o teste que roda em qualquer host
 | Diálogos | `pdfs.test.mjs` exercita `dialog_open`/`dialog_confirm` com bridge simulada | `main.mjs` | `dialog:default` |
 
 O contrato de comandos é o único teste que cruza os três lados (frontend, Electron e Tauri) de forma automatizada. As demais integrações dependem de verificação por host. Duas lacunas ficaram explícitas: pointer lock e single instance não possuem verificação de concessão por host; hoje dependem de revisão.
+
+## Validação manual por host
+
+Itens que não podem ser verificados automaticamente no Linux e precisam de confirmação em uma máquina Windows com o host Tauri:
+
+- **Pointer lock:** entrar no leitor de PDF, pressionar `Alt` e arrastar; o cursor deve ser capturado e liberado ao soltar `Alt`. No Electron isso é coberto pelos testes de permissão em `main.mjs`; no Tauri a concessão é do webview.
+- **Single instance:** iniciar o app duas vezes; a segunda instância deve apenas focar a janela existente. No Electron e no plugin Tauri o contrato está coberto por `production-features.test.mjs`; falta a confirmação de comportamento no Windows.
+
+Incluir estes dois itens na conferência de uma release Windows.
