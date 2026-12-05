@@ -50,7 +50,7 @@ test('Kanban cards open their edit modal and show priority, title, and date with
 		source('../src/features/manage-kanban/ui/kanban-panel/style.css.ts'),
 	]);
 	assert.match(panel, /onClick=\{\(\) => \{[\s\S]*?openDetails\(item\);\s*\}\}/);
-	assert.match(panel, /<div class=\{styles\.cardTop\}>[\s\S]*?kanbanPriorityLabels\[item\.priority\][\s\S]*?<div class=\{styles\.cardTitle\}>\{item\.title\}<\/div>[\s\S]*?getDaysUntilDueDate\(dueDate\(\)\)[\s\S]*?\{daysUntilDueDate\}/);
+	assert.match(panel, /<div class=\{styles\.cardTop\}>[\s\S]*?kanbanPriorityLabels\[item\.priority\][\s\S]*?<div class=\{styles\.cardTitle\}>\{item\.title\}<\/div>[\s\S]*?daysUntilDueDate\(dueDate\(\)\)[\s\S]*?\{daysUntil\}/);
 	assert.doesNotMatch(panel, /formatDueDate|<Icon name="calendar"/);
 	assert.match(panel, /onClick=\{\(\) => \{ deleteCard\(item\(\)\); closeDetails\(\); \}\}/);
 	assert.doesNotMatch(panel, /styles\.cardActions|styles\.cardAction/);
