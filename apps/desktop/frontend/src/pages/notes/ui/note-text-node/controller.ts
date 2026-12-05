@@ -27,6 +27,7 @@ import {
 	consumeBracketDeletion, decideBracketKey, detectBracketDeletion, unwrapLinkBrackets,
 } from "./link-brackets";
 import { targetEmptyLineOffset } from "./empty-line-navigation";
+import { tableBlockRange, tableDeleteRange, tableExitTarget } from "./table-editing";
 
 const IMAGE_TEXT_MARGIN = 15;
 const HIGH_SURROGATE = /[\uD800-\uDBFF]/;
@@ -1233,40 +1234,35 @@ export const useNoteTextNodeController = (props: NoteTextNodeProps) => {
 
 	const updateTable = (block: TableBlock, replacement: string, kind = "table-structure"): void => {
 		if (!props.editable || props.locked) return;
-		const starts = paragraphStarts(draft());
-		const start = starts[block.sourceLine];
-		if (start === undefined || draft().slice(start, start + block.text.length) !== block.text) return;
-		const end = start + block.text.length;
-		pendingHistory = captureHistory({ start, end: start });
+		const range = tableBlockRange(draft(), block);
+		if (!range) return;
+		pendingHistory = captureHistory({ start: range.start, end: range.start });
 		pendingHistoryKind = kind;
-		emitText(draft().slice(0, start) + replacement + draft().slice(end), undefined, { start, end, length: replacement.length }, { start, end: start });
+		emitText(draft().slice(0, range.start) + replacement + draft().slice(range.end), undefined,
+			{ start: range.start, end: range.end, length: replacement.length }, { start: range.start, end: range.start });
 	};
 	const deleteTable = (block: TableBlock): void => {
 		if (!props.editable || props.locked) return;
-		const start = paragraphStarts(draft())[block.sourceLine];
-		if (start === undefined || draft().slice(start, start + block.text.length) !== block.text) return;
-		const end = start + block.text.length + Number(draft()[start + block.text.length] === "\n");
+		const range = tableDeleteRange(draft(), block);
+		if (!range) return;
 		if (document.activeElement instanceof HTMLTextAreaElement) document.activeElement.blur();
-		pendingHistory = captureHistory({ start, end: start });
+		pendingHistory = captureHistory({ start: range.start, end: range.start });
 		pendingHistoryKind = "table-delete";
-		emitText(draft().slice(0, start) + draft().slice(end), start, { start, end, length: 0 });
+		emitText(draft().slice(0, range.start) + draft().slice(range.end), range.start, { start: range.start, end: range.end, length: 0 });
 	};
 
 	const exitTable = (block: TableBlock, after: boolean): void => {
-		const start = paragraphStarts(draft())[block.sourceLine] ?? 0;
-		let offset = after ? start + block.text.length : Math.max(0, start - 1);
-		if (!after && start === 0) {
+		const target = tableExitTarget(draft(), block, after);
+		if (target.prependNewline) {
 			pendingHistory = captureHistory();
 			emitText("\n" + draft(), undefined);
 		}
-		if (after && draft()[offset] === "\n") offset++;
-		else if (after) {
+		if (target.appendNewline) {
 			pendingHistory = captureHistory();
 			emitText(draft() + "\n", undefined);
-			offset++;
 		}
 		const root = contentRoot();
-		const position = root && findTextPosition(root, offset);
+		const position = root && findTextPosition(root, target.offset);
 		if (root && position) {
 			root.focus({ preventScroll: true });
 			getSelection()?.collapse(position.node, position.offset);
