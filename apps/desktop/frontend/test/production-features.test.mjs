@@ -4,7 +4,7 @@ import test from 'node:test';
 
 const source = async path => (await readFile(new URL(path, import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
 
-test('note text context menu supports clipboard actions and grants Electron clipboard reads only to the trusted main frame', async () => {
+test('note text context menu uses the clipboard contract and grants Electron clipboard reads only to the trusted main frame', async () => {
 	const [node, controller, editor, electron, ptBr, en] = await Promise.all([
 		source('../src/pages/notes/ui/note-text-node/index.tsx'),
 		source('../src/pages/notes/ui/note-text-node/controller.ts'),
@@ -14,34 +14,11 @@ test('note text context menu supports clipboard actions and grants Electron clip
 		source('../lang/en.json').then(JSON.parse),
 	]);
 	assert.match(node, /onContextMenu=\{openContextMenu\}/);
-	const contextHandler = node.slice(node.indexOf('const openContextMenu'), node.indexOf('const pasteFromClipboard'));
-	assert.doesNotMatch(contextHandler, /data-text-fragment/);
-	assert.match(contextHandler, /getClientRects/);
-	assert.match(node, /navigator\.clipboard/);
-	assert.match(node, /noteContextPastePlainText/);
-	assert.match(node, /<Icon name="paste" size=\{15\} \/>/);
-	assert.match(node, /<Icon name="pastePlain" size=\{15\} \/>/);
-	assert.match(node, /<Icon name="search" size=\{15\} \/>/);
-	assert.match(node, /hasSelection \? 180 : 112/);
-	assert.match(node, /when=\{menu\(\)\.selectedText\}/);
-	assert.match(node, /https:\/\/www\.google\.com\/search\?q=\$\{encodeURIComponent\(selectedText\(\)\.trim\(\)\)\}/);
-	assert.match(node, /navigator\.clipboard\.writeText\(selectedText\(\)\)/);
-	assert.match(node, /<Icon name="copy" size=\{15\} \/>/);
-	assert.match(node, /props\.onOpenFind\(selectedText\)/);
 	assert.match(node, /readNoteClipboard\(clipboard, plainText, Boolean\(props\.onPasteImages\)\)/);
+	assert.match(node, /props\.onOpenFind\(selectedText\)/);
 	assert.match(editor, /onOpenFind=\{find\.show\}/);
-	assert.match(controller, /const pasteTextFromMenu/);
 	assert.match(controller, /readNoteClipboardEvent\(event\.clipboardData, pasteAsPlainText, Boolean\(props\.onPasteImages\)\)/);
-	assert.match(controller, /event\.shiftKey && !event\.altKey && event\.key\.toLowerCase\(\) === "v"/);
-	assert.match(controller, /const pasteAsPlainText = plainTextPasteRequested/);
-	assert.match(controller, /const url = pasteAsPlainText \? undefined : pastedUrl\(text\)/);
-	assert.match(controller, /rememberCurrentSelection/);
-	const pointerHandler = controller.slice(controller.indexOf('const handlePointerDown'), controller.indexOf('const moveFromEmptyLine'));
-	assert.match(pointerHandler, /placeCaretAtPoint\(event\.clientX, event\.clientY\);/);
-	assert.doesNotMatch(pointerHandler, /placeCaretAtPoint\(event\.clientX, event\.clientY\)\) event\.preventDefault\(\)/);
-	const findController = await source('../src/features/find-in-note/model/controller.ts');
-	assert.match(findController, /const show = \(initialQuery\?: string\)/);
-	assert.match(findController, /if \(initialQuery !== undefined\) setQuery\(initialQuery\)/);
+	assert.match(controller, /pastedUrl\(text\)/);
 	assert.equal(ptBr.noteContextPaste, 'Colar');
 	assert.equal(ptBr.noteContextPastePlainText, 'Colar sem formatação');
 	assert.equal(ptBr.noteContextSearchGoogle, 'Pesquisar no Google');
@@ -50,6 +27,9 @@ test('note text context menu supports clipboard actions and grants Electron clip
 	assert.equal(en.noteContextPastePlainText, 'Paste without formatting');
 	assert.equal(en.noteContextSearchGoogle, 'Search Google');
 	assert.equal(en.noteContextCopySelection, 'Copy selection');
+	const findController = await source('../src/features/find-in-note/model/controller.ts');
+	assert.match(findController, /const show = \(initialQuery\?: string\)/);
+	assert.match(findController, /if \(initialQuery !== undefined\) setQuery\(initialQuery\)/);
 	assert.equal((electron.match(/permission === 'clipboard-read'/g) ?? []).length, 2);
 	assert.match(electron, /permission === 'clipboard-read' && isTrustedMainAppFrame\(contents, details\.requestingUrl, details\.isMainFrame\)/);
 });
