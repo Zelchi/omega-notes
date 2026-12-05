@@ -28,8 +28,8 @@ import {
 } from "./link-brackets";
 import { targetEmptyLineOffset } from "./empty-line-navigation";
 import { tableBlockRange, tableDeleteRange, tableExitTarget } from "./table-editing";
+import { hitsImageMargin, IMAGE_TEXT_MARGIN } from "./image-adjacency";
 
-const IMAGE_TEXT_MARGIN = 15;
 const HIGH_SURROGATE = /[\uD800-\uDBFF]/;
 type CaretPlacement = (clientX: number, clientY: number) => boolean;
 type CaretGeometry = { left: number; top: number; height: number };
@@ -952,17 +952,8 @@ export const useNoteTextNodeController = (props: NoteTextNodeProps) => {
 			const bounds = textSurface.getBoundingClientRect();
 			const pageX = event.clientX - bounds.left;
 			const pageY = event.clientY - bounds.top;
-			const hitsImageMargin = props
-				.wraps()
-				.some(
-					(image) =>
-						pageX >= image.x - IMAGE_TEXT_MARGIN &&
-						pageX <= image.x + image.width + IMAGE_TEXT_MARGIN &&
-						pageY >= image.y - IMAGE_TEXT_MARGIN &&
-						pageY <= image.y + image.height + IMAGE_TEXT_MARGIN,
-				);
 
-			if (hitsImageMargin) {
+			if (hitsImageMargin(props.wraps(), pageX, pageY)) {
 				event.preventDefault();
 				return;
 			}
