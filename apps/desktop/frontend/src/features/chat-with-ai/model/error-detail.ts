@@ -1,3 +1,5 @@
+import type { TranslationKey } from "@/shared/lib/i18n";
+
 /** Erros dos provedores são mensagens temporárias da interface, nunca parte das conversas salvas. */
 export const formatAiErrorDetail = (detail?: string): string => {
     if (!detail) return "";
@@ -39,4 +41,20 @@ export const readAiFailure = (failure: unknown): AiRequestError => {
             return new AiRequestError(value.code, typeof value.detail === "string" ? value.detail : undefined);
     } catch { /* Códigos simples do provedor já são mensagens de erro válidas. */ }
     return new AiRequestError(message);
+};
+
+export const describeAiFailure = (
+    failure: unknown,
+    t: (key: TranslationKey) => string,
+    provider: { errorKey: (code: string) => TranslationKey },
+): string => {
+    const { message: code, detail } = readAiFailure(failure);
+    const message = t(code === "AI_SAVE_FAILED"
+        ? "saveFailed"
+        : code === "AI_STORAGE_FAILED"
+            ? "aiHistorySaveFailed"
+            : code === "AI_HISTORY_READ_FAILED"
+                ? "aiHistoryReadFailed"
+                : provider.errorKey(code));
+    return [message, detail].filter(Boolean).join(" ");
 };

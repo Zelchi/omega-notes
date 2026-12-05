@@ -8,12 +8,13 @@ import type { AiEvent, AiModel, AiNoteContext, AiProviderId, AiStatus, StoredCha
 import { aiProviders, getAiProvider } from "../api/providers";
 import { readInstalledAiProviders, type InstalledAiProviders } from "../api/providers.repository";
 import { MAX_CHAT_MESSAGES } from "@/entities/ai";
-import { AiRequestError, readAiFailure, formatAiErrorDetail } from "./error-detail";
+import { AiRequestError, describeAiFailure, readAiFailure, formatAiErrorDetail } from "./error-detail";
+import { collectReferenceTitles } from "./reference-titles";
 import { subscribeLinkRequests, completeLinkRequest, type LinkRequest } from "../api/link-mentions.repository";
 import type { NoteLinkPatch } from "@/entities/note";
 import type { StudyContext, AiTaskPurpose } from "@/entities/ai";
 import { prepareStudyContext, releaseStudyContext, validateStudyContext } from "../api/study-context.repository";
-import { createNoteReferenceNormalizer, parseNoteTextLinks, type NoteSummary, type StudyNote } from "@/entities/note";
+import { createNoteReferenceNormalizer, type NoteSummary, type StudyNote } from "@/entities/note";
 
 const emptyChat = (): VaultChat => ({ messages: [], referenceTitles: {}, draft: "", model: "", effort: "", fast: false, busy: false });
 
@@ -102,11 +103,7 @@ export const useAiChat = (options: {
         if (!value) denyPendingLinkRequest();
         setOpen(value);
     };
-    const describe = (failure: unknown) => {
-        const { message: code, detail } = readAiFailure(failure);
-        const message = options.t(code === "AI_SAVE_FAILED" ? "saveFailed" : code === "AI_STORAGE_FAILED" ? "aiHistorySaveFailed" : code === "AI_HISTORY_READ_FAILED" ? "aiHistoryReadFailed" : provider.errorKey(code));
-        return [message, detail].filter(Boolean).join(" ");
-    };
+    const describe = (failure: unknown) => describeAiFailure(failure, options.t, provider);
     const loaded = new Set<string>();
     const loads = new Map<string, Promise<void>>();
     const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -116,15 +113,8 @@ export const useAiChat = (options: {
     const [referencesRevision, setReferencesRevision] = createSignal(0);
     const normalizeReferences = (id: string, text: string) => referenceNormalizers.get(id)?.normalize(text) ?? text;
 
-    const referenceTitlesFor = (id: string, texts: string[], previous: Record<string, string>): Record<string, string> => {
-        const result: Record<string, string> = {};
-        for (const text of texts) for (const link of parseNoteTextLinks(text)) {
-            if (link.kind !== "note") continue;
-            const title = referenceNormalizers.get(id)?.title(link.target) ?? previous[link.target];
-            if (typeof title === "string") result[link.target] = title;
-        }
-        return result;
-    };
+    const referenceTitlesFor = (id: string, texts: string[], previous: Record<string, string>): Record<string, string> =>
+        collectReferenceTitles(texts, previous, target => referenceNormalizers.get(id)?.title(target));
 
     createEffect(() => {
         if (!options.enabled() || !options.notesReady()) return;
