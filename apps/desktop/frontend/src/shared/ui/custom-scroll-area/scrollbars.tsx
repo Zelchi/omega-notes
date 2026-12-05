@@ -8,6 +8,7 @@ const CustomScrollbars: Component<{ scroll: ReturnType<typeof useCustomScrollAre
 			<Show when={scroll.metrics().scrollHeight > scroll.metrics().clientHeight + 1}>
 				<div
 					class={styles.verticalTrack}
+					ref={element => scroll.setTrack("vertical", element)}
 					style={props.compact ? { top: "2px", bottom: "2px" } : undefined}
 					onPointerDown={(event) => scroll.onTrackPointerDown(event, "vertical")}
 				>
@@ -32,6 +33,7 @@ const CustomScrollbars: Component<{ scroll: ReturnType<typeof useCustomScrollAre
 			<Show when={scroll.metrics().scrollWidth > scroll.metrics().clientWidth + 1}>
 				<div
 					class={styles.horizontalTrack}
+					ref={element => scroll.setTrack("horizontal", element)}
 					style={props.compact ? { left: "2px", right: "2px" } : undefined}
 					onPointerDown={(event) => scroll.onTrackPointerDown(event, "horizontal")}
 				>

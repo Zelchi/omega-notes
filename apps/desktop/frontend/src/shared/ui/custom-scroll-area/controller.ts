@@ -38,6 +38,8 @@ export const useCustomScrollArea = (options: { compact?: boolean; accelerateScro
 	let content!: HTMLElement;
 	const [metrics, setMetrics] = createSignal<Metrics>(emptyMetrics);
 	const [drag, setDrag] = createSignal<Drag>();
+	const [tracksVersion, setTracksVersion] = createSignal(0);
+	const tracks: { vertical?: HTMLElement; horizontal?: HTMLElement } = {};
 
 	const updateMetrics = (): void => {
 		if (!viewport || !root) return;
@@ -54,11 +56,15 @@ export const useCustomScrollArea = (options: { compact?: boolean; accelerateScro
 	};
 
 	const thumb = (axis: Axis): { length: number; offset: number; trackLength: number; maxScroll: number } => {
+		tracksVersion();
 		const value = metrics();
 		const client = axis === "vertical" ? value.clientHeight : value.clientWidth;
 		const scrollLength = axis === "vertical" ? value.scrollHeight : value.scrollWidth;
 		const trackInset = options.compact ? 4 : axis === "vertical" ? 16 : 28;
-		const trackLength = Math.max(0, (axis === "vertical" ? value.rootHeight : value.rootWidth) - trackInset);
+		const track = axis === "vertical" ? tracks.vertical : tracks.horizontal;
+		const trackLength = track
+			? Math.max(0, axis === "vertical" ? track.clientHeight : track.clientWidth)
+			: Math.max(0, (axis === "vertical" ? value.rootHeight : value.rootWidth) - trackInset);
 		const maxScroll = Math.max(0, scrollLength - client);
 		const length = Math.min(trackLength, Math.max(options.compact ? 8 : 28, (trackLength * client) / Math.max(client, scrollLength)));
 		const scroll = axis === "vertical" ? value.top : value.left;
@@ -180,5 +186,10 @@ export const useCustomScrollArea = (options: { compact?: boolean; accelerateScro
 		setRoot: (element: HTMLDivElement) => (root = element),
 		setViewport: (element: HTMLElement) => (viewport = element),
 		setContent: (element: HTMLElement) => (content = element),
+		setTrack: (axis: Axis, element?: HTMLElement) => {
+			if (element) tracks[axis] = element;
+			else delete tracks[axis];
+			setTracksVersion(version => version + 1);
+		},
 	};
 };
