@@ -18,6 +18,14 @@ Linha de base medida em 05/12/2026 (556 testes passando):
 | Branches | 79,32% |
 | Functions | 74,08% |
 
+Depois das extrações e dos testes de comportamento do plano (570 testes passando):
+
+| Métrica | Valor |
+|---|---:|
+| Statements | 79,21% |
+| Branches | 79,49% |
+| Functions | 74,75% |
+
 O relatório inclui arquivos carregados por efeitos de borda (por exemplo `scripts/`), não apenas os módulos sob teste; por isso os números devem ser lidos como tendência, não como meta de gate. A cobertura não bloqueia o CI.
 
 ## Console no frontend
