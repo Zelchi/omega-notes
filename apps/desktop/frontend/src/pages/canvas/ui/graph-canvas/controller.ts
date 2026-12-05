@@ -9,6 +9,7 @@ import { readGraphState, saveGraphState as persistGraphState } from "../../api/g
 import type { GraphCanvasProps } from "./types";
 import { getCanvasStartupView } from "../../model/startup-view";
 import { getZipTieStrokeOutcome, isZipTieModifierGesture } from "../../model/zip-tie-gesture";
+import { zoomCameraView } from "./camera-zoom";
 
 export const noteLockTargets = (noteId: string, selection: ReadonlySet<string>): string[] =>
 	selection.has(noteId) ? [...selection] : [noteId];
@@ -636,11 +637,7 @@ export const useGraphCanvas = (props: GraphCanvasProps, getBoard: () => HTMLDivE
 
 	const zoomTo = (scale: number, anchorX: number, anchorY: number): void => {
 		if (gesture) return;
-		const current = view();
-		const nextScale = Math.max(0.55, Math.min(1.5, scale));
-		const worldX = (anchorX - current.x) / current.scale;
-		const worldY = (anchorY - current.y) / current.scale;
-		setView({ x: anchorX - worldX * nextScale, y: anchorY - worldY * nextScale, scale: nextScale });
+		setView(zoomCameraView(view(), scale, anchorX, anchorY));
 	};
 
 	const zoomBy = (amount: number): void => {
