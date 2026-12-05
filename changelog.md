@@ -1,5 +1,16 @@
 # Histórico de atualizações
 
+## v0.8.1
+
+### Biblioteca de PDFs
+
+- As barras de rolagem do leitor ficam fora da página, alinhadas à borda do painel e à barra lateral.
+- Corrigido o desalinhamento da barra horizontal ao chegar ao fim da rolagem.
+
+### Melhorias internas
+
+- Refatorações com testes de comportamento, documentação de paridade entre hosts e endurecimento do CI.
+
 ## v0.8.0
 
 ### Biblioteca de PDFs
