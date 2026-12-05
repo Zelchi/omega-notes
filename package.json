@@ -9,6 +9,7 @@
         "dev": "node scripts/desktop.mjs dev",
         "typecheck": "yarn workspace omega-notes-desktop typecheck",
         "test:desktop": "yarn workspace omega-notes-desktop test",
+        "test:desktop:coverage": "yarn workspace omega-notes-desktop test:coverage",
         "build": "yarn workspace omega-notes-desktop build",
         "dev:desktop": "node scripts/desktop.mjs dev",
         "build:desktop": "node scripts/desktop.mjs build",
