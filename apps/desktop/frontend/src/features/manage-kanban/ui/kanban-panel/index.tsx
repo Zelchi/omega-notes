@@ -17,6 +17,8 @@ import { getKanbanDropPosition, hasKanbanDragThreshold } from "../../model/card-
 import { installKanbanCardDragListeners } from "../../model/card-drag-listeners";
 import { createKanbanDetailsDraft } from "../../model/details-editor";
 import { createKanbanWipEditorHandlers } from "../../model/wip-editor";
+import { daysUntilDueDate } from "../../model/kanban-dates";
+import { noteOptionsLayout } from "../../model/note-options-position";
 import { styles } from "./style.css.ts";
 
 type Props = {
@@ -26,16 +28,6 @@ type Props = {
 	t: (key: TranslationKey) => string;
 	onOpenNote: (note: NoteSummary) => void | Promise<void>;
 	onCreateNote: (title: string) => Promise<NoteSummary | undefined>;
-};
-
-const currentDateKey = () => {
-	const now = new Date();
-	return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-};
-const getDaysUntilDueDate = (value: string) => {
-	const today = Date.parse(`${currentDateKey()}T00:00:00.000Z`);
-	const dueDate = Date.parse(`${value}T00:00:00.000Z`);
-	return Math.round((dueDate - today) / 86_400_000);
 };
 
 const KanbanPanel: Component<Props> = (props) => {
@@ -119,15 +111,12 @@ const KanbanPanel: Component<Props> = (props) => {
 		const input = notePickerInput;
 		if (!input?.isConnected) return;
 		const bounds = input.getBoundingClientRect();
-		const margin = 8;
-		const below = window.innerHeight - bounds.bottom - margin;
-		const above = bounds.top - margin;
-		const requestedHeight = Math.min(240, Math.max(36, matchingNotes().length * 34 + (canCreateNote() ? 35 : 0) + 2));
-		const opensBelow = below >= requestedHeight || below >= above;
-		const maxHeight = Math.max(0, Math.min(requestedHeight, opensBelow ? below : above));
-		const top = opensBelow ? bounds.bottom + 4 : bounds.top - 4 - maxHeight;
-		const left = Math.max(margin, Math.min(bounds.left, window.innerWidth - bounds.width - margin));
-		setNoteOptionsPosition({ left, top, width: bounds.width, maxHeight });
+		setNoteOptionsPosition(noteOptionsLayout(
+			{ left: bounds.left, top: bounds.top, bottom: bounds.bottom, width: bounds.width },
+			{ width: window.innerWidth, height: window.innerHeight },
+			matchingNotes().length,
+			canCreateNote(),
+		));
 	};
 	const scheduleNoteOptionsPosition = () => {
 		if (noteOptionsFrame !== undefined) cancelAnimationFrame(noteOptionsFrame);
@@ -438,10 +427,10 @@ const KanbanPanel: Component<Props> = (props) => {
 					</Show>
 					<div class={styles.cardTitle}>{item.title}</div>
 					<Show when={item.dueDate}>{dueDate => {
-						const daysUntilDueDate = getDaysUntilDueDate(dueDate());
-						const overdue = daysUntilDueDate < 0 && item.status !== "finish";
+						const daysUntil = daysUntilDueDate(dueDate());
+						const overdue = daysUntil < 0 && item.status !== "finish";
 						return <span class={`${styles.dueBadge} ${overdue ? styles.dueOverdue : ""}`}>
-							{daysUntilDueDate}
+							{daysUntil}
 						</span>;
 					}}</Show>
 				</div>
