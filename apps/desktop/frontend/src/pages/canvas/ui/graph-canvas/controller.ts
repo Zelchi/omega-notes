@@ -10,6 +10,7 @@ import type { GraphCanvasProps } from "./types";
 import { getCanvasStartupView } from "../../model/startup-view";
 import { getZipTieStrokeOutcome, isZipTieModifierGesture } from "../../model/zip-tie-gesture";
 import { zoomCameraView } from "./camera-zoom";
+import { selectionBoxRect, selectionHitIds, selectionScreenRect, selectionWorldRect } from "./selection-hit-test";
 
 export const noteLockTargets = (noteId: string, selection: ReadonlySet<string>): string[] =>
 	selection.has(noteId) ? [...selection] : [noteId];
@@ -427,20 +428,10 @@ export const useGraphCanvas = (props: GraphCanvasProps, getBoard: () => HTMLDivE
 		if (!active.moved) return;
 		if (active.kind === "selection" && active.selection) {
 			const selection = active.selection;
-			const left = Math.min(active.startX, move.clientX);
-			const top = Math.min(active.startY, move.clientY);
-			const right = Math.max(active.startX, move.clientX);
-			const bottom = Math.max(active.startY, move.clientY);
-			setSelectionBox({ x: left - selection.boardLeft, y: top - selection.boardTop, width: right - left, height: bottom - top });
-			const worldLeft = (left - selection.boardLeft - active.originX) / selection.scale;
-			const worldTop = (top - selection.boardTop - active.originY) / selection.scale;
-			const worldRight = (right - selection.boardLeft - active.originX) / selection.scale;
-			const worldBottom = (bottom - selection.boardTop - active.originY) / selection.scale;
-			const next = selection.additive ? new Set(selection.baseline) : new Set<string>();
-			for (const bounds of selection.bounds) {
-				if (bounds.left <= worldRight && bounds.right >= worldLeft && bounds.top <= worldBottom && bounds.bottom >= worldTop) next.add(bounds.id);
-			}
-			setSelectedIds(next);
+			const rect = selectionScreenRect(active.startX, active.startY, move.clientX, move.clientY);
+			setSelectionBox(selectionBoxRect(rect, selection.boardLeft, selection.boardTop));
+			const world = selectionWorldRect(rect, selection.boardLeft, selection.boardTop, active.originX, active.originY, selection.scale);
+			setSelectedIds(selectionHitIds(selection.bounds, world, selection.additive, selection.baseline));
 			return;
 		}
 		if (!active.nodeOrigins || props.mode !== "edit") return;
