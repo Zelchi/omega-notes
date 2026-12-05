@@ -1,4 +1,4 @@
-import { createMemo, createSignal, createUniqueId, Index, lazy, onCleanup, onMount, Show, Suspense, type Component } from "solid-js";
+import { createMemo, createUniqueId, Index, lazy, Show, Suspense, type Component } from "solid-js";
 import { Portal } from "solid-js/web";
 import type { TableBlock } from "@/features/edit-table";
 import { NoteLinkSuggestions } from "@/features/suggest-note-link";
@@ -6,7 +6,7 @@ import { cx } from "@/shared/lib/classes";
 import Button from "@/shared/ui/button";
 import Icon from "@/shared/ui/icon";
 import { useNoteTextNodeController, type NoteTextNodeProps } from "./controller";
-import { readNoteClipboard } from "./clipboard";
+import { useNoteContextMenu } from "./context-menu";
 import { styles } from "./style.css.ts";
 import { playSound } from "@/shared/ui/sound";
 
@@ -20,65 +20,17 @@ const NoteTextNode: Component<NoteTextNodeProps> = (props) => {
 		if (audible && props.editable && !props.locked && before !== editor.draft()) playSound("typing");
 	};
 	const suggestionsId = createUniqueId();
-	const [contextMenu, setContextMenu] = createSignal<{ x: number; y: number; selectedText?: string }>();
-	let contextMenuElement: HTMLDivElement | undefined;
-	const suggestionsAnchor = () => editor.linkSuggestions.open() ? editor.caretAnchor() : undefined;
-	const openContextMenu = (event: MouseEvent): void => {
-		const target = event.target;
-		if (target instanceof Element && target.closest("input, textarea, select, [data-editable-table], [data-note-find-ui]")) return;
-		event.preventDefault();
-		event.stopPropagation();
-		const selection = window.getSelection();
-		const selectedRange = selection && !selection.isCollapsed && selection.rangeCount ? selection.getRangeAt(0) : undefined;
-		const clickedSelection = selectedRange && [...selectedRange.getClientRects()].some((rect) =>
-			event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom);
-		const selectedText = clickedSelection ? selection?.toString() : undefined;
-		const hasSelection = Boolean(selectedText?.trim());
-		if (clickedSelection) editor.rememberCurrentSelection();
-		else if (props.editable && !props.locked) editor.placeCaretAtPoint(event.clientX, event.clientY);
-		const width = 220;
-		const height = hasSelection ? 180 : 112;
-		const margin = 8;
-		setContextMenu({
-			x: Math.max(margin, Math.min(event.clientX, window.innerWidth - width - margin)),
-			y: Math.max(margin, Math.min(event.clientY, window.innerHeight - height - margin)),
-			selectedText: hasSelection ? selectedText : undefined,
-		});
-	};
-	const pasteFromClipboard = async (plainText: boolean): Promise<void> => {
-		try {
-			const clipboard = navigator.clipboard;
-			if (!clipboard) throw new Error("Clipboard API is unavailable");
-			const paste = await readNoteClipboard(clipboard, plainText, Boolean(props.onPasteImages));
-			if (paste.images.length && props.onPasteImages) {
-				props.onPasteImages(paste.images);
-				setContextMenu(undefined);
-				return;
-			}
-			if (paste.text !== undefined) editor.pasteText(paste.text, plainText);
-			setContextMenu(undefined);
-		} catch (error) {
-			console.error(error);
-		}
-	};
-	onMount(() => {
-		const closeOutside = (event: PointerEvent): void => {
-			if (event.target instanceof Node && contextMenuElement?.contains(event.target)) return;
-			setContextMenu(undefined);
-		};
-		const closeOnEscape = (event: KeyboardEvent): void => {
-			if (event.key !== "Escape" || !contextMenu()) return;
-			event.preventDefault();
-			event.stopImmediatePropagation();
-			setContextMenu(undefined);
-		};
-		window.addEventListener("pointerdown", closeOutside, true);
-		window.addEventListener("keydown", closeOnEscape, true);
-		onCleanup(() => {
-			window.removeEventListener("pointerdown", closeOutside, true);
-			window.removeEventListener("keydown", closeOnEscape, true);
-		});
+	const contextMenu = useNoteContextMenu({
+		editable: () => props.editable,
+		locked: () => props.locked,
+		pasteText: editor.pasteText,
+		onPasteImages: props.onPasteImages,
+		onOpenFind: props.onOpenFind,
+		onOpenExternalUrl: props.onOpenExternalUrl,
+		rememberCurrentSelection: editor.rememberCurrentSelection,
+		placeCaretAtPoint: editor.placeCaretAtPoint,
 	});
+	const suggestionsAnchor = () => editor.linkSuggestions.open() ? editor.caretAnchor() : undefined;
 	const naturalViewText = createMemo(() =>
 		props.editable ? undefined : props.renderText(editor.draft(), undefined, editor.toggleTask),
 	);
@@ -130,7 +82,7 @@ const NoteTextNode: Component<NoteTextNodeProps> = (props) => {
 			class={cx(styles.text, props.locked && styles.locked)}
 			ref={editor.setTextSurface}
 			data-omega-element="text"
-			onContextMenu={openContextMenu}
+			onContextMenu={contextMenu.openContextMenu}
 			style={{ "text-align": editor.alignment() }}
 		>
 			<Show
@@ -178,34 +130,34 @@ const NoteTextNode: Component<NoteTextNodeProps> = (props) => {
 					onCompositionEnd={() => updateWithTypingSound(editor.handleCompositionEnd)}
 				/>
 			</Show>
-			<Show when={contextMenu()}>
-				{(menu) => <Portal mount={document.querySelector("[data-omega-app-shell]") ?? document.body}>
-					<div class={styles.contextMenu} ref={(element) => { contextMenuElement = element; }}
-						style={{ left: `${menu().x}px`, top: `${menu().y}px` }}
+			<Show when={contextMenu.contextMenu()}>
+				{(context) => <Portal mount={document.querySelector("[data-omega-app-shell]") ?? document.body}>
+					<div class={styles.contextMenu} ref={contextMenu.setContextMenuElement}
+						style={{ left: `${context().x}px`, top: `${context().y}px` }}
 						onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); }}
 						onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}>
 						<Button class={styles.contextMenuButton} type="button" disabled={!props.editable || props.locked}
-							onClick={() => void pasteFromClipboard(false)}><Icon name="paste" size={15} />{props.t("noteContextPaste")}</Button>
+							onClick={() => void contextMenu.pasteFromClipboard(false)}><Icon name="paste" size={15} />{props.t("noteContextPaste")}</Button>
 						<Button class={styles.contextMenuButton} type="button" disabled={!props.editable || props.locked}
-							onClick={() => void pasteFromClipboard(true)}><Icon name="pastePlain" size={15} />{props.t("noteContextPastePlainText")}</Button>
+							onClick={() => void contextMenu.pasteFromClipboard(true)}><Icon name="pastePlain" size={15} />{props.t("noteContextPastePlainText")}</Button>
 						<Button class={styles.contextMenuButton} type="button" onClick={() => {
-							const selectedText = menu().selectedText;
-							setContextMenu(undefined);
+							const selectedText = context().selectedText;
+							contextMenu.close();
 							props.onOpenFind(selectedText);
 						}}>
 							<Icon name="search" size={15} />
 							{props.t("findInNote")}
 						</Button>
-						<Show when={menu().selectedText}>
+						<Show when={context().selectedText}>
 							{(selectedText) => <Button class={styles.contextMenuButton} type="button" onClick={() => {
-								setContextMenu(undefined);
+								contextMenu.close();
 								props.onOpenExternalUrl(`https://www.google.com/search?q=${encodeURIComponent(selectedText().trim())}`);
 							}}><Icon name="search" size={15} />{props.t("noteContextSearchGoogle")}</Button>}
 						</Show>
-						<Show when={menu().selectedText}>
+						<Show when={context().selectedText}>
 							{(selectedText) => <Button class={styles.contextMenuButton} type="button" onClick={() => {
 								void navigator.clipboard.writeText(selectedText()).catch(console.error);
-								setContextMenu(undefined);
+								contextMenu.close();
 							}}><Icon name="copy" size={15} />{props.t("noteContextCopySelection")}</Button>}
 						</Show>
 					</div>

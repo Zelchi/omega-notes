@@ -5,16 +5,17 @@ import test from 'node:test';
 const source = async path => (await readFile(new URL(path, import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
 
 test('note text context menu uses the clipboard contract and grants Electron clipboard reads only to the trusted main frame', async () => {
-	const [node, controller, editor, electron, ptBr, en] = await Promise.all([
+	const [node, controller, menu, editor, electron, ptBr, en] = await Promise.all([
 		source('../src/pages/notes/ui/note-text-node/index.tsx'),
 		source('../src/pages/notes/ui/note-text-node/controller.ts'),
+		source('../src/pages/notes/ui/note-text-node/context-menu.ts'),
 		source('../src/pages/notes/ui/note-canvas-editor/index.tsx'),
 		source('../../bridge/electron/main.mjs'),
 		source('../lang/pt-br.json').then(JSON.parse),
 		source('../lang/en.json').then(JSON.parse),
 	]);
-	assert.match(node, /onContextMenu=\{openContextMenu\}/);
-	assert.match(node, /readNoteClipboard\(clipboard, plainText, Boolean\(props\.onPasteImages\)\)/);
+	assert.match(node, /onContextMenu=\{contextMenu\.openContextMenu\}/);
+	assert.match(menu, /readNoteClipboard\(clipboard, plainText, Boolean\(options\.onPasteImages\)\)/);
 	assert.match(node, /props\.onOpenFind\(selectedText\)/);
 	assert.match(editor, /onOpenFind=\{find\.show\}/);
 	assert.match(controller, /readNoteClipboardEvent\(event\.clipboardData, pasteAsPlainText, Boolean\(props\.onPasteImages\)\)/);
