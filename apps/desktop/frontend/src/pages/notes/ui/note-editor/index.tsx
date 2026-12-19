@@ -82,8 +82,6 @@ const NoteEditor: Component<NoteEditorProps> = (props) => {
 								t={props.t}
 								onChange={props.onDocumentChange}
 								onDeleteMedia={props.onDeleteMedia}
-								onDelete={props.onDelete}
-								deleteDisabled={props.deleteDisabled}
 							/>
 						</Suspense>
 					)}

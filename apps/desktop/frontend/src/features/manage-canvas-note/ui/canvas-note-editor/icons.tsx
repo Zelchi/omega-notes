@@ -101,14 +101,6 @@ export const GridIcon = (props: IconProps) => (
 	</svg>
 );
 
-export const ClearIcon = (props: IconProps) => (
-	<svg aria-hidden="true" width={props.size ?? 15} height={props.size ?? 15} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-		<polyline points="3 6 5 6 21 6" />
-		<path d="M8 6V4h8v2" />
-		<path d="M19 6l-1 14H6L5 6" />
-	</svg>
-);
-
 export const StrokeWidthIcon = (props: { weight: number }) => {
 	const height = props.weight <= 2 ? 1.5 : props.weight <= 4 ? 3.5 : 6.5;
 	const y = 12 - height / 2;

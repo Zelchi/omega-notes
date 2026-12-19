@@ -32,7 +32,6 @@ import {
 import CanvasMediaNode from "./canvas-media-node";
 import ColorMenu from "./color-menu";
 import {
-	ClearIcon,
 	DeleteSelectionIcon,
 	GridIcon,
 	RedoIcon,
@@ -55,8 +54,6 @@ type Props = {
 	t: (key: TranslationKey) => string;
 	onChange: (document: CanvasNoteDocument) => void;
 	onDeleteMedia?: (mediaType: NoteMediaType, mediaId: string) => Promise<void>;
-	onDelete?: () => void;
-	deleteDisabled?: boolean;
 };
 
 const TOOLS: readonly { id: CanvasTool; labelKey: TranslationKey; key: string }[] = [
@@ -601,31 +598,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 								customLabel={props.t("canvasCustomColor")}
 								onChange={(color) => engine?.setBackground(color)}
 							/>
-							<Button
-								type="button"
-								class={cx(styles.button, styles.dangerButton)}
-								aria-label={props.t("canvasClearBoard")}
-								title={props.t("canvasClearBoard")}
-								disabled={props.document.elements.length === 0}
-								onClick={() => engine?.clearBoard()}
-							>
-								<ClearIcon />
-							</Button>
 						</div>
-						<Show when={props.onDelete}>
-							<div class={styles.cluster}>
-								<Button
-									type="button"
-									class={cx(styles.button, styles.dangerButton)}
-									aria-label={props.t("deleteNote")}
-									title={props.t("deleteNote")}
-									disabled={props.deleteDisabled}
-									onClick={() => props.onDelete?.()}
-								>
-									<Icon name="delete" size={15} />
-								</Button>
-							</div>
-						</Show>
 					</Show>
 				</div>
 			</header>
