@@ -98,6 +98,7 @@ export const styles = {
 		height: "100%",
 		flexShrink: 0,
 		borderRight: "1px solid var(--border-soft)",
+		selectors: { "&:last-child": { borderRight: "none" } },
 	}),
 	styleCluster: style({
 		display: "flex",
@@ -107,6 +108,7 @@ export const styles = {
 		borderRight: "1px solid var(--border-soft)",
 		paddingInline: 4,
 		gap: 2,
+		selectors: { "&:last-child": { borderRight: "none" } },
 	}),
 	rightSection: style({
 		display: "flex",
@@ -114,7 +116,6 @@ export const styles = {
 		height: "100%",
 		marginLeft: "auto",
 		flexShrink: 0,
-		borderLeft: "1px solid var(--border-soft)",
 	}),
 	button,
 	activeButton,
