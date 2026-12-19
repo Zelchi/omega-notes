@@ -25,9 +25,11 @@ type Props = {
 	tool: string;
 	interactive: boolean;
 	selected: boolean;
+	locked: boolean;
 	zoom: number;
 	t: (key: TranslationKey) => string;
 	onSelect: (id: string, additive: boolean) => void;
+	onContextMenu: (id: string, clientX: number, clientY: number) => void;
 	onTransform: (id: string, patch: Partial<CanvasElement>) => void;
 	onVolumeChange: (id: string, volume: number) => void;
 	onVideoAspect: (id: string, aspect: number) => void;
@@ -92,7 +94,7 @@ const CanvasMediaNode: Component<Props> = (props) => {
 		height: props.element.height,
 	};
 
-	const canInteract = () => props.editable && props.tool === "select";
+	const canInteract = () => props.editable && props.tool === "select" && !props.locked;
 
 	const beginInteraction = (event: PointerEvent, kind: Interaction["kind"]) => {
 		if (!canInteract() || event.button !== 0) return;
@@ -172,12 +174,13 @@ const CanvasMediaNode: Component<Props> = (props) => {
 
 	const handlePointerDown = (event: PointerEvent) => {
 		if (props.editable && props.tool === "eraser") {
+			if (props.locked) return;
 			event.preventDefault();
 			event.stopPropagation();
 			props.onDelete(props.element.id);
 			return;
 		}
-		if (!canInteract()) return;
+		if (props.locked || !canInteract()) return;
 		if (props.element.type === "image") {
 			beginInteraction(event, "move");
 		}
@@ -213,8 +216,13 @@ const CanvasMediaNode: Component<Props> = (props) => {
 			onPointerMove={onPointerMove}
 			onPointerUp={finishInteraction}
 			onPointerCancel={finishInteraction}
+			onContextMenu={(event) => {
+				event.preventDefault();
+				event.stopPropagation();
+				props.onContextMenu(props.element.id, event.clientX, event.clientY);
+			}}
 		>
-			<Show when={canInteract()}>
+			<Show when={canInteract() && props.element.type !== "image"}>
 				<button
 					type="button"
 					class={styles.mediaGrip}
@@ -270,7 +278,7 @@ const CanvasMediaNode: Component<Props> = (props) => {
 				</Match>
 			</Switch>
 
-			<Show when={props.editable && props.tool === "eraser"}>
+			<Show when={props.editable && props.tool === "eraser" && !props.locked}>
 				<div
 					class={styles.mediaEraseHit}
 					onPointerDown={(event) => {

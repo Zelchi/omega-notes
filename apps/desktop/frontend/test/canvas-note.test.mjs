@@ -67,7 +67,7 @@ test('canvas document defaults and decoder validate shapes, text, and media', ()
 		elements: [
 			{ id: uuid(1), type: 'rectangle', x: 0, y: 0, width: 10, height: 20 },
 			{ id: uuid(2), type: 'text', x: 5, y: 5, text: 'Hello', fontSize: 22 },
-			{ id: uuid(3), type: 'image', x: 0, y: 0, width: 120, height: 80, imageId: uuid(9) },
+			{ id: uuid(3), type: 'image', x: 0, y: 0, width: 120, height: 80, imageId: uuid(9), locked: true },
 			{ id: uuid(4), type: 'audio', x: 0, y: 0, width: 340, height: 54, audioId: uuid(8), extension: 'mp3' },
 			{ id: uuid(5), type: 'video', x: 0, y: 0, width: 360, height: 203, dataUrl: 'data:video/mp4;base64,AAAA', extension: 'mp4' },
 		],
@@ -76,6 +76,7 @@ test('canvas document defaults and decoder validate shapes, text, and media', ()
 	assert.equal(document.elements[0].stroke, '#f0f0f1');
 	assert.equal(document.elements[1].text, 'Hello');
 	assert.equal(document.elements[2].imageId, uuid(9));
+	assert.equal(document.elements[2].locked, true);
 	assert.equal(document.elements[3].volume, 0.5);
 	assert.equal(document.elements[4].extension, 'mp4');
 	assert.deepEqual(canvasElementMediaSource(document.elements[2]), { type: 'image', imageId: uuid(9) });
@@ -92,6 +93,7 @@ test('canvas document defaults and decoder validate shapes, text, and media', ()
 		{ format: 'omega-canvas', elements: [sampleElement({ opacity: 101 })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ points: Array.from({ length: CANVAS_MAX_POINTS + 1 }, () => [0, 0]) })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'image', width: 100, height: 100 })] },
+		{ format: 'omega-canvas', elements: [sampleElement({ locked: 'yes' })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'image', width: 100, height: 100, imageId: 'bad' })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'image', width: 0, height: 100, imageId: uuid(9) })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'audio', width: 100, height: 30, audioId: uuid(8), extension: 'exe' })] },

@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Index, lazy, onCleanup, onMount, Show, Suspense, type Component } from "solid-js";
+import { Portal } from "solid-js/web";
 import Button from "@/shared/ui/button";
 import Icon from "@/shared/ui/icon";
 import { cx } from "@/shared/lib/classes";
@@ -34,6 +35,8 @@ import ColorMenu from "./color-menu";
 import {
 	DeleteSelectionIcon,
 	GridIcon,
+	MoveDownIcon,
+	MoveUpIcon,
 	RedoIcon,
 	RoughStyleIcon,
 	StrokeWidthIcon,
@@ -68,6 +71,8 @@ const TOOLS: readonly { id: CanvasTool; labelKey: TranslationKey; key: string }[
 	{ id: "text", labelKey: "canvasToolText", key: "T" },
 	{ id: "eraser", labelKey: "canvasToolEraser", key: "E" },
 ];
+
+type ContextMenuState = { x: number; y: number; targetIds: string[] };
 
 const STROKE_WIDTHS = [2, 4, 7] as const;
 const CLIPBOARD_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif"]);
@@ -120,6 +125,8 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	const [pasteError, setPasteError] = createSignal(false);
 	const [mediaImportError, setMediaImportError] = createSignal(false);
 	const [catalogOpen, setCatalogOpen] = createSignal(false);
+	const [contextMenu, setContextMenu] = createSignal<ContextMenuState | null>(null);
+	let contextMenuRef: HTMLDivElement | undefined;
 	let pasteErrorTimer: ReturnType<typeof setTimeout> | undefined;
 	let mediaImportErrorTimer: ReturnType<typeof setTimeout> | undefined;
 	let lastEditTool: CanvasTool = "freedraw";
@@ -132,6 +139,45 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		props.document.elements.filter((element) => element.type === "image" || element.type === "audio" || element.type === "video"),
 	);
 	const mediaInteractive = () => !editable() || activeTool() === "select" || activeTool() === "eraser";
+	const contextMenuTargets = createMemo(() => {
+		const menu = contextMenu();
+		if (!menu) return [];
+		const ids = new Set(menu.targetIds);
+		return props.document.elements.filter((element) => ids.has(element.id));
+	});
+	const contextMenuAllLocked = () => {
+		const targets = contextMenuTargets();
+		return targets.length > 0 && targets.every((element) => element.locked === true);
+	};
+
+	createEffect(() => {
+		if (!contextMenu()) return;
+		const closeOutside = (event: PointerEvent) => {
+			if (event.target instanceof Node && contextMenuRef?.contains(event.target)) return;
+			setContextMenu(null);
+		};
+		const closeKey = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			event.preventDefault();
+			event.stopPropagation();
+			setContextMenu(null);
+		};
+		const close = () => setContextMenu(null);
+		document.addEventListener("pointerdown", closeOutside, true);
+		document.addEventListener("keydown", closeKey, true);
+		window.addEventListener("resize", close);
+		window.addEventListener("blur", close);
+		onCleanup(() => {
+			document.removeEventListener("pointerdown", closeOutside, true);
+			document.removeEventListener("keydown", closeKey, true);
+			window.removeEventListener("resize", close);
+			window.removeEventListener("blur", close);
+		});
+	});
+
+	createEffect(() => {
+		if (!editable()) setContextMenu(null);
+	});
 
 	onCleanup(() => {
 		clearTimeout(pasteErrorTimer);
@@ -314,6 +360,63 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		const height = Math.max(1, Math.round((element.width / aspect) * 10) / 10);
 		if (Math.abs(height - element.height) < 0.5) return;
 		engine?.updateElements(new Map([[id, { height }]]), false);
+	};
+
+	const openContextMenu = (elementId: string, clientX: number, clientY: number) => {
+		if (!editable() || !engine) return;
+		if (!engine.getSelectedIds().includes(elementId)) engine.selectElement(elementId, false);
+		const x = Math.min(Math.max(8, clientX), Math.max(8, window.innerWidth - 204));
+		const y = Math.min(Math.max(8, clientY), Math.max(8, window.innerHeight - 164));
+		setContextMenu({ x, y, targetIds: engine.getSelectedIds() });
+	};
+
+	const hitMediaAtClientPoint = (clientX: number, clientY: number): string | null => {
+		const point = screenToWorld(clientX, clientY);
+		const media = mediaElements();
+		for (let index = media.length - 1; index >= 0; index -= 1) {
+			const element = media[index];
+			if (
+				point.x >= element.x &&
+				point.x <= element.x + element.width &&
+				point.y >= element.y &&
+				point.y <= element.y + element.height
+			) return element.id;
+		}
+		return null;
+	};
+
+	const handleCanvasContextMenu = (event: MouseEvent) => {
+		event.preventDefault();
+		if (!editable()) return;
+		const target = event.target;
+		if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) return;
+		const mediaId = hitMediaAtClientPoint(event.clientX, event.clientY);
+		const id = mediaId ?? engine?.hitElementAtClientPoint(event.clientX, event.clientY) ?? null;
+		if (!id) {
+			setContextMenu(null);
+			return;
+		}
+		openContextMenu(id, event.clientX, event.clientY);
+	};
+
+	const closeContextMenu = () => setContextMenu(null);
+
+	const deleteContextTargets = () => {
+		if (!editable()) return;
+		engine?.deleteSelected();
+		closeContextMenu();
+	};
+
+	const toggleContextLock = () => {
+		if (!editable()) return;
+		engine?.setSelectedLocked(!contextMenuAllLocked());
+		closeContextMenu();
+	};
+
+	const moveContextLayer = (direction: 1 | -1) => {
+		if (!editable()) return;
+		engine?.moveSelectedLayer(direction);
+		closeContextMenu();
 	};
 
 	onMount(() => {
@@ -603,7 +706,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 				</div>
 			</header>
 
-			<div class={styles.stageWrap} ref={stageWrapRef}>
+			<div class={styles.stageWrap} ref={stageWrapRef} onContextMenu={handleCanvasContextMenu}>
 				<div
 					ref={hostRef}
 					class={styles.stageHost}
@@ -634,9 +737,11 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 								tool={activeTool()}
 								interactive={mediaInteractive()}
 								selected={selectedIds().includes(element().id)}
+								locked={element().locked === true}
 								zoom={camera().zoom}
 								t={props.t}
 								onSelect={(id, additive) => engine?.selectElement(id, additive)}
+								onContextMenu={openContextMenu}
 								onTransform={handleMediaTransform}
 								onVolumeChange={(id, volume) => engine?.updateElements(new Map([[id, { volume }]]), false)}
 								onVideoAspect={handleVideoAspect}
@@ -695,6 +800,61 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 						t={props.t}
 					/>
 				</Suspense>
+			</Show>
+
+			<Show when={contextMenu()}>
+				{(menu) => (
+					<Portal mount={document.querySelector("[data-omega-app-shell]") ?? document.body}>
+						<div
+							ref={contextMenuRef}
+							class={styles.contextMenu}
+							role="menu"
+							style={{ left: `${menu().x}px`, top: `${menu().y}px` }}
+							onContextMenu={(event) => event.preventDefault()}
+						>
+							<button
+								type="button"
+								role="menuitem"
+								class={cx(styles.contextMenuButton, styles.contextMenuDanger)}
+								disabled={!editable() || contextMenuAllLocked()}
+								onClick={deleteContextTargets}
+							>
+								<Icon name="delete" size={15} />
+								<span>{props.t("canvasContextDelete")}</span>
+							</button>
+							<button
+								type="button"
+								role="menuitem"
+								class={styles.contextMenuButton}
+								disabled={!editable()}
+								onClick={toggleContextLock}
+							>
+								<Icon name={contextMenuAllLocked() ? "unlock" : "lock"} size={15} />
+								<span>{props.t(contextMenuAllLocked() ? "canvasContextUnlock" : "canvasContextLock")}</span>
+							</button>
+							<button
+								type="button"
+								role="menuitem"
+								class={styles.contextMenuButton}
+								disabled={!editable() || contextMenuAllLocked()}
+								onClick={() => moveContextLayer(1)}
+							>
+								<MoveUpIcon />
+								<span>{props.t("canvasContextMoveUp")}</span>
+							</button>
+							<button
+								type="button"
+								role="menuitem"
+								class={styles.contextMenuButton}
+								disabled={!editable() || contextMenuAllLocked()}
+								onClick={() => moveContextLayer(-1)}
+							>
+								<MoveDownIcon />
+								<span>{props.t("canvasContextMoveDown")}</span>
+							</button>
+						</div>
+					</Portal>
+				)}
 			</Show>
 		</div>
 	);
