@@ -1,4 +1,4 @@
-import { createEffect, createSignal, Match, onCleanup, Show, Switch, type Component } from "solid-js";
+import { createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch, type Component } from "solid-js";
 import type { CanvasElement } from "@/entities/note";
 import { isDesktopRuntime } from "@/shared/lib/desktop";
 import type { TranslationKey } from "@/shared/lib/i18n";
@@ -41,15 +41,16 @@ const CanvasMediaNode: Component<Props> = (props) => {
 	let root: HTMLDivElement | undefined;
 	let interaction: Interaction | undefined;
 
-	const sourceKey = () => {
+	const elementType = createMemo(() => props.element.type);
+	const sourceKey = createMemo(() => {
 		const element = props.element;
 		if (element.type === "image") return element.dataUrl ?? element.imageId ?? "";
 		if (element.type === "audio") return element.dataUrl ?? element.audioId ?? "";
 		return element.dataUrl ?? element.videoId ?? "";
-	};
+	});
 
 	createEffect(() => {
-		const element = props.element;
+		const type = elementType();
 		const key = sourceKey();
 		setSource("");
 		setSourceFailed(false);
@@ -61,7 +62,7 @@ const CanvasMediaNode: Component<Props> = (props) => {
 			setSource(key);
 			return;
 		}
-		if (element.type === "image") {
+		if (type === "image") {
 			const next = resolveNoteImageSource(key, props.vaultId, isDesktopRuntime());
 			if (next) setSource(next);
 			else setSourceFailed(true);
@@ -71,9 +72,9 @@ const CanvasMediaNode: Component<Props> = (props) => {
 			setSourceFailed(true);
 			return;
 		}
-		if (element.type !== "audio" && element.type !== "video") return;
+		if (type !== "audio" && type !== "video") return;
 		let active = true;
-		void readMediaSource(key, element.type)
+		void readMediaSource(key, type)
 			.then((value) => {
 				if (active) setSource(value);
 			})
@@ -240,7 +241,7 @@ const CanvasMediaNode: Component<Props> = (props) => {
 							src={source()}
 							alt=""
 							draggable={false}
-							onError={() => setSourceFailed(true)}
+							onError={() => { setSource(""); setSourceFailed(true); }}
 						/>
 					</Show>
 				</Match>

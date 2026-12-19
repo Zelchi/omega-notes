@@ -69,21 +69,25 @@ const NoteEditor: Component<NoteEditorProps> = (props) => {
 					/>
 				}
 			>
-				<Suspense fallback={null}>
-					<CanvasNoteEditor
-						vaultId={props.vaultId}
-						noteId={props.note.id}
-						noteTitle={props.note.title}
-						document={props.note.document as CanvasNoteDocument}
-						notes={props.notes}
-						mode={props.mode}
-						t={props.t}
-						onChange={props.onDocumentChange}
-						onDeleteMedia={props.onDeleteMedia}
-						onDelete={props.onDelete}
-						deleteDisabled={props.deleteDisabled}
-					/>
-				</Suspense>
+				<Show when={props.note.id} keyed>
+					{(_noteId) => (
+						<Suspense fallback={null}>
+							<CanvasNoteEditor
+								vaultId={props.vaultId}
+								noteId={props.note.id}
+								noteTitle={props.note.title}
+								document={props.note.document as CanvasNoteDocument}
+								notes={props.notes}
+								mode={props.mode}
+								t={props.t}
+								onChange={props.onDocumentChange}
+								onDeleteMedia={props.onDeleteMedia}
+								onDelete={props.onDelete}
+								deleteDisabled={props.deleteDisabled}
+							/>
+						</Suspense>
+					)}
+				</Show>
 			</Show>
 		</section>
 	);

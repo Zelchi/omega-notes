@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, lazy, onCleanup, onMount, Show, Suspense, type Component } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, lazy, onCleanup, onMount, Show, Suspense, type Component } from "solid-js";
 import Button from "@/shared/ui/button";
 import Icon from "@/shared/ui/icon";
 import { cx } from "@/shared/lib/classes";
@@ -140,7 +140,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		clearTimeout(pasteErrorTimer);
 		clearTimeout(mediaImportErrorTimer);
 		const current = textEdit();
-		if (current && engine && !disposed) {
+		if (current && engine && !disposed && props.noteId === mountedNoteId) {
 			engine.commitTextEdit(current.elementId, current.worldX, current.worldY, textDraft(), current.fontSize, current.color);
 		}
 		disposed = true;
@@ -316,7 +316,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		if (!element || element.type !== "video") return;
 		const height = Math.max(1, Math.round((element.width / aspect) * 10) / 10);
 		if (Math.abs(height - element.height) < 0.5) return;
-		engine?.updateElements(new Map([[id, { height }]]));
+		engine?.updateElements(new Map([[id, { height }]]), false);
 	};
 
 	onMount(() => {
@@ -373,7 +373,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 			let activeListener = true;
 			let stopListener: (() => void) | undefined;
 			void onMediaFilesDropped(({ paths, x, y }) => {
-				if (!editable() || !hostRef) return;
+				if (!editable() || !hostRef || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
 				const bounds = hostRef.getBoundingClientRect();
 				if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) return;
 				void importPaths(paths, screenToWorld(x, y)).catch(console.error);
@@ -652,25 +652,25 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 						transform: `translate(${camera().x}px, ${camera().y}px) scale(${camera().zoom})`,
 					}}
 				>
-					<For each={mediaElements()}>
+					<Index each={mediaElements()}>
 						{(element) => (
 							<CanvasMediaNode
 								vaultId={props.vaultId}
-								element={element}
+								element={element()}
 								editable={editable()}
 								tool={activeTool()}
 								interactive={mediaInteractive()}
-								selected={selectedIds().includes(element.id)}
+								selected={selectedIds().includes(element().id)}
 								zoom={camera().zoom}
 								t={props.t}
 								onSelect={(id, additive) => engine?.selectElement(id, additive)}
 								onTransform={handleMediaTransform}
-								onVolumeChange={(id, volume) => engine?.updateElements(new Map([[id, { volume }]]))}
+								onVolumeChange={(id, volume) => engine?.updateElements(new Map([[id, { volume }]]), false)}
 								onVideoAspect={handleVideoAspect}
 								onDelete={(id) => engine?.removeElement(id)}
 							/>
 						)}
-					</For>
+					</Index>
 				</div>
 
 				<Show when={textEdit()}>
