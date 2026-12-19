@@ -574,5 +574,10 @@
   "canvasTextPlaceholder": "Digite...",
   "canvasMoveMedia": "Mover mídia",
   "canvasResizeMedia": "Redimensionar mídia",
-  "canvasMediaLoadFailed": "Não foi possível carregar a mídia."
+  "canvasMediaLoadFailed": "Não foi possível carregar a mídia.",
+  "canvasContextDelete": "Apagar",
+  "canvasContextLock": "Bloquear",
+  "canvasContextUnlock": "Desbloquear",
+  "canvasContextMoveUp": "Mover para cima",
+  "canvasContextMoveDown": "Mover para baixo"
 }

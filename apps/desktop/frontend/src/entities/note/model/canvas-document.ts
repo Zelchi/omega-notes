@@ -46,6 +46,7 @@ export type CanvasElement = {
 	extension?: string;
 	volume?: number;
 	dataUrl?: string;
+	locked?: boolean;
 };
 
 export type CanvasNoteDocument = {
@@ -184,6 +185,10 @@ const decodeElement = (value: unknown): CanvasElement => {
 	if (raw.fontSize !== undefined && raw.fontSize !== null) {
 		if (!isNumberInRange(raw.fontSize, 8, 128)) return fail();
 		element.fontSize = raw.fontSize;
+	}
+	if (raw.locked !== undefined && raw.locked !== null) {
+		if (typeof raw.locked !== "boolean") return fail();
+		if (raw.locked) element.locked = true;
 	}
 
 	if (isMediaType(type)) {

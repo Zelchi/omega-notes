@@ -184,6 +184,10 @@ fn default_seed() -> u32 {
     1
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CanvasElement {
@@ -234,6 +238,8 @@ pub(crate) struct CanvasElement {
     pub(crate) volume: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) data_url: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) locked: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

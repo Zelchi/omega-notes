@@ -574,5 +574,10 @@
   "canvasTextPlaceholder": "Type...",
   "canvasMoveMedia": "Move media",
   "canvasResizeMedia": "Resize media",
-  "canvasMediaLoadFailed": "Could not load the media."
+  "canvasMediaLoadFailed": "Could not load the media.",
+  "canvasContextDelete": "Delete",
+  "canvasContextLock": "Lock",
+  "canvasContextUnlock": "Unlock",
+  "canvasContextMoveUp": "Move up",
+  "canvasContextMoveDown": "Move down"
 }

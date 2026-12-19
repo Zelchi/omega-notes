@@ -275,7 +275,7 @@ export class CanvasEngine {
 		if (!this.canEdit || this.selectedIds.size === 0) return;
 		let changed = false;
 		const nextElements = this.state.elements.map((element) => {
-			if (!this.selectedIds.has(element.id)) return element;
+			if (!this.selectedIds.has(element.id) || element.locked) return element;
 			changed = true;
 			return { ...element, ...patch };
 		});
@@ -307,11 +307,13 @@ export class CanvasEngine {
 
 	deleteSelected(): void {
 		if (!this.canEdit || this.selectedIds.size === 0) return;
-		const remaining = this.state.elements.filter((element) => !this.selectedIds.has(element.id));
-		this.selectedIds.clear();
+		const removable = new Set([...this.selectedIds].filter((id) => !this.elementMap.get(id)?.locked));
+		if (removable.size === 0) return;
+		const remaining = this.state.elements.filter((element) => !removable.has(element.id));
+		for (const id of removable) this.selectedIds.delete(id);
 		this.commitElements(remaining);
 		this.syncTransformer();
-		this.callbacks.onSelectionChange?.([]);
+		this.callbacks.onSelectionChange?.([...this.selectedIds]);
 	}
 
 	duplicateSelected(): void {
@@ -322,7 +324,7 @@ export class CanvasEngine {
 		const newIds: string[] = [];
 		for (const element of this.state.elements) {
 			if (duplicates.length >= remainingSlots) break;
-			if (!this.selectedIds.has(element.id)) continue;
+			if (!this.selectedIds.has(element.id) || element.locked) continue;
 			const id = createElementId();
 			duplicates.push({
 				...element,
@@ -362,12 +364,76 @@ export class CanvasEngine {
 		this.callbacks.onSelectionChange?.([...this.selectedIds]);
 	}
 
+	getSelectedIds(): string[] {
+		return [...this.selectedIds];
+	}
+
+	setSelectedLocked(locked: boolean): void {
+		if (!this.canEdit || this.selectedIds.size === 0) return;
+		let changed = false;
+		const nextElements = this.state.elements.map((element) => {
+			if (!this.selectedIds.has(element.id)) return element;
+			if (locked) {
+				if (element.locked) return element;
+				changed = true;
+				return { ...element, locked: true };
+			}
+			if (!element.locked) return element;
+			changed = true;
+			const unlocked = { ...element };
+			delete unlocked.locked;
+			return unlocked;
+		});
+		if (!changed) return;
+		this.commitElements(nextElements);
+		this.syncTransformer();
+	}
+
+	moveSelectedLayer(direction: 1 | -1): void {
+		if (!this.canEdit || this.selectedIds.size === 0) return;
+		const next = [...this.state.elements];
+		const selected = this.selectedIds;
+		let changed = false;
+		if (direction > 0) {
+			for (let index = next.length - 2; index >= 0; index -= 1) {
+				const element = next[index];
+				const following = next[index + 1];
+				if (selected.has(element.id) && !element.locked && !selected.has(following.id)) {
+					next[index] = following;
+					next[index + 1] = element;
+					changed = true;
+				}
+			}
+		} else {
+			for (let index = 1; index < next.length; index += 1) {
+				const element = next[index];
+				const previous = next[index - 1];
+				if (selected.has(element.id) && !element.locked && !selected.has(previous.id)) {
+					next[index] = previous;
+					next[index - 1] = element;
+					changed = true;
+				}
+			}
+		}
+		if (changed) this.commitElements(next);
+	}
+
+	hitElementAtClientPoint(clientX: number, clientY: number): string | null {
+		const bounds = this.container.getBoundingClientRect();
+		const hit = this.stage.getIntersection({
+			x: clientX - bounds.left,
+			y: clientY - bounds.top,
+		});
+		const id = hit?.id();
+		return id && this.elementMap.has(id) ? id : null;
+	}
+
 	updateElements(patches: ReadonlyMap<string, Partial<CanvasElement>>, recordHistory = true): void {
 		if (!this.canEdit || patches.size === 0) return;
 		let changed = false;
 		const nextElements = this.state.elements.map((element) => {
 			const patch = patches.get(element.id);
-			if (!patch) return element;
+			if (!patch || element.locked) return element;
 			changed = true;
 			return { ...element, ...patch };
 		});
@@ -560,6 +626,7 @@ export class CanvasEngine {
 		}
 		const nodes: Konva.Node[] = [];
 		for (const id of this.selectedIds) {
+			if (this.elementMap.get(id)?.locked) continue;
 			const node = this.nodeMap.get(id);
 			if (node) nodes.push(node);
 		}
@@ -568,9 +635,10 @@ export class CanvasEngine {
 	}
 
 	private syncDraggability(): void {
-		const draggable = this.tool === "select";
+		const draggable = this.canEdit && this.tool === "select";
 		for (const node of this.nodeMap.values()) {
-			node.draggable(draggable);
+			const element = this.elementMap.get(node.id());
+			node.draggable(draggable && !element?.locked);
 		}
 	}
 
@@ -587,11 +655,12 @@ export class CanvasEngine {
 				}
 			}
 
-			const draggable = this.tool === "select";
+			const draggable = this.canEdit && this.tool === "select";
 
 			for (let index = 0; index < this.state.elements.length; index += 1) {
 				const element = this.state.elements[index];
 				this.elementMap.set(element.id, element);
+				const elementDraggable = draggable && !element.locked;
 				if (element.type === "image" || element.type === "audio" || element.type === "video") {
 					const mediaNode = this.nodeMap.get(element.id);
 					if (mediaNode) {
@@ -615,7 +684,7 @@ export class CanvasEngine {
 							opacity: (element.opacity / 100) * erasedFade,
 							scaleX: 1,
 							scaleY: 1,
-							draggable,
+							draggable: elementDraggable,
 						});
 						existing.zIndex(index);
 					} else {
@@ -631,7 +700,7 @@ export class CanvasEngine {
 							rotation: element.rotation,
 							opacity: (element.opacity / 100) * erasedFade,
 							padding: 4,
-							draggable,
+							draggable: elementDraggable,
 						});
 						this.attachNodeEvents(textNode, element.id);
 						this.sceneLayer.add(textNode);
@@ -660,7 +729,7 @@ export class CanvasEngine {
 						lineJoin: "round",
 						scaleX: 1,
 						scaleY: 1,
-						draggable,
+						draggable: elementDraggable,
 					});
 					existing.zIndex(index);
 				} else {
@@ -679,7 +748,7 @@ export class CanvasEngine {
 						strokeScaleEnabled: false,
 						lineCap: "round",
 						lineJoin: "round",
-						draggable,
+						draggable: elementDraggable,
 						sceneFunc: (ctx) => {
 							const current = this.elementMap.get(element.id);
 							if (!current) return;
@@ -706,6 +775,10 @@ export class CanvasEngine {
 	private attachNodeEvents(node: Konva.Node, id: string): void {
 		node.on("mousedown touchstart", (event) => {
 			if (!this.canEdit || this.isPanning || this.spacePressed || this.tool === "hand") return;
+			const mouseButton = "button" in event.evt ? event.evt.button : 0;
+			if (mouseButton !== 0) return;
+			const currentElement = this.elementMap.get(id);
+			if (currentElement?.locked) return;
 			if (this.tool === "eraser") {
 				event.cancelBubble = true;
 				this.isErasing = true;
@@ -730,7 +803,7 @@ export class CanvasEngine {
 		node.on("dblclick dbltap", () => {
 			if (!this.canEdit) return;
 			const element = this.elementMap.get(id);
-			if (element?.type !== "text") return;
+			if (element?.type !== "text" || element.locked) return;
 			const [screenX, screenY] = this.worldToScreen(element.x, element.y);
 			this.callbacks.onTextEditRequest?.({
 				elementId: element.id,
@@ -837,6 +910,7 @@ export class CanvasEngine {
 			if (!pointer) return;
 
 			const mouseButton = "button" in event.evt ? event.evt.button : 0;
+			if (mouseButton === 2) return;
 			if (mouseButton === 1 || this.spacePressed || this.tool === "hand" || !this.canEdit) {
 				this.isPanning = true;
 				this.panLastPointer = [pointer.x, pointer.y];
@@ -1063,10 +1137,10 @@ export class CanvasEngine {
 	};
 
 	private markEraseTarget(id: string): void {
-		if (this.pendingEraseIds.has(id)) return;
+		const element = this.elementMap.get(id);
+		if (this.pendingEraseIds.has(id) || element?.locked) return;
 		this.pendingEraseIds.add(id);
 		const node = this.nodeMap.get(id);
-		const element = this.elementMap.get(id);
 		if (node && element) {
 			node.opacity((element.opacity / 100) * 0.35);
 			this.sceneLayer.batchDraw();
@@ -1109,6 +1183,7 @@ export class CanvasEngine {
 
 		if (box.width > 4 || box.height > 4) {
 			for (const element of this.state.elements) {
+				if (element.locked) continue;
 				const node = this.nodeMap.get(element.id);
 				const bounds = node
 					? node.getClientRect({ relativeTo: this.sceneLayer })

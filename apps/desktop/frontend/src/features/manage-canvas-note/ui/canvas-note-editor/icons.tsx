@@ -124,6 +124,20 @@ export const DeleteSelectionIcon = (props: IconProps) => (
 	</svg>
 );
 
+export const MoveUpIcon = (props: IconProps) => (
+	<svg aria-hidden="true" width={props.size ?? 15} height={props.size ?? 15} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+		<path d="M12 19V5" />
+		<path d="m6 11 6-6 6 6" />
+	</svg>
+);
+
+export const MoveDownIcon = (props: IconProps) => (
+	<svg aria-hidden="true" width={props.size ?? 15} height={props.size ?? 15} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+		<path d="M12 5v14" />
+		<path d="m6 13 6 6 6-6" />
+	</svg>
+);
+
 export const CloseIcon = (props: IconProps) => (
 	<svg aria-hidden="true" width={props.size ?? 15} height={props.size ?? 15} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
 		<line x1="6" y1="6" x2="18" y2="18" />
