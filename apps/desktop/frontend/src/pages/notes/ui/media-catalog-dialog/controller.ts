@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { createNoteDisplayTitleIndex } from "@/entities/note";
 import type { TranslationKey } from "@/shared/lib/i18n";
-import { noteMediaSource, type NoteMediaCatalogItem, type NoteMediaType, type NoteSummary, type StudyNote } from "@/entities/note";
+import { documentMediaSources, type NoteMediaCatalogItem, type NoteMediaType, type NoteSummary, type StudyNote } from "@/entities/note";
 import { isDesktopRuntime } from "@/shared/lib/desktop";
 import type { ImportedMedia } from "../../model/media";
 import { readVideoThumbnailSource, selectMediaFiles } from "../../model/media-import";
@@ -95,10 +95,8 @@ export const useMediaCatalogDialogController = (props: MediaCatalogDialogProps) 
 		for (const entry of entries) {
 			if (entry.noteId !== currentNote.id) addMedia(entry.noteId, entry.noteTitle, entry.elementId, entry.source);
 		}
-		for (const element of currentNote.document.elements) {
-			if (element.type === "text") continue;
-			const source = noteMediaSource(element);
-			if (source) addMedia(currentNote.id, currentNote.title, element.id, source);
+		for (const { elementId, source } of documentMediaSources(currentNote.document)) {
+			addMedia(currentNote.id, currentNote.title, elementId, source);
 		}
 		return [...catalog.values()];
 	});

@@ -1,0 +1,297 @@
+import { createEffect, createSignal, Match, onCleanup, Show, Switch, type Component } from "solid-js";
+import type { CanvasElement } from "@/entities/note";
+import { isDesktopRuntime } from "@/shared/lib/desktop";
+import type { TranslationKey } from "@/shared/lib/i18n";
+import NoteAudioPlayer from "@/pages/notes/ui/note-audio-player";
+import NoteVideoPlayer from "@/pages/notes/ui/note-video-player";
+import { readMediaSource } from "@/pages/notes/model/media-import";
+import { resolveNoteImageSource } from "@/pages/notes/model/note-image-url";
+import { styles } from "./style.css.ts";
+
+type Point = { x: number; y: number; width: number; height: number };
+type Interaction = {
+	kind: "move" | "resize";
+	pointerId: number;
+	startX: number;
+	startY: number;
+	initial: Point;
+	aspect: number;
+};
+
+type Props = {
+	vaultId: string;
+	element: CanvasElement;
+	editable: boolean;
+	tool: string;
+	interactive: boolean;
+	selected: boolean;
+	zoom: number;
+	t: (key: TranslationKey) => string;
+	onSelect: (id: string, additive: boolean) => void;
+	onTransform: (id: string, patch: Partial<CanvasElement>) => void;
+	onVolumeChange: (id: string, volume: number) => void;
+	onVideoAspect: (id: string, aspect: number) => void;
+	onDelete: (id: string) => void;
+};
+
+const CanvasMediaNode: Component<Props> = (props) => {
+	const [source, setSource] = createSignal("");
+	const [sourceFailed, setSourceFailed] = createSignal(false);
+	const [preview, setPreview] = createSignal<Point>();
+	let root: HTMLDivElement | undefined;
+	let interaction: Interaction | undefined;
+
+	const sourceKey = () => {
+		const element = props.element;
+		if (element.type === "image") return element.dataUrl ?? element.imageId ?? "";
+		if (element.type === "audio") return element.dataUrl ?? element.audioId ?? "";
+		return element.dataUrl ?? element.videoId ?? "";
+	};
+
+	createEffect(() => {
+		const element = props.element;
+		const key = sourceKey();
+		setSource("");
+		setSourceFailed(false);
+		if (!key) {
+			setSourceFailed(true);
+			return;
+		}
+		if (key.startsWith("data:")) {
+			setSource(key);
+			return;
+		}
+		if (element.type === "image") {
+			const next = resolveNoteImageSource(key, props.vaultId, isDesktopRuntime());
+			if (next) setSource(next);
+			else setSourceFailed(true);
+			return;
+		}
+		if (!isDesktopRuntime()) {
+			setSourceFailed(true);
+			return;
+		}
+		if (element.type !== "audio" && element.type !== "video") return;
+		let active = true;
+		void readMediaSource(key, element.type)
+			.then((value) => {
+				if (active) setSource(value);
+			})
+			.catch((error) => {
+				console.error(error);
+				if (active) setSourceFailed(true);
+			});
+		onCleanup(() => { active = false; });
+	});
+
+	const currentPoint = (): Point => preview() ?? {
+		x: props.element.x,
+		y: props.element.y,
+		width: props.element.width,
+		height: props.element.height,
+	};
+
+	const canInteract = () => props.editable && props.tool === "select";
+
+	const beginInteraction = (event: PointerEvent, kind: Interaction["kind"]) => {
+		if (!canInteract() || event.button !== 0) return;
+		const element = props.element;
+		event.preventDefault();
+		event.stopPropagation();
+		props.onSelect(element.id, event.shiftKey);
+		interaction = {
+			kind,
+			pointerId: event.pointerId,
+			startX: event.clientX,
+			startY: event.clientY,
+			initial: {
+				x: element.x,
+				y: element.y,
+				width: element.width,
+				height: element.height,
+			},
+			aspect: element.height > 0 ? element.width / element.height : 1,
+		};
+		setPreview({ ...interaction.initial });
+		try {
+			root?.setPointerCapture(event.pointerId);
+		} catch {
+			// Synthetic or already released pointers cannot be captured; the interaction still works.
+		}
+	};
+
+	const onPointerMove = (event: PointerEvent) => {
+		if (!interaction || interaction.pointerId !== event.pointerId) return;
+		const dx = (event.clientX - interaction.startX) / Math.max(0.01, props.zoom);
+		const dy = (event.clientY - interaction.startY) / Math.max(0.01, props.zoom);
+		if (interaction.kind === "move") {
+			setPreview({
+				...interaction.initial,
+				x: interaction.initial.x + dx,
+				y: interaction.initial.y + dy,
+			});
+			return;
+		}
+		const element = props.element;
+		if (element.type === "audio") {
+			setPreview({
+				...interaction.initial,
+				width: Math.max(180, interaction.initial.width + dx),
+			});
+			return;
+		}
+		const aspect = interaction.aspect || 1;
+		const width = Math.max(40, interaction.initial.width + dx);
+		setPreview({
+			...interaction.initial,
+			width,
+			height: width / aspect,
+		});
+	};
+
+	const finishInteraction = (event: PointerEvent) => {
+		if (!interaction || interaction.pointerId !== event.pointerId) return;
+		const current = preview();
+		interaction = undefined;
+		try {
+			if (root?.hasPointerCapture(event.pointerId)) root.releasePointerCapture(event.pointerId);
+		} catch {
+			// Ignore an unavailable pointer capture during cleanup.
+		}
+		setPreview(undefined);
+		if (!current) return;
+		const element = props.element;
+		const patch: Partial<CanvasElement> = {};
+		if (Math.abs(current.x - element.x) > 0.01) patch.x = Math.round(current.x * 10) / 10;
+		if (Math.abs(current.y - element.y) > 0.01) patch.y = Math.round(current.y * 10) / 10;
+		if (Math.abs(current.width - element.width) > 0.01) patch.width = Math.round(current.width * 10) / 10;
+		if (Math.abs(current.height - element.height) > 0.01) patch.height = Math.round(current.height * 10) / 10;
+		if (Object.keys(patch).length) props.onTransform(element.id, patch);
+	};
+
+	const handlePointerDown = (event: PointerEvent) => {
+		if (props.editable && props.tool === "eraser") {
+			event.preventDefault();
+			event.stopPropagation();
+			props.onDelete(props.element.id);
+			return;
+		}
+		if (!canInteract()) return;
+		if (props.element.type === "image") {
+			beginInteraction(event, "move");
+		}
+	};
+
+	const handleVideoMetadata = (event: Event & { currentTarget: HTMLVideoElement }) => {
+		const video = event.currentTarget;
+		if (!video.videoWidth || !video.videoHeight || props.element.type !== "video") return;
+		props.onVideoAspect(props.element.id, video.videoWidth / video.videoHeight);
+	};
+
+	const handleVolumeChange = (volume: number) => {
+		if (props.element.type === "audio") props.onVolumeChange(props.element.id, volume);
+	};
+
+	return (
+		<div
+			ref={root}
+			class={styles.mediaNode}
+			classList={{
+				[styles.mediaNodeSelected]: props.selected,
+				[styles.mediaLocked]: !props.interactive,
+			}}
+			style={{
+				left: `${currentPoint().x}px`,
+				top: `${currentPoint().y}px`,
+				width: `${currentPoint().width}px`,
+				height: `${currentPoint().height}px`,
+				opacity: props.element.opacity / 100,
+				"pointer-events": props.interactive ? "auto" : "none",
+			}}
+			onPointerDown={handlePointerDown}
+			onPointerMove={onPointerMove}
+			onPointerUp={finishInteraction}
+			onPointerCancel={finishInteraction}
+		>
+			<Show when={canInteract()}>
+				<button
+					type="button"
+					class={styles.mediaGrip}
+					aria-label={props.t("canvasMoveMedia")}
+					title={props.t("canvasMoveMedia")}
+					onPointerDown={(event) => beginInteraction(event, "move")}
+				>
+					<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+						<circle cx="8" cy="6" r="2" /><circle cx="16" cy="6" r="2" />
+						<circle cx="8" cy="12" r="2" /><circle cx="16" cy="12" r="2" />
+						<circle cx="8" cy="18" r="2" /><circle cx="16" cy="18" r="2" />
+					</svg>
+				</button>
+			</Show>
+
+			<Switch>
+				<Match when={props.element.type === "image"}>
+					<Show
+						when={source()}
+						fallback={<div class={styles.mediaFallback}>{sourceFailed() ? props.t("canvasMediaLoadFailed") : "…"}</div>}
+					>
+						<img
+							class={styles.mediaImage}
+							src={source()}
+							alt=""
+							draggable={false}
+							onError={() => setSourceFailed(true)}
+						/>
+					</Show>
+				</Match>
+				<Match when={props.element.type === "audio"}>
+					<div class={styles.mediaPlayer}>
+						<NoteAudioPlayer
+							source={source()}
+							sourceFailed={sourceFailed()}
+							volume={props.element.volume ?? 0.5}
+							hidden={false}
+							t={props.t}
+							onVolumeChange={handleVolumeChange}
+						/>
+					</div>
+				</Match>
+				<Match when={props.element.type === "video"}>
+					<div class={styles.mediaPlayer}>
+						<NoteVideoPlayer
+							source={source()}
+							sourceFailed={sourceFailed()}
+							hidden={false}
+							t={props.t}
+							onLoadedMetadata={handleVideoMetadata}
+						/>
+					</div>
+				</Match>
+			</Switch>
+
+			<Show when={props.editable && props.tool === "eraser"}>
+				<div
+					class={styles.mediaEraseHit}
+					onPointerDown={(event) => {
+						event.preventDefault();
+						event.stopPropagation();
+						props.onDelete(props.element.id);
+					}}
+				/>
+			</Show>
+
+			<Show when={canInteract() && props.selected}>
+				<div
+					class={styles.mediaResize}
+					role="slider"
+					tabIndex={-1}
+					aria-label={props.t("canvasResizeMedia")}
+					title={props.t("canvasResizeMedia")}
+					onPointerDown={(event) => beginInteraction(event, "resize")}
+				/>
+			</Show>
+		</div>
+	);
+};
+
+export default CanvasMediaNode;

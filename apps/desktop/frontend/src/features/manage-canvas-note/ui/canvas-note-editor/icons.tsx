@@ -1,0 +1,140 @@
+import type { CanvasTool } from "../../model/canvas-types";
+
+type IconProps = { size?: number };
+
+export const ToolIcon = (props: { tool: CanvasTool }) => {
+	const size = 15;
+	switch (props.tool) {
+		case "select":
+			return (
+				<svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+					<path d="M5 4l13 7-6 2-2 6-5-15z" />
+				</svg>
+			);
+		case "hand":
+			return (
+				<svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+					<path d="M18 11V6a2 2 0 0 0-4 0v4M14 10V4a2 2 0 0 0-4 0v6M10 10V6a2 2 0 0 0-4 0v8l-1.5-1.5a2 2 0 0 0-2.8 2.8l4.8 4.8A5 5 0 0 0 10 21.5h4a6 6 0 0 0 6-6V9a2 2 0 0 0-2-2 2 2 0 0 0-2 2" />
+				</svg>
+			);
+		case "freedraw":
+			return (
+				<svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+					<path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+				</svg>
+			);
+		case "rectangle":
+			return (
+				<svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+					<rect x="4" y="5" width="16" height="14" />
+				</svg>
+			);
+		case "ellipse":
+			return (
+				<svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+					<ellipse cx="12" cy="12" rx="8" ry="7" />
+				</svg>
+			);
+		case "diamond":
+			return (
+				<svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+					<polygon points="12,3 21,12 12,21 3,12" />
+				</svg>
+			);
+		case "line":
+			return (
+				<svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+					<line x1="5" y1="19" x2="19" y2="5" />
+				</svg>
+			);
+		case "arrow":
+			return (
+				<svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+					<line x1="5" y1="19" x2="19" y2="5" />
+					<polyline points="11 5 19 5 19 13" />
+				</svg>
+			);
+		case "text":
+			return (
+				<svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+					<polyline points="5 6 5 4 19 4 19 6" />
+					<line x1="12" y1="4" x2="12" y2="20" />
+					<line x1="9" y1="20" x2="15" y2="20" />
+				</svg>
+			);
+		case "eraser":
+			return (
+				<svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+					<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" />
+					<path d="M22 21H7" />
+					<path d="m5 11 9 9" />
+				</svg>
+			);
+	}
+};
+
+export const UndoIcon = (props: IconProps) => (
+	<svg aria-hidden="true" width={props.size ?? 15} height={props.size ?? 15} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+		<path d="M9 14L4 9l5-5" />
+		<path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+	</svg>
+);
+
+export const RedoIcon = (props: IconProps) => (
+	<svg aria-hidden="true" width={props.size ?? 15} height={props.size ?? 15} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+		<path d="M15 14l5-5-5-5" />
+		<path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+	</svg>
+);
+
+export const GridIcon = (props: IconProps) => (
+	<svg aria-hidden="true" width={props.size ?? 15} height={props.size ?? 15} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+		<circle cx="6" cy="6" r="1.2" fill="currentColor" />
+		<circle cx="12" cy="6" r="1.2" fill="currentColor" />
+		<circle cx="18" cy="6" r="1.2" fill="currentColor" />
+		<circle cx="6" cy="12" r="1.2" fill="currentColor" />
+		<circle cx="12" cy="12" r="1.2" fill="currentColor" />
+		<circle cx="18" cy="12" r="1.2" fill="currentColor" />
+		<circle cx="6" cy="18" r="1.2" fill="currentColor" />
+		<circle cx="12" cy="18" r="1.2" fill="currentColor" />
+		<circle cx="18" cy="18" r="1.2" fill="currentColor" />
+	</svg>
+);
+
+export const ClearIcon = (props: IconProps) => (
+	<svg aria-hidden="true" width={props.size ?? 15} height={props.size ?? 15} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+		<polyline points="3 6 5 6 21 6" />
+		<path d="M8 6V4h8v2" />
+		<path d="M19 6l-1 14H6L5 6" />
+	</svg>
+);
+
+export const StrokeWidthIcon = (props: { weight: number }) => {
+	const height = props.weight <= 2 ? 1.5 : props.weight <= 4 ? 3.5 : 6.5;
+	const y = 12 - height / 2;
+	return (
+		<svg aria-hidden="true" width={15} height={15} viewBox="0 0 24 24" fill="currentColor">
+			<rect x="3" y={y} width="18" height={height} />
+		</svg>
+	);
+};
+
+export const RoughStyleIcon = (props: { rough: boolean }) => (
+	<svg aria-hidden="true" width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+		{props.rough ? <path d="M3 14c2.2-4 4.2-4 6 0s3.8 4 6 0 3.8-4 6 0" /> : <line x1="3" y1="12" x2="21" y2="12" />}
+	</svg>
+);
+
+export const DeleteSelectionIcon = (props: IconProps) => (
+	<svg aria-hidden="true" width={props.size ?? 15} height={props.size ?? 15} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+		<line x1="6" y1="6" x2="18" y2="18" />
+		<line x1="18" y1="6" x2="6" y2="18" />
+	</svg>
+);
+
+export const CloseIcon = (props: IconProps) => (
+	<svg aria-hidden="true" width={props.size ?? 15} height={props.size ?? 15} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+		<line x1="6" y1="6" x2="18" y2="18" />
+		<line x1="18" y1="6" x2="6" y2="18" />
+	</svg>
+);

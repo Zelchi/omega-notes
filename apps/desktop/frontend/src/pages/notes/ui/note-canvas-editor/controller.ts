@@ -5,7 +5,7 @@ import {
 	createAudioElement,
 	createImageElement,
 	createVideoElement,
-	type NoteDocument,
+	type NoteTextDocument,
 	type NoteElement,
 	type NoteMediaType,
 	type NotePositionedElement,
@@ -25,12 +25,12 @@ export type NoteCanvasEditorProps = {
 	vaultId: string;
 	noteId: string;
 	noteTitle: string;
-	document: NoteDocument;
+	document: NoteTextDocument;
 	notes: NoteSummary[];
 	referenceTitles: Record<string, string>;
 	mode: "edit" | "view";
 	t: (key: TranslationKey) => string;
-	onChange: (document: NoteDocument) => void;
+	onChange: (document: NoteTextDocument) => void;
 	onDeleteMedia?: (mediaType: NoteMediaType, mediaId: string) => Promise<void>;
 	onDelete?: () => void;
 	deleteDisabled?: boolean;
@@ -106,7 +106,7 @@ export const useNoteCanvasEditorController = (props: NoteCanvasEditorProps) => {
 			...Object.entries(props.referenceTitles).filter(([id]) => !ids.has(id)).map(([id, title]) => ({ id, title })),
 		]);
 	});
-	const flowDocument = createMemo<NoteDocument>(() => {
+	const flowDocument = createMemo<NoteTextDocument>(() => {
 		const text = props.document.elements.find(
 			(element): element is NoteTextElement => element.type === "text",
 		)!;
@@ -146,7 +146,7 @@ export const useNoteCanvasEditorController = (props: NoteCanvasEditorProps) => {
 		};
 	};
 
-	const emitDocument = (document: NoteDocument): void => {
+	const emitDocument = (document: NoteTextDocument): void => {
 		const base = flowDocument();
 		const text = base.elements.find((element): element is NoteTextElement => element.type === "text")!;
 		const positionedElements = document.elements.filter(

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use super::models::{NoteDocument, NoteElement, NoteSummary};
+use super::models::{CanvasElementType, NoteDocument, NoteElement, NoteSummary};
 use crate::names::normalize_name;
 
 pub(crate) fn note_title_indexes(
@@ -100,39 +100,57 @@ fn map_text_outside_code(content: &str, mut rewrite: impl FnMut(&str) -> String)
     result
 }
 
+fn collect_reference_targets(text: &str, targets: &mut HashSet<String>) {
+    if !text.contains("[[") {
+        return;
+    }
+    map_text_outside_code(text, |prose| {
+        let mut cursor = 0;
+        while let Some(start) = prose[cursor..].find("[[") {
+            let start = cursor + start + 2;
+            let Some(end) = prose[start..].find("]]") else {
+                break;
+            };
+            let end = start + end;
+            let body = &prose[start..end];
+            if !body.contains([']', '\r', '\n']) {
+                let target = body
+                    .split('|')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                if !target.is_empty() {
+                    targets.insert(target);
+                }
+            }
+            cursor = end + 2;
+        }
+        String::new()
+    });
+}
+
 pub(crate) fn note_reference_targets(document: &NoteDocument) -> HashSet<String> {
     let mut targets = HashSet::new();
-    for element in &document.elements {
-        let NoteElement::Text { text, .. } = element else {
-            continue;
-        };
-        if !text.contains("[[") {
-            continue;
-        }
-        map_text_outside_code(text, |prose| {
-            let mut cursor = 0;
-            while let Some(start) = prose[cursor..].find("[[") {
-                let start = cursor + start + 2;
-                let Some(end) = prose[start..].find("]]") else {
-                    break;
+    match document {
+        NoteDocument::Text { elements, .. } => {
+            for element in elements {
+                let NoteElement::Text { text, .. } = element else {
+                    continue;
                 };
-                let end = start + end;
-                let body = &prose[start..end];
-                if !body.contains([']', '\r', '\n']) {
-                    let target = body
-                        .split('|')
-                        .next()
-                        .unwrap_or_default()
-                        .trim()
-                        .to_string();
-                    if !target.is_empty() {
-                        targets.insert(target);
-                    }
-                }
-                cursor = end + 2;
+                collect_reference_targets(text, &mut targets);
             }
-            String::new()
-        });
+        }
+        NoteDocument::Canvas { elements, .. } => {
+            for element in elements {
+                if element.element_type != CanvasElementType::Text {
+                    continue;
+                }
+                if let Some(text) = &element.text {
+                    collect_reference_targets(text, &mut targets);
+                }
+            }
+        }
     }
     targets
 }
@@ -198,23 +216,44 @@ pub(crate) fn rename_resolved_note_links(
         return (document.clone(), false);
     }
 
-    let mut updated = document.clone();
+    let rewrite = |text: &str| {
+        map_text_outside_code(text, |prose| {
+            rewrite_prose_links(
+                prose,
+                previous_title,
+                next_title,
+                renamed_id,
+                notes_by_id,
+                notes_by_title,
+            )
+        })
+    };
     let mut changed = false;
-    for element in &mut updated.elements {
-        if let NoteElement::Text { text, .. } = element {
-            let rewritten = map_text_outside_code(text, |prose| {
-                rewrite_prose_links(
-                    prose,
-                    previous_title,
-                    next_title,
-                    renamed_id,
-                    notes_by_id,
-                    notes_by_title,
-                )
-            });
-            if *text != rewritten {
-                *text = rewritten;
-                changed = true;
+    let mut updated = document.clone();
+    match &mut updated {
+        NoteDocument::Text { elements, .. } => {
+            for element in elements {
+                if let NoteElement::Text { text, .. } = element {
+                    let rewritten = rewrite(text);
+                    if *text != rewritten {
+                        *text = rewritten;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        NoteDocument::Canvas { elements, .. } => {
+            for element in elements {
+                if element.element_type != CanvasElementType::Text {
+                    continue;
+                }
+                if let Some(text) = &mut element.text {
+                    let rewritten = rewrite(text);
+                    if *text != rewritten {
+                        *text = rewritten;
+                        changed = true;
+                    }
+                }
             }
         }
     }

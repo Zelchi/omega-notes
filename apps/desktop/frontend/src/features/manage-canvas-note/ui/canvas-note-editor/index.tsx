@@ -1,0 +1,730 @@
+import { createEffect, createMemo, createSignal, For, lazy, onCleanup, onMount, Show, Suspense, type Component } from "solid-js";
+import Button from "@/shared/ui/button";
+import Icon from "@/shared/ui/icon";
+import { cx } from "@/shared/lib/classes";
+import type { TranslationKey } from "@/shared/lib/i18n";
+import { createPresence } from "@/shared/lib/presence";
+import { createUuidV7 } from "@/shared/lib/ids";
+import { isDesktopRuntime } from "@/shared/lib/desktop";
+import {
+	listNoteMedia,
+	type CanvasElement,
+	type CanvasNoteDocument,
+	type NoteMediaType,
+	type NoteSummary,
+} from "@/entities/note";
+import { onMediaFilesDropped } from "@/pages/notes/api/media.repository";
+import type { ImportedMedia } from "@/pages/notes/model/media";
+import { attachMediaFiles, importClipboardImages, importMediaPaths } from "@/pages/notes/model/media-import";
+import { resolveNoteImageSource } from "@/pages/notes/model/note-image-url";
+import { useMediaCatalogDialogController } from "@/pages/notes/ui/media-catalog-dialog/controller";
+import { CanvasEngine } from "../../model/canvas-engine";
+import {
+	CANVAS_BACKGROUND_PALETTE,
+	CANVAS_FILL_PALETTE,
+	CANVAS_STROKE_PALETTE,
+	DEFAULT_CANVAS_TOOL_STYLE,
+	type CanvasCamera,
+	type CanvasTextEditRequest,
+	type CanvasTool,
+	type CanvasToolStyle,
+} from "../../model/canvas-types";
+import CanvasMediaNode from "./canvas-media-node";
+import ColorMenu from "./color-menu";
+import {
+	ClearIcon,
+	DeleteSelectionIcon,
+	GridIcon,
+	RedoIcon,
+	RoughStyleIcon,
+	StrokeWidthIcon,
+	ToolIcon,
+	UndoIcon,
+} from "./icons";
+import { styles } from "./style.css.ts";
+
+const MediaCatalogDialog = lazy(() => import("@/pages/notes/ui/media-catalog-dialog"));
+
+type Props = {
+	vaultId: string;
+	noteId: string;
+	noteTitle: string;
+	document: CanvasNoteDocument;
+	notes: NoteSummary[];
+	mode: "edit" | "view";
+	t: (key: TranslationKey) => string;
+	onChange: (document: CanvasNoteDocument) => void;
+	onDeleteMedia?: (mediaType: NoteMediaType, mediaId: string) => Promise<void>;
+	onDelete?: () => void;
+	deleteDisabled?: boolean;
+};
+
+const TOOLS: readonly { id: CanvasTool; labelKey: TranslationKey; key: string }[] = [
+	{ id: "select", labelKey: "canvasToolSelect", key: "V" },
+	{ id: "hand", labelKey: "canvasToolHand", key: "H" },
+	{ id: "freedraw", labelKey: "canvasToolFreedraw", key: "P" },
+	{ id: "rectangle", labelKey: "canvasToolRectangle", key: "R" },
+	{ id: "ellipse", labelKey: "canvasToolEllipse", key: "O" },
+	{ id: "diamond", labelKey: "canvasToolDiamond", key: "D" },
+	{ id: "line", labelKey: "canvasToolLine", key: "L" },
+	{ id: "arrow", labelKey: "canvasToolArrow", key: "A" },
+	{ id: "text", labelKey: "canvasToolText", key: "T" },
+	{ id: "eraser", labelKey: "canvasToolEraser", key: "E" },
+];
+
+const STROKE_WIDTHS = [2, 4, 7] as const;
+const CLIPBOARD_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif"]);
+
+const createSeed = (): number => Math.floor(Math.random() * 2147483640) + 1;
+
+const baseMediaElement = (
+	type: "image" | "audio" | "video",
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+): CanvasElement => ({
+	id: createUuidV7(),
+	type,
+	x,
+	y,
+	width,
+	height,
+	rotation: 0,
+	stroke: "#f0f0f1",
+	fill: "transparent",
+	strokeWidth: 2,
+	strokeStyle: "solid",
+	fillStyle: "hachure",
+	roughness: 0,
+	opacity: 100,
+	seed: createSeed(),
+});
+
+const CanvasNoteEditor: Component<Props> = (props) => {
+	let hostRef: HTMLDivElement | undefined;
+	let stageWrapRef: HTMLDivElement | undefined;
+	let textareaRef: HTMLTextAreaElement | undefined;
+	let engine: CanvasEngine | undefined;
+	let disposed = false;
+	let lastSerializedState = JSON.stringify(props.document);
+	const mountedNoteId = props.noteId;
+	const mountedVaultId = props.vaultId;
+
+	const [activeTool, setActiveTool] = createSignal<CanvasTool>("freedraw");
+	const [styleState, setStyleState] = createSignal<CanvasToolStyle>({ ...DEFAULT_CANVAS_TOOL_STYLE });
+	const [selectedIds, setSelectedIds] = createSignal<string[]>([]);
+	const [canUndo, setCanUndo] = createSignal(false);
+	const [canRedo, setCanRedo] = createSignal(false);
+	const [zoom, setZoom] = createSignal(1);
+	const [camera, setCamera] = createSignal<CanvasCamera>({ x: 0, y: 0, zoom: 1 });
+	const [textEdit, setTextEdit] = createSignal<CanvasTextEditRequest | null>(null);
+	const [textDraft, setTextDraft] = createSignal("");
+	const [pasteError, setPasteError] = createSignal(false);
+	const [mediaImportError, setMediaImportError] = createSignal(false);
+	const [catalogOpen, setCatalogOpen] = createSignal(false);
+	let pasteErrorTimer: ReturnType<typeof setTimeout> | undefined;
+	let mediaImportErrorTimer: ReturnType<typeof setTimeout> | undefined;
+	let lastEditTool: CanvasTool = "freedraw";
+	let suppressNextTextOpen = false;
+
+	const editable = () => props.mode === "edit";
+	const styleControlsActive = () => editable() && activeTool() !== "hand" && activeTool() !== "eraser";
+	const catalogPresence = createPresence(catalogOpen, 210);
+	const mediaElements = createMemo(() =>
+		props.document.elements.filter((element) => element.type === "image" || element.type === "audio" || element.type === "video"),
+	);
+	const mediaInteractive = () => !editable() || activeTool() === "select" || activeTool() === "eraser";
+
+	onCleanup(() => {
+		clearTimeout(pasteErrorTimer);
+		clearTimeout(mediaImportErrorTimer);
+		const current = textEdit();
+		if (current && engine && !disposed) {
+			engine.commitTextEdit(current.elementId, current.worldX, current.worldY, textDraft(), current.fontSize, current.color);
+		}
+		disposed = true;
+		engine?.destroy();
+		engine = undefined;
+		textareaRef = undefined;
+	});
+
+	const selectTool = (tool: CanvasTool) => {
+		if (!editable()) return;
+		lastEditTool = tool;
+		setActiveTool(tool);
+		engine?.setTool(tool);
+	};
+
+	const updateStyle = (patch: Partial<CanvasToolStyle>) => {
+		if (!editable()) return;
+		const next = { ...styleState(), ...patch };
+		setStyleState(next);
+		engine?.setStyle(next);
+		if (selectedIds().length > 0) engine?.patchSelectedElements(patch);
+	};
+
+	const commitTextEditor = () => {
+		const current = textEdit();
+		if (!current) return;
+		setTextEdit(null);
+		if (!editable() || props.noteId !== mountedNoteId) return;
+		engine?.commitTextEdit(current.elementId, current.worldX, current.worldY, textDraft(), current.fontSize, current.color);
+	};
+
+	const screenToWorld = (clientX: number, clientY: number) => {
+		const bounds = hostRef?.getBoundingClientRect();
+		const current = camera();
+		if (!bounds) return { x: 0, y: 0 };
+		return {
+			x: (clientX - bounds.left - current.x) / current.zoom,
+			y: (clientY - bounds.top - current.y) / current.zoom,
+		};
+	};
+
+	const viewportCenter = () => {
+		const bounds = hostRef?.getBoundingClientRect();
+		const current = camera();
+		if (!bounds) return { x: 0, y: 0 };
+		return {
+			x: (bounds.width / 2 - current.x) / current.zoom,
+			y: (bounds.height / 2 - current.y) / current.zoom,
+		};
+	};
+
+	const canImport = () => !disposed && editable() && props.noteId === mountedNoteId && props.vaultId === mountedVaultId;
+
+	const loadImageSize = (source: Extract<ImportedMedia, { type: "image" }>): Promise<{ width: number; height: number }> => {
+		const key = "imageId" in source ? source.imageId : source.dataUrl;
+		const url = resolveNoteImageSource(key, props.vaultId, isDesktopRuntime());
+		if (!url) return Promise.resolve({ width: 360, height: 240 });
+		return new Promise((resolve) => {
+			const image = new Image();
+			image.onload = () => resolve({
+				width: image.naturalWidth || 360,
+				height: image.naturalHeight || 240,
+			});
+			image.onerror = () => resolve({ width: 360, height: 240 });
+			image.src = url;
+		});
+	};
+
+	async function insertMedia(sources: ImportedMedia[], point?: { x: number; y: number }): Promise<void> {
+		if (!sources.length || !canImport()) return;
+		const center = point ?? viewportCenter();
+		const elements: CanvasElement[] = [];
+		let index = 0;
+		for (const source of sources) {
+			const offsetX = center.x + index * 20;
+			const offsetY = center.y + index * 20;
+			index += 1;
+			if (source.type === "image") {
+				const natural = await loadImageSize(source);
+				const width = Math.min(360, Math.max(40, natural.width));
+				const height = Math.max(1, (width / Math.max(1, natural.width)) * natural.height);
+				elements.push({
+					...baseMediaElement("image", offsetX - width / 2, offsetY - height / 2, Math.round(width * 10) / 10, Math.round(height * 10) / 10),
+					...("imageId" in source ? { imageId: source.imageId } : { dataUrl: source.dataUrl }),
+				});
+			} else if (source.type === "audio") {
+				elements.push({
+					...baseMediaElement("audio", offsetX - 170, offsetY - 27, 340, 54),
+					volume: 0.5,
+					extension: source.extension,
+					...("audioId" in source ? { audioId: source.audioId } : { dataUrl: source.dataUrl }),
+				});
+			} else {
+				elements.push({
+					...baseMediaElement("video", offsetX - 180, offsetY - 101.5, 360, 203),
+					extension: source.extension,
+					...("videoId" in source ? { videoId: source.videoId } : { dataUrl: source.dataUrl }),
+				});
+			}
+		}
+		if (!canImport() || !engine || !elements.length) return;
+		engine.addElements(elements);
+	}
+
+	const reportMediaImportError = () => {
+		if (disposed || !canImport()) return;
+		setMediaImportError(true);
+		clearTimeout(mediaImportErrorTimer);
+		mediaImportErrorTimer = setTimeout(() => setMediaImportError(false), 4000);
+	};
+
+	async function importMedia(
+		load: (canLoad: () => boolean) => Promise<ImportedMedia[]>,
+		point?: { x: number; y: number },
+	): Promise<void> {
+		if (!canImport()) return;
+		const sources = await load(canImport);
+		if (canImport()) await insertMedia(sources, point);
+	}
+
+	async function importFiles(files: File[], point?: { x: number; y: number }): Promise<void> {
+		setMediaImportError(false);
+		await importMedia((canLoad) => attachMediaFiles(files, canLoad, reportMediaImportError), point);
+	}
+
+	async function importPaths(paths: string[], point?: { x: number; y: number }): Promise<void> {
+		setMediaImportError(false);
+		await importMedia((canLoad) => importMediaPaths(paths, canLoad, reportMediaImportError), point);
+	}
+
+	const pasteImages = (files: File[]) => {
+		if (!editable() || disposed) return;
+		setPasteError(false);
+		const check = () => !disposed && editable() && props.noteId === mountedNoteId && props.vaultId === mountedVaultId;
+		void importClipboardImages(files, check).then((sources) => {
+			if (check()) void insertMedia(sources);
+		}).catch((error) => {
+			console.error(error);
+			if (!check()) return;
+			setPasteError(true);
+			clearTimeout(pasteErrorTimer);
+			pasteErrorTimer = setTimeout(() => setPasteError(false), 3000);
+		});
+	};
+
+	const catalog = useMediaCatalogDialogController({
+		get open() { return catalogPresence.present(); },
+		vaultId: props.vaultId,
+		currentNote: () => ({
+			id: props.noteId,
+			title: props.noteTitle,
+			updatedAt: props.notes.find((note) => note.id === props.noteId)?.updatedAt ?? 0,
+			document: props.document,
+		}),
+		notes: () => props.notes,
+		loadMediaCatalog: listNoteMedia,
+		t: props.t,
+		onClose: () => setCatalogOpen(false),
+		onSelect: (media) => { void insertMedia([media]); },
+		onImportFiles: (files) => importFiles(files),
+		onImportPaths: (paths) => importPaths(paths),
+		onDeleteMedia: props.onDeleteMedia ?? (async () => { throw new Error("MEDIA_DELETE_UNAVAILABLE"); }),
+	});
+
+	const handleMediaTransform = (id: string, patch: Partial<CanvasElement>) => {
+		if (!editable()) return;
+		engine?.updateElements(new Map([[id, patch]]));
+	};
+
+	const handleVideoAspect = (id: string, aspect: number) => {
+		if (!editable() || !(aspect > 0)) return;
+		const element = props.document.elements.find((item) => item.id === id);
+		if (!element || element.type !== "video") return;
+		const height = Math.max(1, Math.round((element.width / aspect) * 10) / 10);
+		if (Math.abs(height - element.height) < 0.5) return;
+		engine?.updateElements(new Map([[id, { height }]]));
+	};
+
+	onMount(() => {
+		if (!hostRef) return;
+		const initial = props.document;
+		lastSerializedState = JSON.stringify(initial);
+		engine = new CanvasEngine(hostRef, {
+			onStateChange: (next) => {
+				if (disposed || props.noteId !== mountedNoteId || props.vaultId !== mountedVaultId) return;
+				lastSerializedState = JSON.stringify(next);
+				props.onChange(next);
+			},
+			onSelectionChange: (ids) => setSelectedIds(ids),
+			onToolChange: (tool) => {
+				setActiveTool(tool);
+				if (editable() && tool !== "hand") lastEditTool = tool;
+			},
+			onCameraChange: (next) => {
+				setCamera(next);
+				setZoom(next.zoom);
+			},
+			onHistoryChange: (status) => {
+				setCanUndo(status.canUndo);
+				setCanRedo(status.canRedo);
+			},
+			onTextEditRequest: (request) => {
+				if (!editable()) return;
+				if (suppressNextTextOpen) {
+					suppressNextTextOpen = false;
+					return;
+				}
+				const maxLeft = Math.max(8, (hostRef?.clientWidth ?? 400) - 160);
+				const maxTop = Math.max(8, (hostRef?.clientHeight ?? 300) - 48);
+				setTextDraft(request.initialText);
+				setTextEdit({
+					...request,
+					screenX: Math.min(Math.max(4, request.screenX), maxLeft),
+					screenY: Math.min(Math.max(4, request.screenY), maxTop),
+				});
+				requestAnimationFrame(() => {
+					if (!textareaRef) return;
+					textareaRef.focus();
+					if (request.elementId) textareaRef.select();
+				});
+			},
+		});
+		engine.setStyle(styleState());
+		engine.setActive(true);
+		engine.resetState(initial);
+		engine.setCanEdit(editable());
+		if (editable()) engine.setTool(activeTool());
+
+		if (isDesktopRuntime()) {
+			let activeListener = true;
+			let stopListener: (() => void) | undefined;
+			void onMediaFilesDropped(({ paths, x, y }) => {
+				if (!editable() || !hostRef) return;
+				const bounds = hostRef.getBoundingClientRect();
+				if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) return;
+				void importPaths(paths, screenToWorld(x, y)).catch(console.error);
+			}).then((stop) => {
+				if (activeListener) stopListener = stop;
+				else stop();
+			}).catch(console.error);
+			onCleanup(() => {
+				activeListener = false;
+				stopListener?.();
+			});
+		} else {
+			const stage = stageWrapRef;
+			const onDragOver = (event: DragEvent) => {
+				if (editable() && event.dataTransfer?.files.length) event.preventDefault();
+			};
+			const onDrop = (event: DragEvent) => {
+				if (!editable() || !event.dataTransfer?.files.length) return;
+				event.preventDefault();
+				const files = [...event.dataTransfer.files];
+				void importFiles(files, screenToWorld(event.clientX, event.clientY)).catch(console.error);
+			};
+			stage?.addEventListener("dragover", onDragOver);
+			stage?.addEventListener("drop", onDrop);
+			onCleanup(() => {
+				stage?.removeEventListener("dragover", onDragOver);
+				stage?.removeEventListener("drop", onDrop);
+			});
+		}
+
+		const onPaste = (event: ClipboardEvent) => {
+			if (!editable() || disposed) return;
+			const target = event.target as HTMLElement | null;
+			if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+			if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+			const files = [...(event.clipboardData?.files ?? [])].filter((file) => CLIPBOARD_IMAGE_TYPES.has(file.type.toLowerCase()));
+			if (!files.length) return;
+			event.preventDefault();
+			pasteImages(files);
+		};
+		window.addEventListener("paste", onPaste);
+		onCleanup(() => window.removeEventListener("paste", onPaste));
+	});
+
+	createEffect(() => {
+		const incoming = props.document;
+		const serialized = JSON.stringify(incoming);
+		if (serialized === lastSerializedState) return;
+		lastSerializedState = serialized;
+		engine?.setState(incoming, false);
+	});
+
+	createEffect(() => {
+		const canEdit = editable();
+		if (!engine) return;
+		engine.setCanEdit(canEdit);
+		if (canEdit) {
+			engine.setTool(lastEditTool);
+			setActiveTool(lastEditTool);
+		}
+	});
+
+	return (
+		<div class={styles.root}>
+			<header class={styles.toolbar}>
+				<Show when={editable()}>
+					<div class={styles.cluster}>
+						<For each={TOOLS}>
+							{(tool) => {
+								const label = () => props.t(tool.labelKey);
+								return (
+									<Button
+										type="button"
+										class={cx(styles.button, activeTool() === tool.id && styles.activeButton)}
+										aria-label={label()}
+										aria-pressed={activeTool() === tool.id}
+										title={`${label()} (${tool.key})`}
+										onClick={() => selectTool(tool.id)}
+									>
+										<ToolIcon tool={tool.id} />
+									</Button>
+								);
+							}}
+						</For>
+						<Button
+							type="button"
+							class={styles.button}
+							aria-label={props.t("attachMedia")}
+							title={props.t("attachMedia")}
+							onClick={() => setCatalogOpen(true)}
+						>
+							<Icon name="attachment" size={15} />
+						</Button>
+					</div>
+
+					<div class={styles.styleCluster}>
+						<Button
+							type="button"
+							class={styles.colorTrigger}
+							disabled={!styleControlsActive()}
+							aria-label={props.t("canvasStrokeWidth")}
+							title={`${props.t("canvasStrokeWidth")}: ${styleState().strokeWidth}px`}
+							onClick={() => {
+								const currentIndex = STROKE_WIDTHS.indexOf(styleState().strokeWidth as (typeof STROKE_WIDTHS)[number]);
+								const nextWidth = STROKE_WIDTHS[(currentIndex + 1) % STROKE_WIDTHS.length];
+								updateStyle({ strokeWidth: nextWidth });
+							}}
+						>
+							<StrokeWidthIcon weight={styleState().strokeWidth} />
+						</Button>
+						<Button
+							type="button"
+							class={styles.colorTrigger}
+							disabled={!styleControlsActive()}
+							aria-label={styleState().roughness > 0.2 ? props.t("canvasRoughStyle") : props.t("canvasCleanStyle")}
+							aria-pressed={styleState().roughness > 0.2}
+							title={styleState().roughness > 0.2 ? props.t("canvasRoughStyle") : props.t("canvasCleanStyle")}
+							onClick={() => updateStyle({ roughness: styleState().roughness > 0.2 ? 0 : 1.4 })}
+						>
+							<RoughStyleIcon rough={styleState().roughness > 0.2} />
+						</Button>
+						<ColorMenu
+							value={styleState().stroke}
+							colors={CANVAS_STROKE_PALETTE}
+							label={props.t("canvasStrokeColor")}
+							customLabel={props.t("canvasCustomColor")}
+							disabled={!styleControlsActive()}
+							onChange={(color) => updateStyle({ stroke: color })}
+						/>
+						<ColorMenu
+							value={styleState().fill}
+							colors={CANVAS_FILL_PALETTE}
+							label={props.t("canvasFillColor")}
+							customLabel={props.t("canvasCustomColor")}
+							transparentLabel={props.t("canvasTransparent")}
+							disabled={!styleControlsActive()}
+							onChange={(color) => updateStyle({ fill: color })}
+						/>
+					</div>
+				</Show>
+
+				<div class={styles.rightSection}>
+					<Show when={editable()}>
+						<div class={styles.cluster}>
+							<Button
+								type="button"
+								class={styles.button}
+								aria-label={props.t("canvasUndo")}
+								title={`${props.t("canvasUndo")} (Ctrl+Z)`}
+								disabled={!canUndo()}
+								onClick={() => engine?.undo()}
+							>
+								<UndoIcon />
+							</Button>
+							<Button
+								type="button"
+								class={styles.button}
+								aria-label={props.t("canvasRedo")}
+								title={`${props.t("canvasRedo")} (Ctrl+Shift+Z)`}
+								disabled={!canRedo()}
+								onClick={() => engine?.redo()}
+							>
+								<RedoIcon />
+							</Button>
+							<Show when={selectedIds().length > 0}>
+								<Button
+									type="button"
+									class={cx(styles.button, styles.dangerButton)}
+									aria-label={props.t("canvasDeleteSelection")}
+									title={`${props.t("canvasDeleteSelection")} (Delete)`}
+									onClick={() => engine?.deleteSelected()}
+								>
+									<DeleteSelectionIcon />
+								</Button>
+							</Show>
+						</div>
+					</Show>
+
+					<div class={styles.cluster}>
+						<Button
+							type="button"
+							class={styles.button}
+							aria-label={props.t("canvasZoomOut")}
+							title={props.t("canvasZoomOut")}
+							onClick={() => engine?.zoomBy(1 / 1.15)}
+						>
+							−
+						</Button>
+						<Button
+							type="button"
+							class={cx(styles.button, styles.zoomValue)}
+							aria-label={props.t("canvasZoomReset")}
+							title={props.t("canvasZoomReset")}
+							onClick={() => engine?.resetCamera()}
+						>
+							{Math.round(zoom() * 100)}%
+						</Button>
+						<Button
+							type="button"
+							class={styles.button}
+							aria-label={props.t("canvasZoomIn")}
+							title={props.t("canvasZoomIn")}
+							onClick={() => engine?.zoomBy(1.15)}
+						>
+							+
+						</Button>
+					</div>
+
+					<Show when={editable()}>
+						<div class={styles.styleCluster}>
+							<Button
+								type="button"
+								class={cx(styles.button, props.document.grid && styles.activeButton)}
+								aria-label={props.t("canvasGridToggle")}
+								aria-pressed={props.document.grid}
+								title={props.t("canvasGridToggle")}
+								onClick={() => engine?.setGrid(!props.document.grid)}
+							>
+								<GridIcon />
+							</Button>
+							<ColorMenu
+								value={props.document.background}
+								colors={CANVAS_BACKGROUND_PALETTE}
+								label={props.t("canvasBackgroundColor")}
+								customLabel={props.t("canvasCustomColor")}
+								onChange={(color) => engine?.setBackground(color)}
+							/>
+							<Button
+								type="button"
+								class={cx(styles.button, styles.dangerButton)}
+								aria-label={props.t("canvasClearBoard")}
+								title={props.t("canvasClearBoard")}
+								disabled={props.document.elements.length === 0}
+								onClick={() => engine?.clearBoard()}
+							>
+								<ClearIcon />
+							</Button>
+						</div>
+						<Show when={props.onDelete}>
+							<div class={styles.cluster}>
+								<Button
+									type="button"
+									class={cx(styles.button, styles.dangerButton)}
+									aria-label={props.t("deleteNote")}
+									title={props.t("deleteNote")}
+									disabled={props.deleteDisabled}
+									onClick={() => props.onDelete?.()}
+								>
+									<Icon name="delete" size={15} />
+								</Button>
+							</div>
+						</Show>
+					</Show>
+				</div>
+			</header>
+
+			<div class={styles.stageWrap} ref={stageWrapRef}>
+				<div
+					ref={hostRef}
+					class={styles.stageHost}
+					onPointerDown={() => {
+						if (textEdit()) suppressNextTextOpen = true;
+					}}
+					onPointerUp={() => {
+						if (suppressNextTextOpen) {
+							queueMicrotask(() => {
+								suppressNextTextOpen = false;
+							});
+						}
+					}}
+				/>
+
+				<div
+					class={styles.mediaLayer}
+					style={{
+						transform: `translate(${camera().x}px, ${camera().y}px) scale(${camera().zoom})`,
+					}}
+				>
+					<For each={mediaElements()}>
+						{(element) => (
+							<CanvasMediaNode
+								vaultId={props.vaultId}
+								element={element}
+								editable={editable()}
+								tool={activeTool()}
+								interactive={mediaInteractive()}
+								selected={selectedIds().includes(element.id)}
+								zoom={camera().zoom}
+								t={props.t}
+								onSelect={(id, additive) => engine?.selectElement(id, additive)}
+								onTransform={handleMediaTransform}
+								onVolumeChange={(id, volume) => engine?.updateElements(new Map([[id, { volume }]]))}
+								onVideoAspect={handleVideoAspect}
+								onDelete={(id) => engine?.removeElement(id)}
+							/>
+						)}
+					</For>
+				</div>
+
+				<Show when={textEdit()}>
+					{(request) => (
+						<textarea
+							ref={textareaRef}
+							class={styles.textArea}
+							value={textDraft()}
+							placeholder={props.t("canvasTextPlaceholder")}
+							spellcheck={false}
+							style={{
+								left: `${request().screenX}px`,
+								top: `${request().screenY}px`,
+								color: request().color,
+								"font-size": `${Math.max(10, request().fontSize * request().zoom)}px`,
+							}}
+							onPointerDown={(event) => event.stopPropagation()}
+							onMouseDown={(event) => event.stopPropagation()}
+							onInput={(event) => setTextDraft(event.currentTarget.value)}
+							onBlur={commitTextEditor}
+							onKeyDown={(event) => {
+								if (event.key === "Escape") {
+									event.preventDefault();
+									event.stopPropagation();
+									setTextEdit(null);
+								} else if (event.key === "Enter" && (event.ctrlKey || event.metaKey || !event.shiftKey)) {
+									event.preventDefault();
+									commitTextEditor();
+								}
+							}}
+						/>
+					)}
+				</Show>
+
+				<Show when={pasteError()}>
+					<p role="alert" class={styles.importError}>{props.t("pasteImageFailed")}</p>
+				</Show>
+				<Show when={mediaImportError()}>
+					<p role="alert" class={styles.importError}>{props.t("mediaImportFailed")}</p>
+				</Show>
+			</div>
+
+			<Show when={catalogPresence.present()}>
+				<Suspense fallback={null}>
+					<MediaCatalogDialog
+						open={catalogOpen()}
+						exiting={catalogPresence.exiting()}
+						catalog={catalog}
+						t={props.t}
+					/>
+				</Suspense>
+			</Show>
+		</div>
+	);
+};
+
+export default CanvasNoteEditor;

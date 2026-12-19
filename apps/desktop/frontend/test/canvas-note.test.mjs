@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFile } from 'node:fs/promises';
+import {
+	CANVAS_MAX_POINTS,
+	canvasElementMediaSource,
+	cloneCanvasNoteDocument,
+	computeCanvasPointsBounds,
+	createEmptyCanvasDocument,
+	decodeCanvasNoteDocument,
+	removeCanvasMediaReference,
+} from '../src/entities/note/model/canvas-document.ts';
+import { documentMediaSources, documentText, documentTextElements, summarizeNote } from '../src/entities/note/index.ts';
+import { renameResolvedNoteLinks } from '../src/entities/note/model/note-links.ts';
+import * as browserNotes from '../src/entities/note/api/browser-notes.repository.ts';
+import { mockDesktop } from './helpers.mjs';
+
+const source = async path => (await readFile(new URL(path, import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
+const uuid = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+const sampleElement = (overrides = {}) => ({
+	id: uuid(1),
+	type: 'rectangle',
+	x: 10,
+	y: 20,
+	width: 120,
+	height: 80,
+	rotation: 0,
+	stroke: '#f0f0f1',
+	fill: 'transparent',
+	strokeWidth: 2,
+	strokeStyle: 'solid',
+	fillStyle: 'hachure',
+	roughness: 1.4,
+	opacity: 100,
+	seed: 7,
+	...overrides,
+});
+
+const storageHarness = t => {
+	const previous = globalThis.localStorage;
+	const data = new Map();
+	globalThis.localStorage = {
+		getItem: key => data.get(key) ?? null,
+		setItem: (key, value) => data.set(key, String(value)),
+		removeItem: key => data.delete(key),
+	};
+	t.after(() => {
+		if (previous === undefined) delete globalThis.localStorage;
+		else globalThis.localStorage = previous;
+		browserNotes.setNotesVaultId(undefined);
+	});
+	return data;
+};
+
+test('canvas document defaults and decoder validate shapes, text, and media', () => {
+	assert.deepEqual(createEmptyCanvasDocument(), {
+		format: 'omega-canvas',
+		version: 1,
+		background: '#18181a',
+		grid: true,
+		elements: [],
+	});
+	const document = decodeCanvasNoteDocument({
+		format: 'omega-canvas',
+		version: 1,
+		elements: [
+			{ id: uuid(1), type: 'rectangle', x: 0, y: 0, width: 10, height: 20 },
+			{ id: uuid(2), type: 'text', x: 5, y: 5, text: 'Hello', fontSize: 22 },
+			{ id: uuid(3), type: 'image', x: 0, y: 0, width: 120, height: 80, imageId: uuid(9) },
+			{ id: uuid(4), type: 'audio', x: 0, y: 0, width: 340, height: 54, audioId: uuid(8), extension: 'mp3' },
+			{ id: uuid(5), type: 'video', x: 0, y: 0, width: 360, height: 203, dataUrl: 'data:video/mp4;base64,AAAA', extension: 'mp4' },
+		],
+	});
+	assert.equal(document.elements.length, 5);
+	assert.equal(document.elements[0].stroke, '#f0f0f1');
+	assert.equal(document.elements[1].text, 'Hello');
+	assert.equal(document.elements[2].imageId, uuid(9));
+	assert.equal(document.elements[3].volume, 0.5);
+	assert.equal(document.elements[4].extension, 'mp4');
+	assert.deepEqual(canvasElementMediaSource(document.elements[2]), { type: 'image', imageId: uuid(9) });
+	assert.deepEqual(canvasElementMediaSource(document.elements[3]), { type: 'audio', audioId: uuid(8), extension: 'mp3' });
+	assert.deepEqual(canvasElementMediaSource(document.elements[4]), { type: 'video', dataUrl: 'data:video/mp4;base64,AAAA', extension: 'mp4' });
+
+	const invalid = [
+		null,
+		{ format: 'omega-canvas', version: 2 },
+		{ format: 'omega-document', version: 1, page: { width: 1, height: 1 }, elements: [] },
+		{ format: 'omega-canvas', elements: [sampleElement({ id: 'not-a-uuid' })] },
+		{ format: 'omega-canvas', elements: [sampleElement(), sampleElement()] },
+		{ format: 'omega-canvas', elements: [sampleElement({ type: 'triangle' })] },
+		{ format: 'omega-canvas', elements: [sampleElement({ opacity: 101 })] },
+		{ format: 'omega-canvas', elements: [sampleElement({ points: Array.from({ length: CANVAS_MAX_POINTS + 1 }, () => [0, 0]) })] },
+		{ format: 'omega-canvas', elements: [sampleElement({ type: 'image', width: 100, height: 100 })] },
+		{ format: 'omega-canvas', elements: [sampleElement({ type: 'image', width: 100, height: 100, imageId: 'bad' })] },
+		{ format: 'omega-canvas', elements: [sampleElement({ type: 'image', width: 0, height: 100, imageId: uuid(9) })] },
+		{ format: 'omega-canvas', elements: [sampleElement({ type: 'audio', width: 100, height: 30, audioId: uuid(8), extension: 'exe' })] },
+		{ format: 'omega-canvas', elements: [sampleElement({ type: 'audio', width: 100, height: 30, audioId: uuid(8), extension: 'mp3', volume: 2 })] },
+		{ format: 'omega-canvas', elements: [sampleElement({ type: 'video', width: 100, height: 30, videoId: uuid(8), extension: 'exe' })] },
+	];
+	for (const value of invalid) {
+		assert.throws(() => decodeCanvasNoteDocument(value), /INVALID_CANVAS_DOCUMENT/);
+	}
+});
+
+test('canvas documents expose text and media for summaries and links', () => {
+	const document = {
+		format: 'omega-canvas',
+		version: 1,
+		background: '#18181a',
+		grid: true,
+		elements: [
+			sampleElement({ id: uuid(1), type: 'text', text: 'Veja [[Outra nota]]', stroke: '#f0f0f1' }),
+			sampleElement({ id: uuid(2), type: 'image', width: 100, height: 80, imageId: uuid(9) }),
+			sampleElement({ id: uuid(3), type: 'audio', width: 340, height: 54, audioId: uuid(8), extension: 'mp3' }),
+		],
+	};
+	assert.equal(documentText(document), 'Veja [[Outra nota]]');
+	assert.deepEqual(documentTextElements(document), [{ id: uuid(1), text: 'Veja [[Outra nota]]' }]);
+	assert.equal(documentMediaSources(document).length, 2);
+	const summary = summarizeNote({ id: uuid(50), title: 'Board', document, updatedAt: 1 });
+	assert.equal(summary.hasContent, true);
+	assert.equal(summary.hasText, true);
+	assert.equal(summary.links.includes('Outra nota'), true);
+	assert.equal(summary.studyContentCharacters, 'Veja [[Outra nota]]'.length);
+
+	const renamed = renameResolvedNoteLinks(
+		document,
+		'Outra nota',
+		'Nova nota',
+		[{ id: uuid(50), title: 'Board' }, { id: uuid(60), title: 'Outra nota' }],
+		uuid(60),
+	);
+	assert.equal(renamed.elements[0].text, 'Veja [[Nova nota]]');
+});
+
+test('cloning, bounds, and media removal keep canvas documents isolated', () => {
+	const document = decodeCanvasNoteDocument({
+		format: 'omega-canvas',
+		elements: [
+			sampleElement({ id: uuid(1), type: 'freedraw', points: [[1, 2], [4, 8]], pressures: [0.4, 0.8] }),
+			sampleElement({ id: uuid(2), type: 'image', imageId: uuid(9) }),
+		],
+	});
+	const cloned = cloneCanvasNoteDocument(document);
+	cloned.elements[0].points[0][0] = 99;
+	cloned.elements[0].pressures[0] = 0;
+	assert.deepEqual(document.elements[0].points, [[1, 2], [4, 8]]);
+	assert.deepEqual(document.elements[0].pressures, [0.4, 0.8]);
+	assert.deepEqual(computeCanvasPointsBounds([]), { minX: 0, minY: 0, maxX: 1, maxY: 1, width: 1, height: 1 });
+	assert.deepEqual(computeCanvasPointsBounds([[10, 5], [-2, 9], [4, 20]]), {
+		minX: -2, minY: 5, maxX: 10, maxY: 20, width: 12, height: 15,
+	});
+	const withoutImage = removeCanvasMediaReference(document, 'image', uuid(9));
+	assert.equal(withoutImage.elements.length, 1);
+	assert.equal(withoutImage.elements[0].type, 'freedraw');
+	assert.equal(removeCanvasMediaReference(document, 'audio', uuid(8)), document);
+});
+
+test('browser notes create and persist canvas notes with media references', async t => {
+	const data = storageHarness(t);
+	browserNotes.setNotesVaultId('vault-a');
+	const created = await browserNotes.createNote('Board', 'canvas');
+	assert.equal(created.document.format, 'omega-canvas');
+	assert.deepEqual(created.document.elements, []);
+
+	const imageId = uuid(2);
+	const audioId = uuid(3);
+	const videoId = uuid(4);
+	const saved = {
+		...created,
+		document: {
+			...created.document,
+			elements: [
+				sampleElement({ id: uuid(1), type: 'text', text: 'Nota no canvas' }),
+				sampleElement({ id: uuid(2), type: 'image', imageId, width: 120, height: 80 }),
+				sampleElement({ id: uuid(3), type: 'audio', audioId, extension: 'mp3', width: 340, height: 54 }),
+				sampleElement({ id: uuid(4), type: 'video', videoId, extension: 'mp4', width: 360, height: 203 }),
+			],
+		},
+	};
+	await browserNotes.saveNote(saved);
+	const loaded = await browserNotes.getNote('vault-a', created.id);
+	assert.equal(loaded.document.format, 'omega-canvas');
+	assert.equal(loaded.document.elements.length, 4);
+	const media = await browserNotes.listNoteMedia();
+	assert.equal(media.length, 3);
+	const textSummary = summarizeNote(loaded);
+	assert.equal(textSummary.hasText, true);
+	assert.ok(data.has(`omega-notes.notes.v1:vault-a`));
+
+	const updated = await browserNotes.renameNote(created.id, 'Novo título');
+	assert.equal(updated.some(note => note.id === created.id && note.title === 'Novo título'), true);
+});
+
+test('desktop notes repository sends the selected kind when creating a note', async t => {
+	const previousWindow = globalThis.window;
+	const calls = [];
+	globalThis.window = {
+		omegaDesktop: mockDesktop(async (command, args) => {
+			calls.push({ command, args });
+			return { id: uuid(1), title: args.noteTitle, updatedAt: 1, document: createEmptyCanvasDocument() };
+		}),
+	};
+	t.after(() => {
+		if (previousWindow === undefined) delete globalThis.window;
+		else globalThis.window = previousWindow;
+	});
+	const desktopNotes = await import('../src/entities/note/api/desktop-notes.repository.ts');
+	await desktopNotes.createNote('Board', 'canvas');
+	assert.deepEqual(calls[0], { command: 'create_note', args: { noteTitle: 'Board', kind: 'canvas' } });
+});
+
+test('note creation dialog and navigation expose the Note and Canvas choice', async () => {
+	const [dialog, navigation, styles, app] = await Promise.all([
+		source('../src/app/ui/note-name-dialog/index.tsx'),
+		source('../src/app/model/note-navigation.controller.ts'),
+		source('../src/app/ui/note-name-dialog/style.css.ts'),
+		source('../src/app/index.tsx'),
+	]);
+	assert.match(dialog, /noteKindNote/);
+	assert.match(dialog, /noteKindCanvas/);
+	assert.match(dialog, /onKindChange/);
+	assert.match(styles, /kindOptions/);
+	assert.match(navigation, /nameDialogKind/);
+	assert.match(navigation, /notes\.create\(title, nameDialogKind\(\)\)/);
+	assert.match(app, /onKindChange=\{app\.navigation\.setNameDialogKind\}/);
+});
+
+test('note editor renders the canvas editor for canvas documents and keeps text notes unchanged', async () => {
+	const [editor, note] = await Promise.all([
+		source('../src/pages/notes/ui/note-editor/index.tsx'),
+		source('../src/pages/notes/ui/note/index.tsx'),
+	]);
+	assert.match(editor, /import\("@\/features\/manage-canvas-note\/ui\/canvas-note-editor"\)/);
+	assert.match(editor, /isCanvas\(\)/);
+	assert.match(editor, /CanvasNoteEditor/);
+	assert.match(editor, /NoteCanvasEditor/);
+	assert.match(note, /CustomScrollArea/);
+	assert.match(note, /omega-canvas/);
+});

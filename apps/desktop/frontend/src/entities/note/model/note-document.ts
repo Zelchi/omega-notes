@@ -1,5 +1,9 @@
 import { createUuidV7 } from "@/shared/lib/ids";
 import type { NoteMediaSource } from "./note";
+import {
+	canvasElementMediaSource,
+	type CanvasNoteDocument,
+} from "./canvas-document";
 
 export type NoteTextAlignment = "left" | "center" | "justify" | "right";
 
@@ -55,6 +59,18 @@ export type NotePositionedElement = NoteImageElement | NoteAudioElement | NoteVi
 export type NoteMediaElement = NoteAudioElement | NoteVideoElement;
 export type NoteElement = NoteTextElement | NotePositionedElement;
 
+export type NoteTextDocument = {
+	format: "omega-document";
+	version: 1;
+	page: { width: number; height: number };
+	elements: NoteElement[];
+};
+
+export type NoteDocument = NoteTextDocument | CanvasNoteDocument;
+
+export const isCanvasDocument = (document: NoteDocument): document is CanvasNoteDocument =>
+	document.format === "omega-canvas";
+
 export const noteMediaSource = (element: NotePositionedElement): NoteMediaSource | undefined => {
 	if (element.type === "image") {
 		if (element.imageId) return { type: "image", imageId: element.imageId };
@@ -69,13 +85,6 @@ export const noteMediaSource = (element: NotePositionedElement): NoteMediaSource
 	if (element.videoId) return { type: "video", videoId: element.videoId, extension: element.extension };
 	if (element.dataUrl) return { type: "video", dataUrl: element.dataUrl, extension: element.extension };
 	return undefined;
-};
-
-export type NoteDocument = {
-	format: "omega-document";
-	version: 1;
-	page: { width: number; height: number };
-	elements: NoteElement[];
 };
 
 const DEFAULT_PAGE_SIZE = { width: 794, height: 1123 };
@@ -141,7 +150,7 @@ export const createVideoElement = (
 	...source,
 });
 
-export const createEmptyDocument = (): NoteDocument => {
+export const createEmptyDocument = (): NoteTextDocument => {
 	return {
 		format: "omega-document",
 		version: 1,
@@ -150,6 +159,52 @@ export const createEmptyDocument = (): NoteDocument => {
 	};
 };
 
+export const documentTextElements = (document: NoteDocument): { id: string; text: string }[] => {
+	if (document.format === "omega-document") {
+		return document.elements.flatMap((element) => (element.type === "text" ? [{ id: element.id, text: element.text }] : []));
+	}
+	return document.elements.flatMap((element) => (element.type === "text" ? [{ id: element.id, text: element.text ?? "" }] : []));
+};
+
+export const updateDocumentTextElements = (
+	document: NoteDocument,
+	updates: ReadonlyMap<string, string>,
+): NoteDocument => {
+	let changed = false;
+	if (document.format === "omega-document") {
+		const elements = document.elements.map((element) => {
+			if (element.type !== "text" || !updates.has(element.id)) return element;
+			const text = updates.get(element.id)!;
+			if (text === element.text) return element;
+			changed = true;
+			return { ...element, text };
+		});
+		return changed ? { ...document, elements } : document;
+	}
+	const elements = document.elements.map((element) => {
+		if (element.type !== "text" || !updates.has(element.id)) return element;
+		const text = updates.get(element.id)!;
+		if (text === (element.text ?? "")) return element;
+		changed = true;
+		return { ...element, text };
+	});
+	return changed ? { ...document, elements } : document;
+};
+
+export const documentMediaSources = (document: NoteDocument): { elementId: string; source: NoteMediaSource }[] => {
+	if (document.format === "omega-document") {
+		return document.elements.flatMap((element) => {
+			if (element.type === "text") return [];
+			const source = noteMediaSource(element);
+			return source ? [{ elementId: element.id, source }] : [];
+		});
+	}
+	return document.elements.flatMap((element) => {
+		const source = canvasElementMediaSource(element);
+		return source ? [{ elementId: element.id, source }] : [];
+	});
+};
+
 export const documentText = (document: NoteDocument): string => {
-	return document.elements.flatMap((element) => (element.type === "text" ? [element.text] : [])).join("\n");
+	return documentTextElements(document).map((element) => element.text).join("\n");
 };

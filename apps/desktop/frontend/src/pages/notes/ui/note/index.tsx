@@ -9,9 +9,31 @@ type NoteProps = Omit<NoteEditorProps, "note"> & {
 };
 
 const Note: Component<NoteProps> = (props) => (
-	<CustomScrollArea accelerateScrollWithAlt>
-		<Show when={props.note} fallback={<div aria-busy="true" />}>
-			{(note) => (
+	<Show when={props.note} fallback={<div aria-busy="true" />}>
+		{(note) => (
+			<Show
+				when={note().document.format === "omega-canvas"}
+				fallback={
+					<CustomScrollArea accelerateScrollWithAlt>
+						<NoteEditor
+							vaultId={props.vaultId}
+							note={note()}
+							notes={props.notes}
+							referenceTitles={props.referenceTitles}
+							mode={props.mode}
+							t={props.t}
+							onTitleChange={props.onTitleChange}
+							onDocumentChange={props.onDocumentChange}
+							onDeleteMedia={props.onDeleteMedia}
+							onDelete={props.onDelete}
+							deleteDisabled={props.deleteDisabled}
+							onOpenNote={props.onOpenNote}
+							onOpenMissingNote={props.onOpenMissingNote}
+							onRegisterBeforeShutdown={props.onRegisterBeforeShutdown}
+						/>
+					</CustomScrollArea>
+				}
+			>
 				<NoteEditor
 					vaultId={props.vaultId}
 					note={note()}
@@ -28,9 +50,9 @@ const Note: Component<NoteProps> = (props) => (
 					onOpenMissingNote={props.onOpenMissingNote}
 					onRegisterBeforeShutdown={props.onRegisterBeforeShutdown}
 				/>
-			)}
-		</Show>
-	</CustomScrollArea>
+			</Show>
+		)}
+	</Show>
 );
 
 export default Note;

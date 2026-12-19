@@ -1,9 +1,21 @@
 import { mapTextOutsideCode } from "@/shared/lib/formatted-text";
 import type { NoteSummary } from "./note";
-import type { NoteDocument } from "./note-document";
+import { documentTextElements, updateDocumentTextElements, type NoteDocument } from "./note-document";
 import { createNoteTitleIndex, normalizeNoteTitle } from "./note-titles";
 
 type NoteName = Pick<NoteSummary, "id" | "title">;
+
+const rewriteDocumentTexts = (
+	document: NoteDocument,
+	rewrite: (text: string) => string,
+): NoteDocument => {
+	const updates = new Map<string, string>();
+	for (const element of documentTextElements(document)) {
+		const text = rewrite(element.text);
+		if (text !== element.text) updates.set(element.id, text);
+	}
+	return updates.size ? updateDocumentTextElements(document, updates) : document;
+};
 
 export const renameResolvedNoteLinks = (
 	document: NoteDocument,
@@ -16,16 +28,8 @@ export const renameResolvedNoteLinks = (
 	const idIndex = new Map(notes.map((note) => [normalizeNoteTitle(note.id), note]));
 	const previousKey = normalizeNoteTitle(previousTitle);
 	if (titleIndex.get(previousKey)?.id !== renamedId) return document;
-
-	let changed = false;
-	const elements = document.elements.map((element) => {
-		if (element.type !== "text") return element;
-		const text = rewriteTextLinks(element.text, previousTitle, nextTitle, renamedId, titleIndex, idIndex);
-		if (text === element.text) return element;
-		changed = true;
-		return { ...element, text };
-	});
-	return changed ? { ...document, elements } : document;
+	return rewriteDocumentTexts(document, (content) =>
+		mapTextOutsideCode(content, (prose) => rewriteTextLinks(prose, previousTitle, nextTitle, renamedId, titleIndex, idIndex)));
 };
 
 const rewriteTextLinks = (
@@ -53,18 +57,10 @@ export const canCreateNoteReference = (target: string): boolean => Boolean(targe
 
 export const bindNoteReferences = (document: NoteDocument, title: string, noteId: string): NoteDocument => {
 	const target = normalizeNoteTitle(title);
-	let changed = false;
-	const elements = document.elements.map((element) => {
-		if (element.type !== "text") return element;
-		const text = mapTextOutsideCode(element.text, (prose) => prose.replace(/\[\[([^\]\r\n]+)\]\]/g, (reference, body: string) => {
-			const separator = body.indexOf("|");
-			const name = separator < 0 ? body : body.slice(0, separator);
-			if (normalizeNoteTitle(name) !== target) return reference;
-			return `[[${noteId}${separator < 0 ? "" : body.slice(separator)}]]`;
-		}));
-		if (text === element.text) return element;
-		changed = true;
-		return { ...element, text };
-	});
-	return changed ? { ...document, elements } : document;
+	return rewriteDocumentTexts(document, (content) => mapTextOutsideCode(content, (prose) => prose.replace(/\[\[([^\]\r\n]+)\]\]/g, (reference, body: string) => {
+		const separator = body.indexOf("|");
+		const name = separator < 0 ? body : body.slice(0, separator);
+		if (normalizeNoteTitle(name) !== target) return reference;
+		return `[[${noteId}${separator < 0 ? "" : body.slice(separator)}]]`;
+	})));
 };

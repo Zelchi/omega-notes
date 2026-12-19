@@ -1,6 +1,7 @@
 import { createUuidV7 } from "@/shared/lib/ids";
-import type { NoteChangeSet, NoteLibrary, NoteLoadIssue, NoteMediaCatalogItem, NoteSaveResult, NoteStorageStats, NoteSummary, NoteSummaryLibrary, StudyNote } from "../model/note";
-import { createEmptyDocument, noteMediaSource } from "../model/note-document";
+import type { NoteChangeSet, NoteKind, NoteLibrary, NoteLoadIssue, NoteMediaCatalogItem, NoteSaveResult, NoteStorageStats, NoteSummary, NoteSummaryLibrary, StudyNote } from "../model/note";
+import { createEmptyDocument, documentMediaSources, documentTextElements } from "../model/note-document";
+import { createEmptyCanvasDocument, decodeCanvasNoteDocument } from "../model/canvas-document";
 import { summarizeNote } from "../model/note-summary";
 import { renameResolvedNoteLinks } from "../model/note-links";
 import { NOTE_TITLE_MAX_LENGTH } from "../model/note-titles";
@@ -20,7 +21,16 @@ const parseNotes = (serialized: string, storageKey?: string): StudyNote[] => {
 	const notes = JSON.parse(serialized) as StudyNote[];
 	if (!Array.isArray(notes) || notes.some((note) => {
 		const document = note?.document;
-		if (document?.format !== "omega-document" || document.version !== 1 || !Array.isArray(document.elements)) {
+		if (!document || typeof document !== "object") return true;
+		if (document.format === "omega-canvas") {
+			try {
+				decodeCanvasNoteDocument(document);
+				return false;
+			} catch {
+				return true;
+			}
+		}
+		if (document.format !== "omega-document" || document.version !== 1 || !Array.isArray(document.elements)) {
 			return true;
 		}
 		const texts = document.elements.filter((element) => element.type === "text");
@@ -123,21 +133,17 @@ export const getNote = async (_vaultId: string, noteId: string, signal?: AbortSi
 
 // shortcut: o fallback web guarda notas em um único JSON; separar por nota para evitar esse parse.
 export const listNoteMedia = async (): Promise<NoteMediaCatalogItem[]> => readNotes().flatMap((note) =>
-	note.document.elements.flatMap((element) => {
-		if (element.type === "text") return [];
-		const source = noteMediaSource(element);
-		return source ? [{ noteId: note.id, noteTitle: note.title, elementId: element.id, source }] : [];
-	}),
+	documentMediaSources(note.document).map(({ elementId, source }) => ({ noteId: note.id, noteTitle: note.title, elementId, source })),
 );
 
-export const createNote = async (title: string): Promise<StudyNote> => {
+export const createNote = async (title: string, kind: NoteKind = "note"): Promise<StudyNote> => {
 	const existingNotes = readNotes();
 	if (title.trim().length > NOTE_TITLE_MAX_LENGTH) throw new Error("TITLE_TOO_LONG");
 
 	const note: StudyNote = {
 		id: createUuidV7(),
 		title,
-		document: createEmptyDocument(),
+		document: kind === "canvas" ? createEmptyCanvasDocument() : createEmptyDocument(),
 		updatedAt: Date.now(),
 	};
 	writeNotes([note, ...existingNotes]);
@@ -247,13 +253,13 @@ export const getBrowserNotesStats = (vaultId: string): NoteStorageStats => {
 		const videoIds = new Set<string>();
 		let characterCount = 0;
 		for (const note of notes) {
-			for (const element of note.document.elements) {
-				if (element.type === "image") {
-					imageIds.add(element.imageId ?? element.id);
-				}
-				if (element.type === "audio") audioIds.add(element.audioId ?? element.id);
-				if (element.type === "video") videoIds.add(element.videoId ?? element.id);
-				if (element.type === "text") characterCount += [...element.text].length;
+			for (const element of documentTextElements(note.document)) {
+				characterCount += [...element.text].length;
+			}
+			for (const { elementId, source } of documentMediaSources(note.document)) {
+				if (source.type === "image") imageIds.add("imageId" in source ? source.imageId : elementId);
+				if (source.type === "audio") audioIds.add("audioId" in source ? source.audioId : elementId);
+				if (source.type === "video") videoIds.add("videoId" in source ? source.videoId : elementId);
 			}
 		}
 		return {

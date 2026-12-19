@@ -146,7 +146,12 @@ pub(crate) async fn dispatch(
         )
         .map_err(|error| error.to_string()),
         "create_note" => serde_json::to_value(
-            crate::notes::commands::create_note(app.clone(), argument(&args, "noteTitle")?).await?,
+            crate::notes::commands::create_note(
+                app.clone(),
+                argument(&args, "noteTitle")?,
+                argument(&args, "kind")?,
+            )
+            .await?,
         )
         .map_err(|error| error.to_string()),
         "save_note" => serde_json::to_value(

@@ -31,7 +31,9 @@ impl Vault {
     fn note(&self, number: u128, title: &str, text: &str) -> String {
         let id = uuid::Uuid::from_u128(number).to_string();
         let mut document = crate::notes::empty_document();
-        if let crate::notes::NoteElement::Text { text: content, .. } = &mut document.elements[0] {
+        if let crate::notes::NoteElement::Text { text: content, .. } =
+            &mut document.text_elements_mut().unwrap()[0]
+        {
             *content = text.into();
         }
         fs::write(

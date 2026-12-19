@@ -2,7 +2,7 @@ import { readNoteMode, saveNoteMode } from "@/features/change-preferences/api/pr
 import type { NoteMode } from "@/features/change-preferences/model/preferences";
 import { batch, createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import type { NotesLibrary, NoteDocument, NoteSummary, StudyNote } from "@/entities/note";
-import { NOTE_TITLE_MAX_LENGTH } from "@/entities/note";
+import { NOTE_TITLE_MAX_LENGTH, type NoteKind } from "@/entities/note";
 import type { TranslationKey } from "@/shared/lib/i18n";
 import { playSound } from "@/shared/ui/sound";
 import { createNavigationHistory, findHistoryIndex, recordNavigation, type NavigationHistory, type NavigationLocation } from "./navigation-history";
@@ -29,6 +29,7 @@ export const useNoteNavigationController = (dependencies: NoteNavigationDependen
 	const [nameDialog, setNameDialog] = createSignal<NameDialogMode>();
 	const [nameDialogVisible, setNameDialogVisible] = createSignal(false);
 	const [nameDialogTitle, setNameDialogTitle] = createSignal("");
+	const [nameDialogKind, setNameDialogKind] = createSignal<NoteKind>("note");
 	const [nameDialogError, setNameDialogError] = createSignal<string | undefined>(undefined, { equals: false });
 	const [renameTargetId, setRenameTargetId] = createSignal<string>();
 	const [savingName, setSavingName] = createSignal(false);
@@ -68,6 +69,7 @@ export const useNoteNavigationController = (dependencies: NoteNavigationDependen
 			resolveCreateNote = resolve;
 			setRenameTargetId(undefined);
 			setNameDialogTitle("");
+			setNameDialogKind("note");
 			setNameDialogError(undefined);
 			setNameDialog("create");
 			setNameDialogVisible(true);
@@ -120,7 +122,7 @@ export const useNoteNavigationController = (dependencies: NoteNavigationDependen
 		setSavingName(true);
 		try {
 			if (currentMode === "create") {
-				const note = await notes.create(title);
+				const note = await notes.create(title, nameDialogKind());
 				playSound("note-create");
 				setNameDialogVisible(false);
 				setNameDialog(undefined);
@@ -228,6 +230,11 @@ export const useNoteNavigationController = (dependencies: NoteNavigationDependen
 		nameDialog,
 		nameDialogVisible,
 		nameDialogTitle,
+		nameDialogKind,
+		setNameDialogKind: (kind: NoteKind) => {
+			setNameDialogKind(kind);
+			setNameDialogError(undefined);
+		},
 		setNameDialogTitle: (title: string) => {
 			setNameDialogTitle(title);
 			setNameDialogError(undefined);

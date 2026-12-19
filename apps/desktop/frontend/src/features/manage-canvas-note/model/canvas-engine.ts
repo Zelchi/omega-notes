@@ -1,0 +1,1289 @@
+import {
+	CANVAS_MAX_ELEMENTS,
+	CANVAS_MAX_POINTS,
+	type CanvasElement,
+	type CanvasNoteDocument,
+	type CanvasPoint,
+	computeCanvasPointsBounds,
+	createEmptyCanvasDocument,
+} from "@/entities/note";
+import Konva from "konva/lib/Core";
+import { Rect } from "konva/lib/shapes/Rect";
+import { Text as KonvaText } from "konva/lib/shapes/Text";
+import { Transformer } from "konva/lib/shapes/Transformer";
+import { CanvasHistory } from "./canvas-history";
+import {
+	renderCanvasElementHit,
+	renderCanvasElementScene,
+} from "./rough-renderer";
+import {
+	type CanvasCamera,
+	type CanvasElementPatch,
+	type CanvasEngineCallbacks,
+	type CanvasTool,
+	type CanvasToolStyle,
+	DEFAULT_CANVAS_TOOL_STYLE,
+} from "./canvas-types";
+
+const MIN_ZOOM = 0.2;
+const MAX_ZOOM = 4;
+const GRID_SPACING = 28;
+
+const createElementId = (): string => {
+	if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+		return crypto.randomUUID();
+	}
+	return `c_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+};
+
+const createSeed = (): number => Math.floor(Math.random() * 2147483640) + 1;
+
+const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
+
+const cursorValue = (tool: CanvasTool, panning: boolean, spacePressed: boolean): string => {
+	if (panning) return "grabbing";
+	if (spacePressed || tool === "hand") return "grab";
+	if (tool === "select") return "default";
+	if (tool === "text") return "text";
+	if (tool === "eraser") return "cell";
+	return "crosshair";
+};
+
+export class CanvasEngine {
+	private container: HTMLElement;
+	private stage: Konva.Stage;
+	private gridLayer: Konva.Layer;
+	private sceneLayer: Konva.Layer;
+	private overlayLayer: Konva.Layer;
+	private transformer: Transformer;
+	private marqueeRect: Rect;
+	private previewShape: Konva.Shape;
+	private resizeObserver: ResizeObserver;
+
+	private state: CanvasNoteDocument = createEmptyCanvasDocument();
+	private tool: CanvasTool = "freedraw";
+	private style: CanvasToolStyle = { ...DEFAULT_CANVAS_TOOL_STYLE };
+	private camera: CanvasCamera = { x: 0, y: 0, zoom: 1 };
+	private active = false;
+	private canEdit = true;
+	private callbacks: CanvasEngineCallbacks;
+
+	private history = new CanvasHistory();
+	private elementMap = new Map<string, CanvasElement>();
+	private nodeMap = new Map<string, Konva.Shape | KonvaText>();
+	private selectedIds = new Set<string>();
+
+	private draftElement: CanvasElement | null = null;
+	private draftOrigin: CanvasPoint = [0, 0];
+	private marqueeStart: CanvasPoint | null = null;
+	private isPanning = false;
+	private spacePressed = false;
+	private panLastPointer: CanvasPoint = [0, 0];
+	private isErasing = false;
+	private eraseLastPointer: CanvasPoint | null = null;
+	private pendingEraseIds = new Set<string>();
+	private textPointerDown: CanvasPoint | null = null;
+	private destroyed = false;
+
+	constructor(container: HTMLElement, callbacks: CanvasEngineCallbacks = {}) {
+		this.container = container;
+		this.callbacks = callbacks;
+
+		const width = Math.max(1, container.clientWidth);
+		const height = Math.max(1, container.clientHeight);
+
+		this.stage = new Konva.Stage({
+			container: container as HTMLDivElement,
+			width,
+			height,
+		});
+
+		this.gridLayer = new Konva.Layer({ listening: false });
+		this.sceneLayer = new Konva.Layer();
+		this.overlayLayer = new Konva.Layer();
+
+		const gridShape = new Konva.Shape({
+			listening: false,
+			sceneFunc: (ctx) => {
+				if (!this.state.grid) return;
+				const nativeCtx = ctx._context;
+				const stageWidth = this.stage.width();
+				const stageHeight = this.stage.height();
+				const step = GRID_SPACING * this.camera.zoom;
+				if (step < 8) return;
+
+				const offsetX = ((this.camera.x % step) + step) % step;
+				const offsetY = ((this.camera.y % step) + step) % step;
+
+				nativeCtx.save();
+				nativeCtx.fillStyle = "rgba(255, 255, 255, 0.085)";
+				const radius = this.camera.zoom >= 0.75 ? 1.1 : 0.85;
+				for (let x = offsetX; x < stageWidth; x += step) {
+					for (let y = offsetY; y < stageHeight; y += step) {
+						nativeCtx.fillRect(x - radius * 0.5, y - radius * 0.5, radius, radius);
+					}
+				}
+				nativeCtx.restore();
+			},
+		});
+		this.gridLayer.add(gridShape);
+
+		this.previewShape = new Konva.Shape({
+			listening: false,
+			visible: false,
+			sceneFunc: (ctx) => {
+				if (!this.draftElement) return;
+				renderCanvasElementScene(ctx, this.draftElement);
+			},
+		});
+
+		this.marqueeRect = new Rect({
+			visible: false,
+			listening: false,
+			fill: "rgba(240, 240, 241, 0.08)",
+			stroke: "#f0f0f1",
+			strokeWidth: 1,
+			dash: [4, 4],
+		});
+
+		this.transformer = new Transformer({
+			anchorCornerRadius: 0,
+			anchorSize: 8,
+			anchorStroke: "#f0f0f1",
+			anchorFill: "#171719",
+			anchorStrokeWidth: 1,
+			borderStroke: "#f0f0f1",
+			borderStrokeWidth: 1,
+			borderDash: [4, 4],
+			rotateAnchorOffset: 24,
+			ignoreStroke: true,
+			keepRatio: false,
+			padding: 4,
+			boundBoxFunc: (oldBox, newBox) => {
+				if (Math.abs(newBox.width) < 8 || Math.abs(newBox.height) < 8) return oldBox;
+				return newBox;
+			},
+		});
+
+		this.overlayLayer.add(this.previewShape, this.marqueeRect, this.transformer);
+		this.stage.add(this.gridLayer, this.sceneLayer, this.overlayLayer);
+
+		this.bindStageEvents();
+		this.bindWindowEvents();
+
+		this.resizeObserver = new ResizeObserver(() => this.handleResize());
+		this.resizeObserver.observe(this.container);
+		this.updateCursor();
+		this.emitHistoryStatus();
+	}
+
+	setActive(active: boolean): void {
+		if (this.active === active) return;
+		this.active = active;
+		if (!active) {
+			this.finishActivePointerInteractions();
+			this.clearSelection();
+		}
+	}
+
+	setCanEdit(canEdit: boolean): void {
+		if (this.canEdit === canEdit) return;
+		this.canEdit = canEdit;
+		if (!canEdit) {
+			this.finishActivePointerInteractions();
+			this.clearSelection();
+			if (this.tool !== "hand") {
+				this.tool = "hand";
+				this.syncDraggability();
+				this.updateCursor();
+				this.callbacks.onToolChange?.("hand");
+			}
+		} else {
+			this.syncDraggability();
+			this.updateCursor();
+		}
+	}
+
+	resetState(nextState: CanvasNoteDocument): void {
+		this.state = {
+			...nextState,
+			elements: nextState.elements.map((element) => ({ ...element })),
+		};
+		this.history.reset(this.state.elements);
+		this.applyBackgroundStyle();
+		this.syncNodes();
+		this.pruneSelection();
+		this.gridLayer.batchDraw();
+		this.emitHistoryStatus();
+	}
+
+	setState(nextState: CanvasNoteDocument, recordHistory = false): void {
+		this.state = {
+			...nextState,
+			elements: nextState.elements.map((element) => ({ ...element })),
+		};
+		if (recordHistory) this.history.push(this.state.elements);
+		else this.history.syncExternal(this.state.elements);
+		this.applyBackgroundStyle();
+		this.syncNodes();
+		this.pruneSelection();
+		this.gridLayer.batchDraw();
+		this.emitHistoryStatus();
+	}
+
+	getState(): CanvasNoteDocument {
+		return this.state;
+	}
+
+	setTool(tool: CanvasTool): void {
+		const effective = this.canEdit ? tool : "hand";
+		if (this.tool === effective) return;
+		this.tool = effective;
+		if (effective !== "select") this.clearSelection();
+		this.syncDraggability();
+		this.updateCursor();
+		this.callbacks.onToolChange?.(effective);
+	}
+
+	getTool(): CanvasTool {
+		return this.tool;
+	}
+
+	setStyle(patch: Partial<CanvasToolStyle>): void {
+		this.style = { ...this.style, ...patch };
+	}
+
+	getStyle(): CanvasToolStyle {
+		return this.style;
+	}
+
+	setGrid(grid: boolean): void {
+		if (!this.canEdit || this.state.grid === grid) return;
+		this.state = { ...this.state, grid };
+		this.gridLayer.batchDraw();
+		this.callbacks.onStateChange?.(this.state);
+	}
+
+	setBackground(background: string): void {
+		if (!this.canEdit || this.state.background === background) return;
+		this.state = { ...this.state, background };
+		this.applyBackgroundStyle();
+		this.callbacks.onStateChange?.(this.state);
+	}
+
+	patchSelectedElements(patch: CanvasElementPatch): void {
+		if (!this.canEdit || this.selectedIds.size === 0) return;
+		let changed = false;
+		const nextElements = this.state.elements.map((element) => {
+			if (!this.selectedIds.has(element.id)) return element;
+			changed = true;
+			return { ...element, ...patch };
+		});
+		if (!changed) return;
+		this.commitElements(nextElements);
+	}
+
+	undo(): void {
+		if (!this.canEdit) return;
+		const previous = this.history.undo();
+		if (!previous) return;
+		this.state = { ...this.state, elements: previous };
+		this.syncNodes();
+		this.pruneSelection();
+		this.emitHistoryStatus();
+		this.callbacks.onStateChange?.(this.state);
+	}
+
+	redo(): void {
+		if (!this.canEdit) return;
+		const next = this.history.redo();
+		if (!next) return;
+		this.state = { ...this.state, elements: next };
+		this.syncNodes();
+		this.pruneSelection();
+		this.emitHistoryStatus();
+		this.callbacks.onStateChange?.(this.state);
+	}
+
+	deleteSelected(): void {
+		if (!this.canEdit || this.selectedIds.size === 0) return;
+		const remaining = this.state.elements.filter((element) => !this.selectedIds.has(element.id));
+		this.selectedIds.clear();
+		this.commitElements(remaining);
+		this.syncTransformer();
+		this.callbacks.onSelectionChange?.([]);
+	}
+
+	duplicateSelected(): void {
+		if (!this.canEdit || this.selectedIds.size === 0) return;
+		const remainingSlots = Math.max(0, CANVAS_MAX_ELEMENTS - this.state.elements.length);
+		if (remainingSlots === 0) return;
+		const duplicates: CanvasElement[] = [];
+		const newIds: string[] = [];
+		for (const element of this.state.elements) {
+			if (duplicates.length >= remainingSlots) break;
+			if (!this.selectedIds.has(element.id)) continue;
+			const id = createElementId();
+			duplicates.push({
+				...element,
+				id,
+				x: element.x + 20,
+				y: element.y + 20,
+				seed: createSeed(),
+				...(element.points ? { points: element.points.map(([px, py]) => [px, py] as CanvasPoint) } : {}),
+				...(element.pressures ? { pressures: [...element.pressures] } : {}),
+			});
+			newIds.push(id);
+		}
+		if (duplicates.length === 0) return;
+		this.selectedIds = new Set(newIds);
+		this.commitElements([...this.state.elements, ...duplicates]);
+		this.syncTransformer();
+		this.callbacks.onSelectionChange?.(newIds);
+	}
+
+	clearBoard(): void {
+		if (!this.canEdit || this.state.elements.length === 0) return;
+		this.selectedIds.clear();
+		this.commitElements([]);
+		this.syncTransformer();
+		this.callbacks.onSelectionChange?.([]);
+	}
+
+	selectElement(id: string, additive = false): void {
+		if (!this.canEdit || !this.elementMap.has(id)) return;
+		if (additive) {
+			if (this.selectedIds.has(id)) this.selectedIds.delete(id);
+			else this.selectedIds.add(id);
+		} else {
+			this.selectedIds = new Set([id]);
+		}
+		this.syncTransformer();
+		this.callbacks.onSelectionChange?.([...this.selectedIds]);
+	}
+
+	updateElements(patches: ReadonlyMap<string, Partial<CanvasElement>>): void {
+		if (!this.canEdit || patches.size === 0) return;
+		let changed = false;
+		const nextElements = this.state.elements.map((element) => {
+			const patch = patches.get(element.id);
+			if (!patch) return element;
+			changed = true;
+			return { ...element, ...patch };
+		});
+		if (changed) this.commitElements(nextElements);
+	}
+
+	addElements(elements: CanvasElement[]): void {
+		if (!this.canEdit) return;
+		const remaining = Math.max(0, CANVAS_MAX_ELEMENTS - this.state.elements.length);
+		if (remaining === 0 || elements.length === 0) return;
+		this.commitElements([...this.state.elements, ...elements.slice(0, remaining)]);
+	}
+
+	removeElement(id: string): void {
+		if (!this.canEdit || !this.elementMap.has(id)) return;
+		this.selectedIds.delete(id);
+		this.commitElements(this.state.elements.filter((element) => element.id !== id));
+		this.syncTransformer();
+		this.callbacks.onSelectionChange?.([...this.selectedIds]);
+	}
+
+	resetCamera(): void {
+		this.camera = { x: 0, y: 0, zoom: 1 };
+		this.applyCamera();
+		this.callbacks.onCameraChange?.({ ...this.camera });
+	}
+
+	zoomBy(factor: number): void {
+		const centerX = this.stage.width() / 2;
+		const centerY = this.stage.height() / 2;
+		this.zoomAroundScreenPoint(centerX, centerY, this.camera.zoom * factor);
+	}
+
+	commitTextEdit(
+		elementId: string | null,
+		worldX: number,
+		worldY: number,
+		rawText: string,
+		fontSize: number,
+		color: string,
+	): void {
+		if (!this.canEdit) return;
+		const text = rawText.trimEnd();
+		if (elementId) {
+			if (!text.trim()) {
+				this.commitElements(this.state.elements.filter((element) => element.id !== elementId));
+				this.selectedIds.delete(elementId);
+				this.syncTransformer();
+				this.callbacks.onSelectionChange?.([...this.selectedIds]);
+				return;
+			}
+			const nextElements = this.state.elements.map((element) =>
+				element.id === elementId
+					? { ...element, text, fontSize, stroke: color }
+					: element,
+			);
+			this.commitElements(nextElements);
+			return;
+		}
+
+		if (!text.trim()) return;
+		if (this.state.elements.length >= CANVAS_MAX_ELEMENTS) return;
+		const lines = text.split("\n");
+		const maxChars = lines.reduce((acc, line) => Math.max(acc, line.length), 1);
+		const newElement: CanvasElement = {
+			id: createElementId(),
+			type: "text",
+			x: worldX,
+			y: worldY,
+			width: Math.max(40, maxChars * fontSize * 0.62),
+			height: Math.max(24, fontSize * 1.35 * lines.length),
+			rotation: 0,
+			stroke: color,
+			fill: "transparent",
+			strokeWidth: this.style.strokeWidth,
+			strokeStyle: "solid",
+			fillStyle: "hachure",
+			roughness: 0,
+			opacity: this.style.opacity,
+			seed: createSeed(),
+			text,
+			fontSize,
+		};
+		this.commitElements([...this.state.elements, newElement]);
+	}
+
+	destroy(): void {
+		if (this.destroyed) return;
+		this.destroyed = true;
+		this.resizeObserver.disconnect();
+		window.removeEventListener("keydown", this.onKeyDown);
+		window.removeEventListener("keyup", this.onKeyUp);
+		window.removeEventListener("blur", this.onWindowBlur);
+		this.stage.destroy();
+		this.nodeMap.clear();
+		this.elementMap.clear();
+	}
+
+	private handleResize(): void {
+		if (this.destroyed) return;
+		const width = Math.max(1, this.container.clientWidth);
+		const height = Math.max(1, this.container.clientHeight);
+		this.stage.size({ width, height });
+		this.gridLayer.batchDraw();
+	}
+
+	private applyBackgroundStyle(): void {
+		this.container.style.backgroundColor = this.state.background || "#18181a";
+	}
+
+	private applyCamera(): void {
+		this.sceneLayer.position({ x: this.camera.x, y: this.camera.y });
+		this.sceneLayer.scale({ x: this.camera.zoom, y: this.camera.zoom });
+		this.overlayLayer.position({ x: this.camera.x, y: this.camera.y });
+		this.overlayLayer.scale({ x: this.camera.zoom, y: this.camera.zoom });
+		this.gridLayer.batchDraw();
+		this.sceneLayer.batchDraw();
+		this.overlayLayer.batchDraw();
+	}
+
+	private zoomAroundScreenPoint(screenX: number, screenY: number, targetZoom: number): void {
+		const nextZoom = clamp(targetZoom, MIN_ZOOM, MAX_ZOOM);
+		const worldPointX = (screenX - this.camera.x) / this.camera.zoom;
+		const worldPointY = (screenY - this.camera.y) / this.camera.zoom;
+		this.camera = {
+			zoom: nextZoom,
+			x: screenX - worldPointX * nextZoom,
+			y: screenY - worldPointY * nextZoom,
+		};
+		this.applyCamera();
+		this.callbacks.onCameraChange?.({ ...this.camera });
+	}
+
+	private pointerToWorld(screenX: number, screenY: number): CanvasPoint {
+		return [(screenX - this.camera.x) / this.camera.zoom, (screenY - this.camera.y) / this.camera.zoom];
+	}
+
+	private worldToScreen(worldX: number, worldY: number): CanvasPoint {
+		return [worldX * this.camera.zoom + this.camera.x, worldY * this.camera.zoom + this.camera.y];
+	}
+
+	private commitElements(elements: CanvasElement[]): void {
+		this.state = { ...this.state, elements };
+		this.history.push(elements);
+		this.syncNodes();
+		this.emitHistoryStatus();
+		this.callbacks.onStateChange?.(this.state);
+	}
+
+	private emitHistoryStatus(): void {
+		this.callbacks.onHistoryChange?.({
+			canUndo: this.history.canUndo(),
+			canRedo: this.history.canRedo(),
+		});
+	}
+
+	private clearSelection(): void {
+		if (this.selectedIds.size === 0) return;
+		this.selectedIds.clear();
+		this.syncTransformer();
+		this.callbacks.onSelectionChange?.([]);
+	}
+
+	private pruneSelection(): void {
+		let changed = false;
+		for (const id of [...this.selectedIds]) {
+			if (!this.elementMap.has(id)) {
+				this.selectedIds.delete(id);
+				changed = true;
+			}
+		}
+		this.syncTransformer();
+		if (changed) this.callbacks.onSelectionChange?.([...this.selectedIds]);
+	}
+
+	private syncTransformer(): void {
+		if (this.tool !== "select" || this.selectedIds.size === 0) {
+			this.transformer.nodes([]);
+			this.overlayLayer.batchDraw();
+			return;
+		}
+		const nodes: Konva.Node[] = [];
+		for (const id of this.selectedIds) {
+			const node = this.nodeMap.get(id);
+			if (node) nodes.push(node);
+		}
+		this.transformer.nodes(nodes);
+		this.overlayLayer.batchDraw();
+	}
+
+	private syncDraggability(): void {
+		const draggable = this.tool === "select";
+		for (const node of this.nodeMap.values()) {
+			node.draggable(draggable);
+		}
+	}
+
+	private syncNodes(): void {
+		const finishBatch = Konva.beginUpdateBatch();
+		try {
+			const nextIds = new Set(this.state.elements.map((element) => element.id));
+			this.elementMap.clear();
+
+			for (const [id, node] of this.nodeMap.entries()) {
+				if (!nextIds.has(id)) {
+					node.destroy();
+					this.nodeMap.delete(id);
+				}
+			}
+
+			const draggable = this.tool === "select";
+
+			for (let index = 0; index < this.state.elements.length; index += 1) {
+				const element = this.state.elements[index];
+				this.elementMap.set(element.id, element);
+				if (element.type === "image" || element.type === "audio" || element.type === "video") {
+					const mediaNode = this.nodeMap.get(element.id);
+					if (mediaNode) {
+						mediaNode.destroy();
+						this.nodeMap.delete(element.id);
+					}
+					continue;
+				}
+				const existing = this.nodeMap.get(element.id);
+				const erasedFade = this.pendingEraseIds.has(element.id) ? 0.35 : 1;
+
+				if (element.type === "text") {
+					if (existing && existing instanceof KonvaText) {
+						existing.setAttrs({
+							x: element.x,
+							y: element.y,
+							text: element.text ?? "",
+							fontSize: element.fontSize ?? 22,
+							fill: element.stroke,
+							rotation: element.rotation,
+							opacity: (element.opacity / 100) * erasedFade,
+							scaleX: 1,
+							scaleY: 1,
+							draggable,
+						});
+						existing.zIndex(index);
+					} else {
+						existing?.destroy();
+						const textNode = new KonvaText({
+							id: element.id,
+							x: element.x,
+							y: element.y,
+							text: element.text ?? "",
+							fontSize: element.fontSize ?? 22,
+							fontFamily: "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+							fill: element.stroke,
+							rotation: element.rotation,
+							opacity: (element.opacity / 100) * erasedFade,
+							padding: 4,
+							draggable,
+						});
+						this.attachNodeEvents(textNode, element.id);
+						this.sceneLayer.add(textNode);
+						textNode.zIndex(index);
+						this.nodeMap.set(element.id, textNode);
+					}
+					continue;
+				}
+
+				const hitStrokeWidth = Math.max(18, element.strokeWidth + 14);
+				const shapeFill = element.fill !== "transparent" ? element.fill : undefined;
+
+				if (existing && !(existing instanceof KonvaText)) {
+					existing.setAttrs({
+						x: element.x,
+						y: element.y,
+						width: Math.max(1, Math.abs(element.width)),
+						height: Math.max(1, Math.abs(element.height)),
+						rotation: element.rotation,
+						opacity: (element.opacity / 100) * erasedFade,
+						stroke: element.stroke,
+						fill: shapeFill,
+						hitStrokeWidth,
+						strokeScaleEnabled: false,
+						lineCap: "round",
+						lineJoin: "round",
+						scaleX: 1,
+						scaleY: 1,
+						draggable,
+					});
+					existing.zIndex(index);
+				} else {
+					existing?.destroy();
+					const shape = new Konva.Shape({
+						id: element.id,
+						x: element.x,
+						y: element.y,
+						width: Math.max(1, Math.abs(element.width)),
+						height: Math.max(1, Math.abs(element.height)),
+						rotation: element.rotation,
+						opacity: (element.opacity / 100) * erasedFade,
+						stroke: element.stroke,
+						fill: shapeFill,
+						hitStrokeWidth,
+						strokeScaleEnabled: false,
+						lineCap: "round",
+						lineJoin: "round",
+						draggable,
+						sceneFunc: (ctx) => {
+							const current = this.elementMap.get(element.id);
+							if (!current) return;
+							renderCanvasElementScene(ctx, current);
+						},
+						hitFunc: (ctx, node) => {
+							const current = this.elementMap.get(element.id);
+							if (!current) return;
+							renderCanvasElementHit(ctx, node, current);
+						},
+					});
+					this.attachNodeEvents(shape, element.id);
+					this.sceneLayer.add(shape);
+					shape.zIndex(index);
+					this.nodeMap.set(element.id, shape);
+				}
+			}
+		} finally {
+			finishBatch();
+		}
+		this.sceneLayer.batchDraw();
+	}
+
+	private attachNodeEvents(node: Konva.Node, id: string): void {
+		node.on("mousedown touchstart", (event) => {
+			if (!this.canEdit || this.isPanning || this.spacePressed || this.tool === "hand") return;
+			if (this.tool === "eraser") {
+				event.cancelBubble = true;
+				this.isErasing = true;
+				const pos = this.stage.getPointerPosition();
+				this.eraseLastPointer = pos ? [pos.x, pos.y] : null;
+				this.markEraseTarget(id);
+				return;
+			}
+			if (this.tool !== "select") return;
+			event.cancelBubble = true;
+			const shift = Boolean((event.evt as { shiftKey?: boolean }).shiftKey);
+			if (shift) {
+				if (this.selectedIds.has(id)) this.selectedIds.delete(id);
+				else this.selectedIds.add(id);
+			} else if (!this.selectedIds.has(id)) {
+				this.selectedIds = new Set([id]);
+			}
+			this.syncTransformer();
+			this.callbacks.onSelectionChange?.([...this.selectedIds]);
+		});
+
+		node.on("dblclick dbltap", () => {
+			if (!this.canEdit) return;
+			const element = this.elementMap.get(id);
+			if (element?.type !== "text") return;
+			const [screenX, screenY] = this.worldToScreen(element.x, element.y);
+			this.callbacks.onTextEditRequest?.({
+				elementId: element.id,
+				worldX: element.x,
+				worldY: element.y,
+				screenX,
+				screenY,
+				initialText: element.text ?? "",
+				fontSize: element.fontSize ?? 22,
+				color: element.stroke,
+				zoom: this.camera.zoom,
+			});
+		});
+
+		node.on("dragend", () => {
+			if (!this.canEdit) return;
+			const nextElements = this.state.elements.map((element) => {
+				const movedNode = this.nodeMap.get(element.id);
+				if (!movedNode || (element.id !== id && !this.selectedIds.has(element.id))) return element;
+				return {
+					...element,
+					x: Math.round(movedNode.x() * 10) / 10,
+					y: Math.round(movedNode.y() * 10) / 10,
+				};
+			});
+			this.commitElements(nextElements);
+		});
+	}
+
+	private bindStageEvents(): void {
+		this.transformer.on("transformend", () => {
+			if (!this.canEdit) return;
+			const attachedIds = new Set(this.transformer.nodes().map((node) => node.id()));
+			if (attachedIds.size === 0) return;
+
+			const nextElements = this.state.elements.map((element) => {
+				if (!attachedIds.has(element.id)) return element;
+				const node = this.nodeMap.get(element.id);
+				if (!node) return element;
+
+				const scaleX = node.scaleX();
+				const scaleY = node.scaleY();
+				node.scaleX(1);
+				node.scaleY(1);
+
+				if (element.type === "text") {
+					const scaledFont = clamp(
+						Math.round((element.fontSize ?? 22) * Math.max(Math.abs(scaleX), Math.abs(scaleY))),
+						8,
+						128,
+					);
+					return {
+						...element,
+						x: Math.round(node.x() * 10) / 10,
+						y: Math.round(node.y() * 10) / 10,
+						rotation: Math.round(node.rotation() * 10) / 10,
+						fontSize: scaledFont,
+					};
+				}
+
+				if ((element.type === "freedraw" || element.type === "line" || element.type === "arrow") && element.points) {
+					const scaledPoints: CanvasPoint[] = element.points.map(([px, py]) => [
+						Math.round(px * scaleX * 10) / 10,
+						Math.round(py * scaleY * 10) / 10,
+					]);
+					const bounds = computeCanvasPointsBounds(scaledPoints);
+					return {
+						...element,
+						x: Math.round(node.x() * 10) / 10,
+						y: Math.round(node.y() * 10) / 10,
+						width: Math.round(bounds.width * 10) / 10,
+						height: Math.round(bounds.height * 10) / 10,
+						rotation: Math.round(node.rotation() * 10) / 10,
+						points: scaledPoints,
+					};
+				}
+
+				return {
+					...element,
+					x: Math.round(node.x() * 10) / 10,
+					y: Math.round(node.y() * 10) / 10,
+					width: Math.max(8, Math.round(element.width * Math.abs(scaleX) * 10) / 10),
+					height: Math.max(8, Math.round(element.height * Math.abs(scaleY) * 10) / 10),
+					rotation: Math.round(node.rotation() * 10) / 10,
+				};
+			});
+
+			this.commitElements(nextElements);
+			this.syncTransformer();
+		});
+
+		this.stage.on("wheel", (event) => {
+			event.evt.preventDefault();
+			const pointer = this.stage.getPointerPosition();
+			if (!pointer) return;
+			const scaleBy = 1.09;
+			const direction = event.evt.deltaY > 0 ? -1 : 1;
+			const nextZoom = direction > 0 ? this.camera.zoom * scaleBy : this.camera.zoom / scaleBy;
+			this.zoomAroundScreenPoint(pointer.x, pointer.y, nextZoom);
+		});
+
+		this.stage.on("mousedown touchstart", (event) => {
+			const pointer = this.stage.getPointerPosition();
+			if (!pointer) return;
+
+			const mouseButton = "button" in event.evt ? event.evt.button : 0;
+			if (mouseButton === 1 || this.spacePressed || this.tool === "hand" || !this.canEdit) {
+				this.isPanning = true;
+				this.panLastPointer = [pointer.x, pointer.y];
+				this.updateCursor();
+				return;
+			}
+
+			if (mouseButton !== 0) return;
+			const [worldX, worldY] = this.pointerToWorld(pointer.x, pointer.y);
+
+			if (this.tool === "eraser") {
+				this.isErasing = true;
+				this.eraseLastPointer = [pointer.x, pointer.y];
+				this.sweepEraserAt(pointer.x, pointer.y);
+				return;
+			}
+
+			if (this.tool === "text") {
+				event.evt.preventDefault();
+				this.textPointerDown = [pointer.x, pointer.y];
+				return;
+			}
+
+			if (this.tool === "select") {
+				if (event.target === this.stage) {
+					if (!event.evt.shiftKey) this.clearSelection();
+					this.marqueeStart = [worldX, worldY];
+					this.marqueeRect.setAttrs({
+						x: worldX,
+						y: worldY,
+						width: 0,
+						height: 0,
+						visible: true,
+					});
+					this.overlayLayer.batchDraw();
+				}
+				return;
+			}
+
+			this.startDrawing(worldX, worldY);
+		});
+
+		this.stage.on("mousemove touchmove", (event) => {
+			const pointer = this.stage.getPointerPosition();
+			if (!pointer) return;
+
+			if (this.isPanning) {
+				const dx = pointer.x - this.panLastPointer[0];
+				const dy = pointer.y - this.panLastPointer[1];
+				this.panLastPointer = [pointer.x, pointer.y];
+				this.camera = {
+					...this.camera,
+					x: this.camera.x + dx,
+					y: this.camera.y + dy,
+				};
+				this.applyCamera();
+				this.callbacks.onCameraChange?.({ ...this.camera });
+				return;
+			}
+
+			if (this.isErasing) {
+				this.sweepEraserAt(pointer.x, pointer.y);
+				return;
+			}
+
+			const [worldX, worldY] = this.pointerToWorld(pointer.x, pointer.y);
+
+			if (this.marqueeStart) {
+				const minX = Math.min(this.marqueeStart[0], worldX);
+				const minY = Math.min(this.marqueeStart[1], worldY);
+				const width = Math.abs(worldX - this.marqueeStart[0]);
+				const height = Math.abs(worldY - this.marqueeStart[1]);
+				this.marqueeRect.setAttrs({ x: minX, y: minY, width, height });
+				this.overlayLayer.batchDraw();
+				return;
+			}
+
+			if (this.draftElement) this.updateDrawing(worldX, worldY, event.evt.shiftKey);
+		});
+
+		this.stage.on("mouseup touchend", () => {
+			if (this.textPointerDown) {
+				const start = this.textPointerDown;
+				this.textPointerDown = null;
+				const pointer = this.stage.getPointerPosition();
+				if (pointer && Math.hypot(pointer.x - start[0], pointer.y - start[1]) < 8 && this.tool === "text") {
+					this.openTextAtScreenPoint(pointer.x, pointer.y);
+				}
+			}
+			this.finishActivePointerInteractions();
+		});
+
+		this.stage.on("mouseleave", () => {
+			this.textPointerDown = null;
+			this.finishActivePointerInteractions();
+		});
+	}
+
+	private finishActivePointerInteractions(): void {
+		if (this.isPanning) {
+			this.isPanning = false;
+			this.updateCursor();
+		}
+		if (this.isErasing) this.finishErasing();
+		if (this.marqueeStart) this.finishMarqueeSelection();
+		if (this.draftElement) this.finishDrawing();
+	}
+
+	private openTextAtScreenPoint(screenX: number, screenY: number): void {
+		const hit = this.stage.getIntersection({ x: screenX, y: screenY });
+		const hitId = hit?.id();
+		const existing = hitId ? this.elementMap.get(hitId) : undefined;
+		if (existing?.type === "text") {
+			const [sx, sy] = this.worldToScreen(existing.x, existing.y);
+			this.callbacks.onTextEditRequest?.({
+				elementId: existing.id,
+				worldX: existing.x,
+				worldY: existing.y,
+				screenX: sx,
+				screenY: sy,
+				initialText: existing.text ?? "",
+				fontSize: existing.fontSize ?? 22,
+				color: existing.stroke,
+				zoom: this.camera.zoom,
+			});
+			return;
+		}
+		const [worldX, worldY] = this.pointerToWorld(screenX, screenY);
+		this.callbacks.onTextEditRequest?.({
+			elementId: null,
+			worldX,
+			worldY,
+			screenX,
+			screenY,
+			initialText: "",
+			fontSize: this.style.fontSize,
+			color: this.style.stroke,
+			zoom: this.camera.zoom,
+		});
+	}
+
+	private bindWindowEvents(): void {
+		window.addEventListener("keydown", this.onKeyDown);
+		window.addEventListener("keyup", this.onKeyUp);
+		window.addEventListener("blur", this.onWindowBlur);
+	}
+
+	private onWindowBlur = (): void => {
+		if (!this.spacePressed) return;
+		this.spacePressed = false;
+		this.isPanning = false;
+		this.updateCursor();
+	};
+
+	private hasOpenModal(): boolean {
+		return typeof document !== "undefined" && document.querySelector('[role="dialog"][aria-modal="true"]') !== null;
+	}
+
+	private onKeyDown = (event: KeyboardEvent): void => {
+		if (!this.active) return;
+		const target = event.target as HTMLElement | null;
+		if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+		if (this.hasOpenModal()) return;
+		if (!this.canEdit) return;
+
+		if (event.code === "Space" && !this.spacePressed) {
+			this.spacePressed = true;
+			this.updateCursor();
+			return;
+		}
+
+		if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
+			event.preventDefault();
+			if (event.shiftKey) this.redo();
+			else this.undo();
+			return;
+		}
+		if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "y") {
+			event.preventDefault();
+			this.redo();
+			return;
+		}
+		if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "d") {
+			event.preventDefault();
+			this.duplicateSelected();
+			return;
+		}
+
+		if (event.key === "Delete" || event.key === "Backspace") {
+			if (this.selectedIds.size > 0) {
+				event.preventDefault();
+				this.deleteSelected();
+			}
+			return;
+		}
+		if (event.key === "Escape") {
+			this.clearSelection();
+			this.setTool("select");
+			return;
+		}
+
+		if (event.metaKey || event.ctrlKey || event.altKey) return;
+		const shortcutMap: Record<string, CanvasTool> = {
+			v: "select",
+			h: "hand",
+			p: "freedraw",
+			r: "rectangle",
+			o: "ellipse",
+			d: "diamond",
+			l: "line",
+			a: "arrow",
+			t: "text",
+			e: "eraser",
+		};
+		const mapped = shortcutMap[event.key.toLowerCase()];
+		if (mapped) this.setTool(mapped);
+	};
+
+	private onKeyUp = (event: KeyboardEvent): void => {
+		if (event.code === "Space") {
+			this.spacePressed = false;
+			this.updateCursor();
+		}
+	};
+
+	private markEraseTarget(id: string): void {
+		if (this.pendingEraseIds.has(id)) return;
+		this.pendingEraseIds.add(id);
+		const node = this.nodeMap.get(id);
+		const element = this.elementMap.get(id);
+		if (node && element) {
+			node.opacity((element.opacity / 100) * 0.35);
+			this.sceneLayer.batchDraw();
+		}
+	}
+
+	private sweepEraserAt(screenX: number, screenY: number): void {
+		const previous = this.eraseLastPointer ?? [screenX, screenY];
+		this.eraseLastPointer = [screenX, screenY];
+		const distance = Math.hypot(screenX - previous[0], screenY - previous[1]);
+		const steps = Math.max(1, Math.ceil(distance / 10));
+
+		for (let step = 0; step <= steps; step += 1) {
+			const t = steps === 1 ? 1 : step / steps;
+			const sampleX = previous[0] + (screenX - previous[0]) * t;
+			const sampleY = previous[1] + (screenY - previous[1]) * t;
+			const hit = this.stage.getIntersection({ x: sampleX, y: sampleY });
+			const hitId = hit?.id();
+			if (hitId && this.elementMap.has(hitId)) this.markEraseTarget(hitId);
+		}
+	}
+
+	private finishErasing(): void {
+		this.isErasing = false;
+		this.eraseLastPointer = null;
+		if (this.pendingEraseIds.size === 0) return;
+		const erased = new Set(this.pendingEraseIds);
+		this.pendingEraseIds.clear();
+		const remaining = this.state.elements.filter((element) => !erased.has(element.id));
+		for (const id of erased) this.selectedIds.delete(id);
+		this.commitElements(remaining);
+		this.syncTransformer();
+		this.callbacks.onSelectionChange?.([...this.selectedIds]);
+	}
+
+	private finishMarqueeSelection(): void {
+		const box = this.marqueeRect.getClientRect({ relativeTo: this.sceneLayer });
+		this.marqueeStart = null;
+		this.marqueeRect.visible(false);
+
+		if (box.width > 4 || box.height > 4) {
+			for (const element of this.state.elements) {
+				const node = this.nodeMap.get(element.id);
+				if (!node) continue;
+				const bounds = node.getClientRect({ relativeTo: this.sceneLayer });
+				const intersects =
+					bounds.x <= box.x + box.width &&
+					bounds.x + bounds.width >= box.x &&
+					bounds.y <= box.y + box.height &&
+					bounds.y + bounds.height >= box.y;
+				if (intersects) this.selectedIds.add(element.id);
+			}
+			this.syncTransformer();
+			this.callbacks.onSelectionChange?.([...this.selectedIds]);
+		}
+		this.overlayLayer.batchDraw();
+	}
+
+	private startDrawing(worldX: number, worldY: number): void {
+		const type = this.tool;
+		if (
+			type !== "freedraw" &&
+			type !== "rectangle" &&
+			type !== "ellipse" &&
+			type !== "diamond" &&
+			type !== "line" &&
+			type !== "arrow"
+		) return;
+		if (this.state.elements.length >= CANVAS_MAX_ELEMENTS) return;
+
+		this.draftOrigin = [worldX, worldY];
+		this.draftElement = {
+			id: createElementId(),
+			type,
+			x: worldX,
+			y: worldY,
+			width: 1,
+			height: 1,
+			rotation: 0,
+			stroke: this.style.stroke,
+			fill: type === "freedraw" || type === "line" || type === "arrow" ? "transparent" : this.style.fill,
+			strokeWidth: this.style.strokeWidth,
+			strokeStyle: this.style.strokeStyle,
+			fillStyle: this.style.fillStyle,
+			roughness: type === "freedraw" ? 0 : this.style.roughness,
+			opacity: this.style.opacity,
+			seed: createSeed(),
+			...(type === "freedraw" ? { points: [[0, 0] as CanvasPoint] } : {}),
+			...(type === "line" || type === "arrow"
+				? { points: [[0, 0] as CanvasPoint, [0, 0] as CanvasPoint] }
+				: {}),
+		};
+
+		this.previewShape.setAttrs({
+			x: worldX,
+			y: worldY,
+			opacity: this.style.opacity / 100,
+			visible: true,
+		});
+		this.overlayLayer.batchDraw();
+	}
+
+	private updateDrawing(worldX: number, worldY: number, shiftKey: boolean): void {
+		if (!this.draftElement) return;
+		const [originX, originY] = this.draftOrigin;
+
+		if (this.draftElement.type === "freedraw") {
+			const points = this.draftElement.points ?? [[0, 0] as CanvasPoint];
+			if (points.length >= CANVAS_MAX_POINTS) return;
+			const relX = Math.round((worldX - this.draftElement.x) * 10) / 10;
+			const relY = Math.round((worldY - this.draftElement.y) * 10) / 10;
+			const last = points[points.length - 1];
+			if (last && Math.hypot(relX - last[0], relY - last[1]) < 1.5) return;
+			const nextPoints: CanvasPoint[] = [...points, [relX, relY]];
+			const bounds = computeCanvasPointsBounds(nextPoints);
+			this.draftElement = {
+				...this.draftElement,
+				points: nextPoints,
+				width: bounds.width,
+				height: bounds.height,
+			};
+			this.overlayLayer.batchDraw();
+			return;
+		}
+
+		if (this.draftElement.type === "line" || this.draftElement.type === "arrow") {
+			let dx = worldX - originX;
+			let dy = worldY - originY;
+			if (shiftKey) {
+				const length = Math.hypot(dx, dy);
+				const snappedAngle = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12);
+				dx = length * Math.cos(snappedAngle);
+				dy = length * Math.sin(snappedAngle);
+			}
+			const nextPoints: CanvasPoint[] = [
+				[0, 0],
+				[Math.round(dx * 10) / 10, Math.round(dy * 10) / 10],
+			];
+			const bounds = computeCanvasPointsBounds(nextPoints);
+			this.draftElement = {
+				...this.draftElement,
+				points: nextPoints,
+				width: bounds.width,
+				height: bounds.height,
+			};
+			this.overlayLayer.batchDraw();
+			return;
+		}
+
+		let dx = worldX - originX;
+		let dy = worldY - originY;
+		if (shiftKey) {
+			const size = Math.max(Math.abs(dx), Math.abs(dy));
+			dx = (dx < 0 ? -1 : 1) * size;
+			dy = (dy < 0 ? -1 : 1) * size;
+		}
+		const x = dx < 0 ? originX + dx : originX;
+		const y = dy < 0 ? originY + dy : originY;
+		const width = Math.max(1, Math.abs(dx));
+		const height = Math.max(1, Math.abs(dy));
+
+		this.draftElement = {
+			...this.draftElement,
+			x,
+			y,
+			width,
+			height,
+		};
+		this.previewShape.position({ x, y });
+		this.overlayLayer.batchDraw();
+	}
+
+	private finishDrawing(): void {
+		const draft = this.draftElement;
+		this.draftElement = null;
+		this.previewShape.visible(false);
+		this.overlayLayer.batchDraw();
+		if (!draft) return;
+
+		if (draft.type === "freedraw") {
+			const rawPoints = draft.points ?? [];
+			if (rawPoints.length === 0) return;
+			const bounds = computeCanvasPointsBounds(rawPoints);
+			const normalizedPoints: CanvasPoint[] = rawPoints.map(([px, py]) => [
+				Math.round((px - bounds.minX) * 10) / 10,
+				Math.round((py - bounds.minY) * 10) / 10,
+			]);
+			const committed: CanvasElement = {
+				...draft,
+				x: Math.round((draft.x + bounds.minX) * 10) / 10,
+				y: Math.round((draft.y + bounds.minY) * 10) / 10,
+				width: Math.round(bounds.width * 10) / 10,
+				height: Math.round(bounds.height * 10) / 10,
+				points: normalizedPoints,
+			};
+			this.commitElements([...this.state.elements, committed]);
+			return;
+		}
+
+		if (draft.type === "line" || draft.type === "arrow") {
+			const points = draft.points ?? [];
+			if (points.length < 2 || Math.hypot(points[1][0] - points[0][0], points[1][1] - points[0][1]) < 4) return;
+			const bounds = computeCanvasPointsBounds(points);
+			const normalizedPoints: CanvasPoint[] = points.map(([px, py]) => [
+				Math.round((px - bounds.minX) * 10) / 10,
+				Math.round((py - bounds.minY) * 10) / 10,
+			]);
+			const committed: CanvasElement = {
+				...draft,
+				x: Math.round((draft.x + bounds.minX) * 10) / 10,
+				y: Math.round((draft.y + bounds.minY) * 10) / 10,
+				width: Math.round(bounds.width * 10) / 10,
+				height: Math.round(bounds.height * 10) / 10,
+				points: normalizedPoints,
+			};
+			this.commitElements([...this.state.elements, committed]);
+			return;
+		}
+
+		if (draft.width < 4 && draft.height < 4) return;
+		this.commitElements([...this.state.elements, draft]);
+	}
+
+	private updateCursor(): void {
+		this.container.style.cursor = this.canEdit
+			? cursorValue(this.tool, this.isPanning, this.spacePressed)
+			: this.isPanning ? "grabbing" : "default";
+	}
+}

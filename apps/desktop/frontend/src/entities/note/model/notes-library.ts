@@ -13,9 +13,10 @@ import {
 	setNotesVaultId,
 	streamNoteSummaries,
 } from "../api/notes.repository";
-import type { NoteChangeSet, NoteLoadIssue, NoteMediaType, NoteSummary, StudyNote } from "./note";
+import type { NoteChangeSet, NoteKind, NoteLoadIssue, NoteMediaType, NoteSummary, StudyNote } from "./note";
 import { summarizeNote } from "./note-summary";
-import { type NoteDocument } from "./note-document";
+import { documentTextElements, updateDocumentTextElements, type NoteDocument } from "./note-document";
+import { removeCanvasMediaReference } from "./canvas-document";
 import { withDocumentReadSlot } from "./document-read-limiter";
 import { createNoteDisplayTitleIndex, NOTE_TITLE_MAX_LENGTH } from "./note-titles";
 import type { NoteLinkPatch } from "./note-link-patch";
@@ -442,7 +443,8 @@ export const useNotes = (activeVaultId: Accessor<string | undefined>, observeExt
 				++changeRevision;
 				const conflictSuffix = ` ${suffix}`.slice(-NOTE_TITLE_MAX_LENGTH);
 				const title = `${local.title.slice(0, Math.max(0, NOTE_TITLE_MAX_LENGTH - conflictSuffix.length))}${conflictSuffix}`;
-				const created = await createNoteRecord(title);
+				const kind: NoteKind = local.document.format === "omega-canvas" ? "canvas" : "note";
+				const created = await createNoteRecord(title, kind);
 				if (vaultId !== activeVaultId()) return;
 				const saved = await saveNote({ ...created, document: local.document }, created, vaultId);
 				++changeRevision;
@@ -470,10 +472,10 @@ export const useNotes = (activeVaultId: Accessor<string | undefined>, observeExt
 		}
 	};
 
-	const create = async (title: string): Promise<StudyNote> => {
+	const create = async (title: string, kind: NoteKind = "note"): Promise<StudyNote> => {
 		if (title.trim().length > NOTE_TITLE_MAX_LENGTH) throw new Error("TITLE_TOO_LONG");
 		++changeRevision;
-		const note = await createNoteRecord(title);
+		const note = await createNoteRecord(title, kind);
 		++changeRevision;
 		putLoaded(note);
 		updateSummary(summarizeNote(note));
@@ -552,15 +554,21 @@ export const useNotes = (activeVaultId: Accessor<string | undefined>, observeExt
 		const updated = new Map(current);
 		let changed = false;
 		for (const [id, note] of current) {
-			const elements = note.document.elements.filter((element) => {
-				switch (mediaType) {
-					case "image": return element.type !== "image" || element.imageId !== mediaId;
-					case "audio": return element.type !== "audio" || element.audioId !== mediaId;
-					case "video": return element.type !== "video" || element.videoId !== mediaId;
-				}
-			});
-			if (elements.length === note.document.elements.length) continue;
-			const next = { ...note, document: { ...note.document, elements }, updatedAt: Date.now() };
+			let document = note.document;
+			if (document.format === "omega-canvas") {
+				document = removeCanvasMediaReference(document, mediaType, mediaId);
+			} else {
+				const elements = document.elements.filter((element) => {
+					switch (mediaType) {
+						case "image": return element.type !== "image" || element.imageId !== mediaId;
+						case "audio": return element.type !== "audio" || element.audioId !== mediaId;
+						case "video": return element.type !== "video" || element.videoId !== mediaId;
+					}
+				});
+				if (elements.length !== document.elements.length) document = { ...document, elements };
+			}
+			if (document === note.document) continue;
+			const next = { ...note, document, updatedAt: Date.now() };
 			updated.set(id, next);
 			baselines.set(id, next);
 			pendingSaves.delete(id);
@@ -586,20 +594,22 @@ export const useNotes = (activeVaultId: Accessor<string | undefined>, observeExt
 		if (patch.links.some((link) => !notes().some((note) => note.id === link.id))) {
 			throw "AI_LINK_TARGET_NOT_FOUND: A target note is no longer present in the current vault.";
 		}
-		const before = new Map(current.document.elements.filter((element) => element.type === "text").map((element) => [element.id, element.text]));
-		const after = new Map(patch.document.elements.flatMap((element) => element.type === "text" && before.get(element.id) !== element.text ? [[element.id, element.text] as const] : []));
+		const before = new Map(documentTextElements(current.document).map((element) => [element.id, element.text]));
+		const after = new Map(documentTextElements(patch.document).flatMap((element) => before.get(element.id) !== element.text ? [[element.id, element.text] as const] : []));
 		if (!stillValid()) throw "AI_CANCELLED";
 		// queueSave updates the in-memory document and starts the commit synchronously. Once
 		// this point is crossed, cancellation waits for persistence and reports its result.
-		updateDocument(current.id, { ...current.document, elements: current.document.elements.map((element) => element.type === "text" && after.has(element.id) ? { ...element, text: after.get(element.id)! } : element) });
+		updateDocument(current.id, updateDocumentTextElements(current.document, after));
 		if (!(await flushSave())) throw "AI_SAVE_FAILED";
 		return async () => {
 			if (vaultId !== activeVaultId()) throw "NOTE_UNDO_LINKS_VAULT_CHANGED";
 			if (!(await flushSave())) throw "AI_SAVE_FAILED";
 			if (vaultId !== activeVaultId()) throw "NOTE_UNDO_LINKS_VAULT_CHANGED";
 			const latest = loadedNotes().get(patch.noteId);
-			if (!latest || [...after].some(([id, text]) => !latest.document.elements.some((element) => element.id === id && element.type === "text" && element.text === text))) throw "AI_NOTE_CHANGED";
-			updateDocument(latest.id, { ...latest.document, elements: latest.document.elements.map((element) => element.type === "text" && after.has(element.id) ? { ...element, text: before.get(element.id)! } : element) });
+			const latestTexts = latest ? new Map(documentTextElements(latest.document).map((element) => [element.id, element.text])) : undefined;
+			if (!latest || !latestTexts || [...after].some(([id, text]) => latestTexts.get(id) !== text)) throw "AI_NOTE_CHANGED";
+			const revert = new Map([...after.keys()].flatMap((id) => before.has(id) ? [[id, before.get(id)!] as const] : []));
+			updateDocument(latest.id, updateDocumentTextElements(latest.document, revert));
 			if (!(await flushSave())) throw "AI_SAVE_FAILED";
 		};
 	};

@@ -13,12 +13,13 @@ pub(crate) use deleted::{
     remove_deleted_note,
 };
 pub(crate) use document::{
-    audio_ids_in_document, empty_document, image_ids_in_document, video_ids_in_document,
+    audio_ids_in_document, document_text, empty_canvas_document, empty_document,
+    image_ids_in_document, video_ids_in_document,
 };
 pub(crate) use links::{note_reference_targets, note_title_indexes, rename_resolved_note_links};
 pub(crate) use models::{
-    NoteContentStats, NoteDocument, NoteElement, NoteLibrary, NoteLoadIssue, NoteSaveResult,
-    NoteSummary, StudyNote,
+    CanvasElementType, NoteContentStats, NoteDocument, NoteElement, NoteKind, NoteLibrary,
+    NoteLoadIssue, NoteSaveResult, NoteSummary, StudyNote,
 };
 pub(crate) use reference_titles::{
     load_reference_titles, load_reference_titles_cancellable, remember_reference_title,

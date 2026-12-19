@@ -1,5 +1,7 @@
 import type { NoteDocument } from "./note-document";
 
+export type NoteKind = "note" | "canvas";
+
 export type StudyNote = {
 	id: string;
 	title: string;

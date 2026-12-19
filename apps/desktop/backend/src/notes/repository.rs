@@ -46,6 +46,12 @@ pub(crate) fn note_from_contents(path: &Path, id: &str, stored: &str) -> Result<
     if note.id != id {
         return Err("O identificador da nota não corresponde ao arquivo.".to_string());
     }
+    if note
+        .kind
+        .is_some_and(|kind| kind != super::document::document_kind(&note.document))
+    {
+        return Err("Formato de nota Ômega Notes incompatível.".to_string());
+    }
     validate_document(&note.document)?;
 
     Ok(StudyNote {
@@ -348,11 +354,16 @@ pub(crate) fn write_note_checked(
     validate_note_title(title)?;
     validate_document(document)?;
     let path = note_path(directory, note_id);
+    let kind = match super::document::document_kind(document) {
+        super::models::NoteKind::Canvas => Some(super::models::NoteKind::Canvas),
+        super::models::NoteKind::Note => None,
+    };
     let note = OmegaNoteFile {
         format: "omega-page".to_string(),
         version: 2,
         id: note_id.to_string(),
         title: title.to_string(),
+        kind,
         document: document.clone(),
     };
     let serialized = serde_json::to_vec_pretty(&note)
@@ -384,25 +395,24 @@ pub(crate) fn remove_media_reference_from_note_file(
     let stored = fs::read_to_string(path)
         .map_err(|error| format!("Não foi possível ler a nota: {error}"))?;
     let mut note = note_from_contents(path, note_id, &stored)?;
-    let original_count = note.document.elements.len();
-    note.document.elements.retain(|element| {
-        !matches!(
-            (media_type, element),
-            ("image", super::models::NoteElement::Image { image_id: current, .. })
-                | ("audio", super::models::NoteElement::Audio { audio_id: current, .. })
-                | ("video", super::models::NoteElement::Video { video_id: current, .. })
-                if current == media_id
-        )
-    });
-    if note.document.elements.len() == original_count {
+    if !super::document::remove_media_reference_from_document(
+        &mut note.document,
+        media_type,
+        media_id,
+    ) {
         return Ok(None);
     }
+    let kind = match super::document::document_kind(&note.document) {
+        super::models::NoteKind::Canvas => Some(super::models::NoteKind::Canvas),
+        super::models::NoteKind::Note => None,
+    };
 
     let serialized = serde_json::to_vec_pretty(&OmegaNoteFile {
         format: "omega-page".to_string(),
         version: 2,
         id: note_id.to_string(),
         title: note.title.clone(),
+        kind,
         document: note.document,
     })
     .map_err(|error| format!("Não foi possível preparar a nota: {error}"))?;
@@ -821,5 +831,42 @@ mod media_catalog_tests {
         assert!(catalog
             .iter()
             .all(|item| item.note_id == first_note || item.note_id == second_note));
+    }
+
+    #[test]
+    fn catalog_reads_media_from_canvas_documents() {
+        let directory = TestDirectory::new();
+        let note_id = Uuid::new_v4().to_string();
+        let image_id = Uuid::new_v4().to_string();
+        let audio_id = Uuid::new_v4().to_string();
+        let video_id = Uuid::new_v4().to_string();
+        let note = json!({
+            "format": "omega-page",
+            "version": 2,
+            "id": note_id,
+            "title": "Canvas",
+            "kind": "canvas",
+            "document": {
+                "format": "omega-canvas",
+                "version": 1,
+                "background": "#18181a",
+                "grid": true,
+                "elements": [
+                    { "id": Uuid::new_v4().to_string(), "type": "image", "x": 0.0, "y": 0.0, "width": 120.0, "height": 80.0, "imageId": image_id },
+                    { "id": Uuid::new_v4().to_string(), "type": "audio", "x": 0.0, "y": 0.0, "width": 340.0, "height": 54.0, "audioId": audio_id, "extension": "mp3", "volume": 0.5 },
+                    { "id": Uuid::new_v4().to_string(), "type": "video", "x": 0.0, "y": 0.0, "width": 360.0, "height": 203.0, "videoId": video_id, "extension": "mp4" }
+                ]
+            }
+        });
+        fs::write(
+            directory.0.join(format!("{note_id}.omega")),
+            serde_json::to_vec(&note).unwrap(),
+        )
+        .unwrap();
+        let catalog = list_note_media(&directory.0).unwrap();
+        assert_eq!(catalog.len(), 3);
+        assert!(catalog.iter().any(|item| matches!(&item.source, NoteMediaSource::Image { image_id: id } if id == &image_id)));
+        assert!(catalog.iter().any(|item| matches!(&item.source, NoteMediaSource::Audio { audio_id: id, .. } if id == &audio_id)));
+        assert!(catalog.iter().any(|item| matches!(&item.source, NoteMediaSource::Video { video_id: id, .. } if id == &video_id)));
     }
 }

@@ -313,10 +313,12 @@ const AppView: Component = () => {
 							<NoteNameDialog
 								open={app.navigation.nameDialogVisible()}
 								mode={app.navigation.nameDialog()}
+								kind={app.navigation.nameDialogKind()}
 								title={app.navigation.nameDialogTitle()}
 								error={app.navigation.nameDialogError()}
 								saving={app.navigation.savingName()}
 								t={app.t}
+								onKindChange={app.navigation.setNameDialogKind}
 								onTitleChange={app.navigation.setNameDialogTitle}
 								onClose={app.navigation.hideNameDialog}
 								onCancel={app.navigation.cancelNameDialog}

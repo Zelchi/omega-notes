@@ -1,4 +1,4 @@
-use crate::notes::{NoteElement, StudyNote};
+use crate::notes::{NoteDocument, NoteElement, StudyNote};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -227,7 +227,10 @@ pub(super) fn prepare(directory: &Path, args: &Value) -> Result<Value, String> {
     let mut base = 0;
     let mut applied = 0;
     let mut links = Vec::new();
-    for element in &mut document.elements {
+    let NoteDocument::Text { elements, .. } = &mut document else {
+        return Err("AI_NOTE_HAS_NO_TEXT".into());
+    };
+    for element in elements {
         let NoteElement::Text { text, .. } = element else {
             continue;
         };
