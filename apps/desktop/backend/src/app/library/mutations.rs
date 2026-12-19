@@ -5,10 +5,11 @@ use uuid::Uuid;
 
 use crate::notes::{
     archive_deleted_note, audio_ids_in_document, delete_note_files, deleted_notes,
-    deleted_notes_directory, empty_document, existing_note, image_ids_in_document,
-    note_backup_exists, note_backup_path, note_from_path_with_id, note_path, prune_deleted_notes,
-    remove_deleted_note, validate_note_id, validate_note_title, video_ids_in_document, write_note,
-    NoteDocument, NoteLoadIssue, NoteSaveResult, StudyNote,
+    deleted_notes_directory, empty_canvas_document, empty_document, existing_note,
+    image_ids_in_document, note_backup_exists, note_backup_path, note_from_path_with_id, note_path,
+    prune_deleted_notes, remove_deleted_note, validate_note_id, validate_note_title,
+    video_ids_in_document, write_note, NoteDocument, NoteKind, NoteLoadIssue, NoteSaveResult,
+    StudyNote,
 };
 
 use super::cleanup::{
@@ -18,6 +19,7 @@ use super::cleanup::{
 pub(crate) fn create_note(
     resolve_directories: &impl Fn() -> Result<(PathBuf, PathBuf), String>,
     note_title: String,
+    kind: NoteKind,
 ) -> Result<StudyNote, String> {
     let _title_lock = super::lock_title_mutations()?;
     let (directory, backups_directory) = resolve_directories()?;
@@ -26,12 +28,17 @@ pub(crate) fn create_note(
     validate_note_title(&note_title)?;
     crate::notes::validate_note_title_length(&note_title)?;
     let note_id = Uuid::now_v7().to_string();
+    let document = if kind == NoteKind::Canvas {
+        empty_canvas_document()
+    } else {
+        empty_document()
+    };
     let note = write_note(
         &directory,
         &backups_directory,
         &note_id,
         note_title.trim(),
-        &empty_document(),
+        &document,
     )?;
     super::update_cached_note_summaries(&directory, std::slice::from_ref(&note));
     Ok(note)

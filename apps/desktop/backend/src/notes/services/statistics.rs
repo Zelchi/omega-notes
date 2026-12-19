@@ -19,7 +19,6 @@ fn scan_content_stats(
     use super::super::document::{
         audio_ids_in_document, image_ids_in_document, video_ids_in_document,
     };
-    use super::super::models::NoteElement;
     use super::super::repository::{note_from_path, note_paths};
 
     let (paths, entry_errors) = note_paths(notes_directory)
@@ -38,15 +37,7 @@ fn scan_content_stats(
         }
         note_count += 1;
         if let Ok(note) = note_from_path(&path) {
-            character_count += note
-                .document
-                .elements
-                .iter()
-                .filter_map(|element| match element {
-                    NoteElement::Text { text, .. } => Some(text.chars().count()),
-                    _ => None,
-                })
-                .sum::<usize>();
+            character_count += crate::notes::document_text(&note.document).chars().count();
             image_ids.extend(image_ids_in_document(&note.document));
             audio_ids.extend(audio_ids_in_document(&note.document));
             video_ids.extend(video_ids_in_document(&note.document));

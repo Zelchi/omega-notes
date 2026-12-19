@@ -1,5 +1,5 @@
 import Input from "@/shared/ui/input";
-import { NOTE_TITLE_MAX_LENGTH } from "@/entities/note";
+import { NOTE_TITLE_MAX_LENGTH, type NoteKind } from "@/entities/note";
 import Button from "@/shared/ui/button";
 import { createEffect, createMemo, createUniqueId, onCleanup, Show, type Component } from "solid-js";
 import ModalError from "@/shared/ui/modal-error";
@@ -14,10 +14,12 @@ import { styles } from "./style.css.ts";
 type Props = {
 	open: boolean;
 	mode: "create" | "rename" | undefined;
+	kind?: NoteKind;
 	title: string;
 	error?: string;
 	saving: boolean;
 	t: (key: TranslationKey) => string;
+	onKindChange?: (kind: NoteKind) => void;
 	onTitleChange: (value: string) => void;
 	onClose: () => void;
 	onCancel: () => void;
@@ -29,9 +31,9 @@ const NoteNameDialog: Component<Props> = (props) => {
 	let titleInput: HTMLInputElement | undefined;
 	const errorId = createUniqueId();
 	const presence = createPresence(() => props.open, 210);
-	const displayed = createMemo<Pick<Props, "mode" | "title" | "error" | "saving">>((previous) =>
-		props.mode ? { mode: props.mode, title: props.title, error: props.error, saving: props.saving }
-			: previous ?? { mode: undefined, title: "", error: undefined, saving: false },
+	const displayed = createMemo<Pick<Props, "mode" | "kind" | "title" | "error" | "saving">>((previous) =>
+		props.mode ? { mode: props.mode, kind: props.kind, title: props.title, error: props.error, saving: props.saving }
+			: previous ?? { mode: undefined, kind: "note", title: "", error: undefined, saving: false },
 	);
 
 	createEffect(() => {
@@ -75,6 +77,32 @@ const NoteNameDialog: Component<Props> = (props) => {
 						aria-describedby={displayed().error ? errorId : undefined}
 						disabled={displayed().saving}
 					/>
+					<Show when={displayed().mode === "create"}>
+						<div class={styles.kindRow}>
+							<div class={styles.kindOptions} role="radiogroup" aria-label={props.t("noteKindLabel")}>
+								<Button
+									class={cx(styles.kindOption, displayed().kind === "note" && styles.kindOptionActive)}
+									type="button"
+									role="radio"
+									aria-checked={displayed().kind === "note"}
+									disabled={displayed().saving}
+									onClick={() => props.onKindChange?.("note")}
+								>
+									{props.t("noteKindNote")}
+								</Button>
+								<Button
+									class={cx(styles.kindOption, displayed().kind === "canvas" && styles.kindOptionActive)}
+									type="button"
+									role="radio"
+									aria-checked={displayed().kind === "canvas"}
+									disabled={displayed().saving}
+									onClick={() => props.onKindChange?.("canvas")}
+								>
+									{props.t("noteKindCanvas")}
+								</Button>
+							</div>
+						</div>
+					</Show>
 					<div class={styles.actions}>
 						<Button
 							class={cx(styles.action, styles.cancel)}

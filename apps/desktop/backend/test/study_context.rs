@@ -155,7 +155,9 @@ fn measure_source_preparation_cache() {
         let text = phrase.repeat(target_bytes / phrase.len());
         let characters = text.chars().count();
         let mut document = notes::empty_document();
-        if let notes::NoteElement::Text { text: value, .. } = &mut document.elements[0] {
+        if let notes::NoteElement::Text { text: value, .. } =
+            &mut document.text_elements_mut().unwrap()[0]
+        {
             *value = text.clone();
         }
         notes::write_note(&directory, &backups, &id, "Benchmark", &document).unwrap();

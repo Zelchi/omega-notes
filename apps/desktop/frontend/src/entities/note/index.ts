@@ -7,19 +7,24 @@ export { createNoteReferenceNormalizer } from "./model/reference-normalizer";
 export { createEditableNoteReferences } from "./model/editable-note-references";
 export { paragraphStarts, paragraphIndexAt, remapParagraphAlignments } from "./model/text-alignment";
 
-export type { NoteLoadIssue, NoteMediaCatalogItem, NoteMediaSource, NoteMediaType, NoteSummary, StudyNote } from "./model/note";
+export type { NoteKind, NoteLoadIssue, NoteMediaCatalogItem, NoteMediaSource, NoteMediaType, NoteSummary, StudyNote } from "./model/note";
 export { summarizeNote } from "./model/note-summary";
 export {
 	createAudioElement,
 	createImageElement,
 	createVideoElement,
+	documentMediaSources,
 	documentText,
+	documentTextElements,
 	DEFAULT_AUDIO_VOLUME,
+	isCanvasDocument,
 	MIN_AUDIO_WIDTH,
 	noteMediaSource,
+	updateDocumentTextElements,
 } from "./model/note-document";
 export type {
 	NoteDocument,
+	NoteTextDocument,
 	NoteElement,
 	NoteAudioElement,
 	NoteImageElement,
@@ -29,6 +34,29 @@ export type {
 	NoteTextAlignment,
 	NoteVideoElement,
 } from "./model/note-document";
+export {
+	CANVAS_DEFAULT_BACKGROUND,
+	CANVAS_ELEMENT_TYPES,
+	CANVAS_FILL_STYLES,
+	CANVAS_MAX_ELEMENTS,
+	CANVAS_MAX_POINTS,
+	CANVAS_STROKE_STYLES,
+	canvasElementMediaSource,
+	cloneCanvasElements,
+	cloneCanvasNoteDocument,
+	computeCanvasPointsBounds,
+	createEmptyCanvasDocument,
+	decodeCanvasNoteDocument,
+	removeCanvasMediaReference,
+} from "./model/canvas-document";
+export type {
+	CanvasElement,
+	CanvasElementType,
+	CanvasFillStyle,
+	CanvasNoteDocument,
+	CanvasPoint,
+	CanvasStrokeStyle,
+} from "./model/canvas-document";
 export {
 	createNoteTitleIndex,
 	createNoteDisplayTitleIndex,

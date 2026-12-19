@@ -121,15 +121,7 @@ pub(super) fn file_stamp(path: &Path) -> Result<Option<FileStamp>, String> {
 }
 
 pub(super) fn indexed_content_stats(note: &crate::notes::StudyNote) -> IndexedContentStats {
-    let character_count = note
-        .document
-        .elements
-        .iter()
-        .filter_map(|element| match element {
-            crate::notes::NoteElement::Text { text, .. } => Some(text.chars().count()),
-            _ => None,
-        })
-        .sum();
+    let character_count = crate::notes::document_text(&note.document).chars().count();
     let mut image_ids = crate::notes::image_ids_in_document(&note.document)
         .into_iter()
         .collect::<Vec<_>>();
@@ -240,24 +232,29 @@ pub(super) fn summary_from_note(note: crate::notes::StudyNote) -> crate::notes::
         .into_iter()
         .collect::<Vec<_>>();
     links.sort();
-    let has_content = note.document.elements.iter().any(|element| match element {
-        crate::notes::NoteElement::Text { text, .. } => !text.trim().is_empty(),
-        _ => true,
-    });
-    let has_text = note.document.elements.iter().any(|element| match element {
-        crate::notes::NoteElement::Text { text, .. } => !text.trim().is_empty(),
-        _ => false,
-    });
-    let study_text = note
-        .document
-        .elements
-        .iter()
-        .filter_map(|element| match element {
-            crate::notes::NoteElement::Text { text, .. } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let (has_content, has_text) = match &note.document {
+        crate::notes::NoteDocument::Text { elements, .. } => (
+            elements.iter().any(|element| match element {
+                crate::notes::NoteElement::Text { text, .. } => !text.trim().is_empty(),
+                _ => true,
+            }),
+            elements.iter().any(|element| match element {
+                crate::notes::NoteElement::Text { text, .. } => !text.trim().is_empty(),
+                _ => false,
+            }),
+        ),
+        crate::notes::NoteDocument::Canvas { elements, .. } => (
+            !elements.is_empty(),
+            elements.iter().any(|element| {
+                element.element_type == crate::notes::CanvasElementType::Text
+                    && element
+                        .text
+                        .as_deref()
+                        .is_some_and(|text| !text.trim().is_empty())
+            }),
+        ),
+    };
+    let study_text = crate::notes::document_text(&note.document);
     let study_content_characters = study_text.chars().count();
     let study_content_words = study_text
         .split_whitespace()

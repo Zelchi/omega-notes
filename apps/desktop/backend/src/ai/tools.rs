@@ -99,15 +99,7 @@ fn read(path: &Path) -> Result<notes::StudyNote, String> {
 }
 
 pub(super) fn text(note: &notes::StudyNote) -> String {
-    note.document
-        .elements
-        .iter()
-        .filter_map(|element| match element {
-            notes::NoteElement::Text { text, .. } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    notes::document_text(&note.document)
 }
 
 pub(super) fn has_text(contents: &str) -> bool {

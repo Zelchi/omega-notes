@@ -1,7 +1,7 @@
 import { isDesktopRuntime } from "@/shared/lib/desktop";
 import * as browserNotesRepository from "./browser-notes.repository";
 import * as desktopNotesRepository from "./desktop-notes.repository";
-import type { NoteChangeSet, NoteLoadIssue, NoteMediaCatalogItem, NoteSaveResult, NoteSummary, NoteSummaryLibrary, StudyNote } from "../model/note";
+import type { NoteChangeSet, NoteKind, NoteLoadIssue, NoteMediaCatalogItem, NoteSaveResult, NoteSummary, NoteSummaryLibrary, StudyNote } from "../model/note";
 
 export const setNotesVaultId = browserNotesRepository.setNotesVaultId;
 
@@ -19,8 +19,8 @@ export const notesChanges = (vaultId: string, observerId: string, signal?: Abort
 export const acknowledgeNoteChanges = (observerId: string, changeToken: string): Promise<void> =>
 	isDesktopRuntime() ? desktopNotesRepository.acknowledgeNoteChanges(observerId, changeToken) : browserNotesRepository.acknowledgeNoteChanges(observerId, changeToken);
 
-export const createNote = (title: string): Promise<StudyNote> =>
-	isDesktopRuntime() ? desktopNotesRepository.createNote(title) : browserNotesRepository.createNote(title);
+export const createNote = (title: string, kind: NoteKind = "note"): Promise<StudyNote> =>
+	isDesktopRuntime() ? desktopNotesRepository.createNote(title, kind) : browserNotesRepository.createNote(title, kind);
 
 export const renameNote = (noteId: string, title: string): Promise<StudyNote[]> =>
 	isDesktopRuntime()

@@ -580,9 +580,17 @@ pub(crate) struct ExpectedNote {
     document: NoteDocument,
 }
 
-pub(crate) async fn create_note(app: AppContext, note_title: String) -> Result<StudyNote, String> {
+pub(crate) async fn create_note(
+    app: AppContext,
+    note_title: String,
+    kind: Option<crate::notes::NoteKind>,
+) -> Result<StudyNote, String> {
     crate::runtime::spawn_blocking(move || {
-        let result = library::create_note(&|| runtime::notes_and_backups_dirs(&app), note_title);
+        let result = library::create_note(
+            &|| runtime::notes_and_backups_dirs(&app),
+            note_title,
+            kind.unwrap_or(crate::notes::NoteKind::Note),
+        );
         crate::ai::invalidate_tool_cache();
         result
     })

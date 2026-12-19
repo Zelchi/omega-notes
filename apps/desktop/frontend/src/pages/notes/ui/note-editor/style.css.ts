@@ -3,6 +3,15 @@ import { style } from "@vanilla-extract/css";
 export const styles = {
 	root: style({
 		paddingTop: 40 }),
+	canvasRoot: style({
+		display: "flex",
+		flexDirection: "column",
+		width: "100%",
+		height: "100%",
+		minHeight: 0,
+		padding: "72px 20px 16px",
+		overflow: "hidden",
+	}),
 	heading: style({
 		position: "relative",
 		display: "flex",

@@ -1,5 +1,5 @@
 import { Channel, invoke, invokeCancellable } from "@/shared/lib/desktop";
-import type { NoteChangeSet, NoteLibrary, NoteLoadIssue, NoteMediaCatalogItem, NoteSaveResult, NoteSummary, NoteSummaryLibrary, StudyNote } from "../model/note";
+import type { NoteChangeSet, NoteKind, NoteLibrary, NoteLoadIssue, NoteMediaCatalogItem, NoteSaveResult, NoteSummary, NoteSummaryLibrary, StudyNote } from "../model/note";
 
 type NoteSummaryEvent =
 	| { event: "item"; data: NoteSummary }
@@ -117,7 +117,7 @@ export const notesChanges = (vaultId: string, observerId: string, signal?: Abort
 export const acknowledgeNoteChanges = (observerId: string, changeToken: string): Promise<void> =>
 	invoke<void>("acknowledge_note_changes", { observerId, changeToken });
 
-export const createNote = (title: string): Promise<StudyNote> => invoke<StudyNote>("create_note", { noteTitle: title });
+export const createNote = (title: string, kind: NoteKind = "note"): Promise<StudyNote> => invoke<StudyNote>("create_note", { noteTitle: title, kind });
 
 export const renameNote = (noteId: string, title: string): Promise<StudyNote[]> =>
 	invoke<StudyNote[]>("rename_note", { noteId, noteTitle: title });

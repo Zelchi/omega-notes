@@ -214,14 +214,17 @@ mod tests {
         let note_id = Uuid::now_v7().to_string();
         let mut document = crate::notes::empty_document();
         for id in std::iter::once(image_id).chain(extra_image_id) {
-            document.elements.push(crate::notes::NoteElement::Image {
-                id: Uuid::now_v7().to_string(),
-                x: 0.0,
-                y: 0.0,
-                width: 120.0,
-                height: 90.0,
-                image_id: id.to_string(),
-            });
+            document
+                .text_elements_mut()
+                .unwrap()
+                .push(crate::notes::NoteElement::Image {
+                    id: Uuid::now_v7().to_string(),
+                    x: 0.0,
+                    y: 0.0,
+                    width: 120.0,
+                    height: 90.0,
+                    image_id: id.to_string(),
+                });
         }
         let backups = notes
             .parent()
@@ -244,27 +247,33 @@ mod tests {
         let note_id = Uuid::now_v7().to_string();
         let mut document = crate::notes::empty_document();
         for audio_id in audio_ids {
-            document.elements.push(crate::notes::NoteElement::Audio {
-                id: Uuid::now_v7().to_string(),
-                x: 0.0,
-                y: 0.0,
-                width: 120.0,
-                height: 90.0,
-                audio_id: (*audio_id).to_string(),
-                extension: "mp3".to_string(),
-                volume: 1.0,
-            });
+            document
+                .text_elements_mut()
+                .unwrap()
+                .push(crate::notes::NoteElement::Audio {
+                    id: Uuid::now_v7().to_string(),
+                    x: 0.0,
+                    y: 0.0,
+                    width: 120.0,
+                    height: 90.0,
+                    audio_id: (*audio_id).to_string(),
+                    extension: "mp3".to_string(),
+                    volume: 1.0,
+                });
         }
         for video_id in video_ids {
-            document.elements.push(crate::notes::NoteElement::Video {
-                id: Uuid::now_v7().to_string(),
-                x: 0.0,
-                y: 0.0,
-                width: 120.0,
-                height: 90.0,
-                video_id: (*video_id).to_string(),
-                extension: "mp4".to_string(),
-            });
+            document
+                .text_elements_mut()
+                .unwrap()
+                .push(crate::notes::NoteElement::Video {
+                    id: Uuid::now_v7().to_string(),
+                    x: 0.0,
+                    y: 0.0,
+                    width: 120.0,
+                    height: 90.0,
+                    video_id: (*video_id).to_string(),
+                    extension: "mp4".to_string(),
+                });
         }
         let app_directory = notes.parent().unwrap().parent().unwrap().parent().unwrap();
         let vault_id = notes.parent().unwrap().file_name().unwrap();

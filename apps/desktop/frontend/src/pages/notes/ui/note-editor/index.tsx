@@ -1,15 +1,19 @@
 import Input from "@/shared/ui/input";
-import { NOTE_TITLE_MAX_LENGTH } from "@/entities/note";
-import { Show, type Component } from "solid-js";
+import { NOTE_TITLE_MAX_LENGTH, type CanvasNoteDocument, type NoteTextDocument } from "@/entities/note";
+import { cx } from "@/shared/lib/classes";
+import { lazy, Show, Suspense, type Component } from "solid-js";
 import NoteCanvasEditor from "../note-canvas-editor";
 import { useNoteEditorController, type NoteEditorProps } from "./controller";
 import { styles } from "./style.css.ts";
 
+const CanvasNoteEditor = lazy(() => import("@/features/manage-canvas-note/ui/canvas-note-editor"));
+
 const NoteEditor: Component<NoteEditorProps> = (props) => {
 	const editor = useNoteEditorController(props);
+	const isCanvas = () => props.note.document.format === "omega-canvas";
 
 	return (
-		<section class={styles.root}>
+		<section class={cx(styles.root, isCanvas() && styles.canvasRoot)}>
 			<div
 				ref={editor.setHeadingElement}
 				class={styles.heading}
@@ -43,23 +47,44 @@ const NoteEditor: Component<NoteEditorProps> = (props) => {
 					</span>
 				</Show>
 			</div>
-						<NoteCanvasEditor
-				vaultId={props.vaultId}
-				noteId={props.note.id}
-				noteTitle={props.note.title}
-				document={props.note.document}
-				notes={props.notes}
-				referenceTitles={props.referenceTitles}
-				mode={props.mode}
-				t={props.t}
-				onChange={props.onDocumentChange}
-				onDeleteMedia={props.onDeleteMedia}
-				onDelete={props.onDelete}
-				deleteDisabled={props.deleteDisabled}
-				onOpenNote={props.onOpenNote}
-				onOpenMissingNote={props.onOpenMissingNote}
-				onPositioningChange={editor.setPositioningElement}
-			/>
+			<Show
+				when={isCanvas()}
+				fallback={
+					<NoteCanvasEditor
+						vaultId={props.vaultId}
+						noteId={props.note.id}
+						noteTitle={props.note.title}
+						document={props.note.document as NoteTextDocument}
+						notes={props.notes}
+						referenceTitles={props.referenceTitles}
+						mode={props.mode}
+						t={props.t}
+						onChange={props.onDocumentChange}
+						onDeleteMedia={props.onDeleteMedia}
+						onDelete={props.onDelete}
+						deleteDisabled={props.deleteDisabled}
+						onOpenNote={props.onOpenNote}
+						onOpenMissingNote={props.onOpenMissingNote}
+						onPositioningChange={editor.setPositioningElement}
+					/>
+				}
+			>
+				<Suspense fallback={null}>
+					<CanvasNoteEditor
+						vaultId={props.vaultId}
+						noteId={props.note.id}
+						noteTitle={props.note.title}
+						document={props.note.document as CanvasNoteDocument}
+						notes={props.notes}
+						mode={props.mode}
+						t={props.t}
+						onChange={props.onDocumentChange}
+						onDeleteMedia={props.onDeleteMedia}
+						onDelete={props.onDelete}
+						deleteDisabled={props.deleteDisabled}
+					/>
+				</Suspense>
+			</Show>
 		</section>
 	);
 };

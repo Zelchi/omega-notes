@@ -333,15 +333,7 @@ struct LoadedNoteSummary {
 }
 
 fn note_text(note: &crate::notes::StudyNote) -> String {
-    note.document
-        .elements
-        .iter()
-        .filter_map(|element| match element {
-            crate::notes::NoteElement::Text { text, .. } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    crate::notes::document_text(&note.document)
 }
 
 fn load_changed_note(
@@ -535,7 +527,7 @@ mod tests {
         fn write_note(&self, id: &str, title: &str, text: &str) {
             let mut document = crate::notes::empty_document();
             if let crate::notes::NoteElement::Text { text: contents, .. } =
-                &mut document.elements[0]
+                &mut document.text_elements_mut().unwrap()[0]
             {
                 *contents = text.to_string();
             }
@@ -809,7 +801,7 @@ mod tests {
                 let id = uuid::Uuid::now_v7().to_string();
                 let mut document = crate::notes::empty_document();
                 if let crate::notes::NoteElement::Text { text: contents, .. } =
-                    &mut document.elements[0]
+                    &mut document.text_elements_mut().unwrap()[0]
                 {
                     *contents = text.clone();
                 }
