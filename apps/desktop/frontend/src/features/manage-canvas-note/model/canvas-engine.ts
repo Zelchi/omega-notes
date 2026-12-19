@@ -362,7 +362,7 @@ export class CanvasEngine {
 		this.callbacks.onSelectionChange?.([...this.selectedIds]);
 	}
 
-	updateElements(patches: ReadonlyMap<string, Partial<CanvasElement>>): void {
+	updateElements(patches: ReadonlyMap<string, Partial<CanvasElement>>, recordHistory = true): void {
 		if (!this.canEdit || patches.size === 0) return;
 		let changed = false;
 		const nextElements = this.state.elements.map((element) => {
@@ -371,7 +371,16 @@ export class CanvasEngine {
 			changed = true;
 			return { ...element, ...patch };
 		});
-		if (changed) this.commitElements(nextElements);
+		if (!changed) return;
+		if (recordHistory) {
+			this.commitElements(nextElements);
+			return;
+		}
+		this.state = { ...this.state, elements: nextElements };
+		this.history.syncExternal(nextElements);
+		this.syncNodes();
+		this.emitHistoryStatus();
+		this.callbacks.onStateChange?.(this.state);
 	}
 
 	addElements(elements: CanvasElement[]): void {
@@ -1101,8 +1110,14 @@ export class CanvasEngine {
 		if (box.width > 4 || box.height > 4) {
 			for (const element of this.state.elements) {
 				const node = this.nodeMap.get(element.id);
-				if (!node) continue;
-				const bounds = node.getClientRect({ relativeTo: this.sceneLayer });
+				const bounds = node
+					? node.getClientRect({ relativeTo: this.sceneLayer })
+					: {
+							x: element.x,
+							y: element.y,
+							width: Math.max(1, Math.abs(element.width)),
+							height: Math.max(1, Math.abs(element.height)),
+						};
 				const intersects =
 					bounds.x <= box.x + box.width &&
 					bounds.x + bounds.width >= box.x &&

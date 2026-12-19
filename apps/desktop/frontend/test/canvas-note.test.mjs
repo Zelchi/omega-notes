@@ -239,3 +239,19 @@ test('note editor renders the canvas editor for canvas documents and keeps text 
 	assert.match(note, /CustomScrollArea/);
 	assert.match(note, /omega-canvas/);
 });
+
+test('canvas media identities stay stable while editing and canvas editor remounts per note', async () => {
+	const [editor, canvasIndex, mediaNode, engine] = await Promise.all([
+		source('../src/pages/notes/ui/note-editor/index.tsx'),
+		source('../src/features/manage-canvas-note/ui/canvas-note-editor/index.tsx'),
+		source('../src/features/manage-canvas-note/ui/canvas-note-editor/canvas-media-node.tsx'),
+		source('../src/features/manage-canvas-note/model/canvas-engine.ts'),
+	]);
+	assert.match(editor, /<Show when=\{props\.note\.id\} keyed>/);
+	assert.match(canvasIndex, /<Index each=\{mediaElements\(\)\}>/);
+	assert.match(canvasIndex, /updateElements\(new Map\(\[\[id, \{ height \}\]\]\), false\)/);
+	assert.match(canvasIndex, /updateElements\(new Map\(\[\[id, \{ volume \}\]\]\), false\)/);
+	assert.match(mediaNode, /const elementType = createMemo\(\(\) => props\.element\.type\)/);
+	assert.match(mediaNode, /const sourceKey = createMemo\(\(\) => \{/);
+	assert.match(engine, /updateElements\(patches: ReadonlyMap<string, Partial<CanvasElement>>, recordHistory = true\)/);
+});
