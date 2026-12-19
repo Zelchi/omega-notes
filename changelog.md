@@ -1,5 +1,13 @@
 # Histórico de atualizações
 
+## v0.8.2
+
+### Notas Canvas
+
+- Crie notas do tipo Canvas com formas, texto e mídias de imagem, áudio e vídeo.
+- Use o menu de contexto para apagar, bloquear/desbloquear e mover elementos entre camadas.
+- Notas Canvas são incluídas na busca, catálogos de mídia, links e limpeza, com validação no backend.
+
 ## v0.8.1
 
 ### Biblioteca de PDFs
