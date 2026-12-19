@@ -239,12 +239,11 @@ fn validate_canvas_element(
     let video_id = valid_media_id(&element.video_id)?;
     let has_data_url = valid_data_url(&element.data_url)?;
     match element.element_type {
-        CanvasElementType::Image => {
+        CanvasElementType::Image
             if !(element.width > 0.0 && element.height > 0.0)
-                || (image_id.is_none() && !has_data_url)
-            {
-                return Err("Imagem de canvas inválida.".into());
-            }
+                || (image_id.is_none() && !has_data_url) =>
+        {
+            return Err("Imagem de canvas inválida.".into());
         }
         CanvasElementType::Audio => {
             let extension = element.extension.as_deref().unwrap_or("");
