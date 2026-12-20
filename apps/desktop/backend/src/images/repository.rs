@@ -2,7 +2,9 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::storage::{atomic_copy, atomic_write};
+use uuid::Uuid;
+
+use crate::storage::atomic_write;
 
 const IMAGE_EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"];
 
@@ -63,24 +65,56 @@ pub(super) fn extension_from_path(source_path: &Path) -> Result<&'static str, St
     extension_from_bytes(&header[..count])
 }
 
-pub(super) fn store_copy(
+fn find_identical_image(images: &Path, bytes: &[u8]) -> Result<Option<String>, String> {
+    let entries = fs::read_dir(images)
+        .map_err(|error| format!("Não foi possível ler a pasta de imagens: {error}"))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(extension) = path.extension().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        if !IMAGE_EXTENSIONS.contains(&extension) {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        if Uuid::parse_str(stem)
+            .ok()
+            .is_none_or(|uuid| uuid.to_string() != stem)
+        {
+            continue;
+        }
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if metadata.file_type().is_symlink()
+            || !metadata.is_file()
+            || metadata.len() != bytes.len() as u64
+        {
+            continue;
+        }
+        if fs::read(&path).ok().as_deref() == Some(bytes) {
+            return Ok(Some(stem.to_string()));
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn store_unique_bytes(
     directory: &Path,
     image_id: &str,
     extension: &str,
-    source: &Path,
-) -> Result<(), String> {
+    bytes: &[u8],
+) -> Result<String, String> {
     let images = image_store_dir(directory)?;
     fs::create_dir_all(&images)
         .map_err(|error| format!("Não foi possível criar a pasta de imagens: {error}"))?;
-    atomic_copy(source, &images.join(format!("{image_id}.{extension}")))
-}
-
-pub(super) fn store_bytes(directory: &Path, image_id: &str, bytes: &[u8]) -> Result<(), String> {
-    let extension = extension_from_bytes(bytes)?;
-    let images = image_store_dir(directory)?;
-    fs::create_dir_all(&images)
-        .map_err(|error| format!("Não foi possível criar a pasta de imagens: {error}"))?;
-    atomic_write(&images.join(format!("{image_id}.{extension}")), bytes, None)
+    if let Some(existing) = find_identical_image(&images, bytes)? {
+        return Ok(existing);
+    }
+    atomic_write(&images.join(format!("{image_id}.{extension}")), bytes, None)?;
+    Ok(image_id.to_string())
 }
 
 pub(super) fn resolve_image_path(directory: &Path, image_id: &str) -> Result<PathBuf, String> {

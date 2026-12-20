@@ -10,10 +10,20 @@ import { Portal } from "solid-js/web";
 import { registerVisibilityAnimation } from "@/shared/ui/visibility-animation";
 import AsciiBackdrop from "@/shared/ui/ascii-backdrop";
 import type { MediaCatalogViewProps } from "./controller";
+import { clipboardImageFiles } from "../../model/media-import";
 import { styles } from "./style.css.ts";
 
 const MediaCatalogDialog: Component<MediaCatalogViewProps> = (props) => {
 	const backdropDismiss = createBackdropDismiss(() => props.catalog.close());
+	const handlePaste = (event: ClipboardEvent): void => {
+		if (props.exiting) return;
+		const files = clipboardImageFiles(event.clipboardData);
+		if (!files.length) return;
+		event.preventDefault();
+		event.stopPropagation();
+		props.onPasteImages(files);
+		props.catalog.close();
+	};
 	let mediaGrid: HTMLDivElement | undefined;
 	let dialogElement: HTMLElement | undefined;
 
@@ -46,6 +56,7 @@ const MediaCatalogDialog: Component<MediaCatalogViewProps> = (props) => {
 						props.catalog.close();
 					}
 				}}
+				onPaste={handlePaste}
 			>
 				<AsciiBackdrop placement="modal" />
 				<header class={styles.header}>

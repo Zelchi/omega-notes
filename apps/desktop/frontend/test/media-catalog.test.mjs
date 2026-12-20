@@ -86,6 +86,24 @@ test('catalog groups shared image, audio, and video references by media id', asy
 	assert.ok(media.some(item => item.source.type === 'video'));
 });
 
+test('catalog groups repeated browser media content and keeps every location title', async t => {
+	const imageData = 'data:image/png;base64,AAAA';
+	const f = await setup(t, async () => [
+		{ noteId: 'first', noteTitle: 'First', elementId: 'image-a', source: { type: 'image', dataUrl: imageData } },
+		{ noteId: 'second', noteTitle: 'Second', elementId: 'image-b', source: { type: 'image', dataUrl: imageData } },
+		{ noteId: 'third', noteTitle: 'Third', elementId: 'image-c', source: { type: 'image', dataUrl: 'data:image/png;base64,BBBB' } },
+		{ noteId: 'first', noteTitle: 'First', elementId: 'audio-a', source: { type: 'audio', dataUrl: 'data:audio/mpeg;base64,AAAA', extension: 'mp3' } },
+		{ noteId: 'second', noteTitle: 'Second', elementId: 'audio-b', source: { type: 'audio', dataUrl: 'data:audio/mpeg;base64,AAAA', extension: 'mp3' } },
+	]);
+
+	const media = f.catalog.filtered();
+	assert.equal(media.length, 3);
+	const image = media.find(item => item.source.type === 'image' && 'dataUrl' in item.source && item.source.dataUrl === imageData);
+	assert.deepEqual(image.noteTitles, ['First', 'Second']);
+	const audio = media.find(item => item.source.type === 'audio');
+	assert.deepEqual(audio.noteTitles, ['First', 'Second']);
+});
+
 test('media catalog exposes retry and supports selecting all media types', async () => {
 	const source = await readFile(new URL('../src/pages/notes/ui/media-catalog-dialog/index.tsx', import.meta.url), 'utf8');
 	const styles = await readFile(new URL('../src/pages/notes/ui/media-catalog-dialog/style.css.ts', import.meta.url), 'utf8');

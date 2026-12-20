@@ -16,7 +16,8 @@ import {
 } from "@/entities/note";
 import { onMediaFilesDropped } from "@/pages/notes/api/media.repository";
 import type { ImportedMedia } from "@/pages/notes/model/media";
-import { attachMediaFiles, importClipboardImages, importMediaPaths } from "@/pages/notes/model/media-import";
+import { attachMediaFiles, clipboardImageFiles, importClipboardImages, importMediaPaths } from "@/pages/notes/model/media-import";
+import { readNoteClipboard } from "@/pages/notes/ui/note-text-node/clipboard";
 import { resolveNoteImageSource } from "@/pages/notes/model/note-image-url";
 import { useMediaCatalogDialogController } from "@/pages/notes/ui/media-catalog-dialog/controller";
 import { CanvasEngine } from "../../model/canvas-engine";
@@ -33,7 +34,6 @@ import {
 import CanvasMediaNode from "./canvas-media-node";
 import ColorMenu from "./color-menu";
 import {
-	DeleteSelectionIcon,
 	GridIcon,
 	MoveDownIcon,
 	MoveUpIcon,
@@ -74,7 +74,6 @@ const TOOLS: readonly { id: CanvasTool; labelKey: TranslationKey; key: string }[
 type ContextMenuState = { x: number; y: number; targetIds: string[] };
 
 const STROKE_WIDTHS = [2, 4, 7] as const;
-const CLIPBOARD_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif"]);
 
 const createSeed = (): number => Math.floor(Math.random() * 2147483640) + 1;
 
@@ -125,6 +124,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	const [mediaImportError, setMediaImportError] = createSignal(false);
 	const [catalogOpen, setCatalogOpen] = createSignal(false);
 	const [contextMenu, setContextMenu] = createSignal<ContextMenuState | null>(null);
+	const [marqueeActive, setMarqueeActive] = createSignal(false);
 	let contextMenuRef: HTMLDivElement | undefined;
 	let pasteErrorTimer: ReturnType<typeof setTimeout> | undefined;
 	let mediaImportErrorTimer: ReturnType<typeof setTimeout> | undefined;
@@ -137,7 +137,11 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	const mediaElements = createMemo(() =>
 		props.document.elements.filter((element) => element.type === "image" || element.type === "audio" || element.type === "video"),
 	);
-	const mediaInteractive = () => !editable() || activeTool() === "select" || activeTool() === "eraser";
+	const mediaInteractive = () => (!editable() || activeTool() === "select" || activeTool() === "eraser") && !marqueeActive();
+	const showMediaActions = (id: string) => {
+		const ids = selectedIds();
+		return editable() && activeTool() === "select" && !marqueeActive() && ids.length === 1 && ids[0] === id;
+	};
 	const contextMenuTargets = createMemo(() => {
 		const menu = contextMenu();
 		if (!menu) return [];
@@ -181,6 +185,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	onCleanup(() => {
 		clearTimeout(pasteErrorTimer);
 		clearTimeout(mediaImportErrorTimer);
+		setMarqueeActive(false);
 		const current = textEdit();
 		if (current && engine && !disposed && props.noteId === mountedNoteId) {
 			engine.commitTextEdit(current.elementId, current.worldX, current.worldY, textDraft(), current.fontSize, current.color);
@@ -429,6 +434,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 				props.onChange(next);
 			},
 			onSelectionChange: (ids) => setSelectedIds(ids),
+			onMarqueeChange: (active) => setMarqueeActive(active),
 			onToolChange: (tool) => {
 				setActiveTool(tool);
 				if (editable()) lastEditTool = tool;
@@ -508,10 +514,19 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 			const target = event.target as HTMLElement | null;
 			if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
 			if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
-			const files = [...(event.clipboardData?.files ?? [])].filter((file) => CLIPBOARD_IMAGE_TYPES.has(file.type.toLowerCase()));
-			if (!files.length) return;
-			event.preventDefault();
-			pasteImages(files);
+			const files = clipboardImageFiles(event.clipboardData);
+			if (files.length) {
+				event.preventDefault();
+				pasteImages(files);
+				return;
+			}
+			const types = Array.from(event.clipboardData?.types ?? []);
+			if (types.some((type) => type === "text/plain" || type === "text/html")) return;
+			const clipboard = typeof navigator === "undefined" ? undefined : navigator.clipboard;
+			if (!clipboard?.read) return;
+			void readNoteClipboard(clipboard, false, true).then((paste) => {
+				if (paste.images.length) pasteImages(paste.images);
+			}).catch(() => undefined);
 		};
 		window.addEventListener("paste", onPaste);
 		onCleanup(() => window.removeEventListener("paste", onPaste));
@@ -588,17 +603,6 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 						>
 							<RedoIcon />
 						</Button>
-						<Show when={selectedIds().length > 0}>
-							<Button
-								type="button"
-								class={cx(styles.leftButton, styles.dangerButton)}
-								aria-label={props.t("canvasDeleteSelection")}
-								title={`${props.t("canvasDeleteSelection")} (Delete)`}
-								onClick={() => engine?.deleteSelected()}
-							>
-								<DeleteSelectionIcon />
-							</Button>
-						</Show>
 						<span class={styles.divider} aria-hidden="true" />
 						<Button
 							type="button"
@@ -729,6 +733,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 								tool={activeTool()}
 								interactive={mediaInteractive()}
 								selected={selectedIds().includes(element().id)}
+								showActions={showMediaActions(element().id)}
 								locked={element().locked === true}
 								zoom={camera().zoom}
 								t={props.t}
@@ -737,6 +742,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 								onTransform={handleMediaTransform}
 								onVolumeChange={(id, volume) => engine?.updateElements(new Map([[id, { volume }]]), false)}
 								onVideoAspect={handleVideoAspect}
+								onConfirm={() => engine?.clearSelection()}
 								onDelete={(id) => engine?.removeElement(id)}
 							/>
 						)}
@@ -790,6 +796,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 						exiting={catalogPresence.exiting()}
 						catalog={catalog}
 						t={props.t}
+						onPasteImages={pasteImages}
 					/>
 				</Suspense>
 			</Show>

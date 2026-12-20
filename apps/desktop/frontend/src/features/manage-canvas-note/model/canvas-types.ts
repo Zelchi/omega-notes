@@ -43,6 +43,7 @@ export type CanvasTextEditRequest = {
 export type CanvasEngineCallbacks = {
 	onStateChange?: (state: import("@/entities/note").CanvasNoteDocument) => void;
 	onSelectionChange?: (ids: string[]) => void;
+	onMarqueeChange?: (active: boolean) => void;
 	onToolChange?: (tool: CanvasTool) => void;
 	onCameraChange?: (camera: CanvasCamera) => void;
 	onHistoryChange?: (status: { canUndo: boolean; canRedo: boolean }) => void;

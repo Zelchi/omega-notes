@@ -11,6 +11,7 @@ const MediaPositioningActions: Component<{
     width: number;
     pageWidth: number;
     audio?: boolean;
+    unbounded?: boolean;
     t: (key: TranslationKey) => string;
     onConfirm: () => void;
     onDelete: () => void;
@@ -18,7 +19,7 @@ const MediaPositioningActions: Component<{
     onResizeKeyDown: (event: KeyboardEvent) => void;
 }> = (props) => (
     <div class={styles.root} style={{
-        left: `${Math.max(-props.x, Math.min(props.pageWidth - props.x - ACTIONS_WIDTH - 2, (props.width - ACTIONS_WIDTH) / 2))}px`,
+        left: `${props.unbounded ? (props.width - ACTIONS_WIDTH) / 2 : Math.max(-props.x, Math.min(props.pageWidth - props.x - ACTIONS_WIDTH - 2, (props.width - ACTIONS_WIDTH) / 2))}px`,
     }}
         onPointerDown={(event) => event.stopPropagation()}
         onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}>

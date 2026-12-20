@@ -177,6 +177,7 @@ const NoteCanvasEditor: Component<NoteCanvasEditorProps> = (props) => {
 						exiting={mediaCatalogPresence.exiting()}
 						catalog={mediaCatalog}
 						t={props.t}
+						onPasteImages={editor.pasteImages}
 					/>
 				</Suspense>
 			</Show>
