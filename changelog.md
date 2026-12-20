@@ -1,5 +1,20 @@
 # Histórico de atualizações
 
+## v0.8.4
+
+### Notas Canvas
+
+- A imagem selecionada no canvas agora usa a mesma barra de ações das notas, com deletar, confirmar e redimensionar.
+- Clicar na imagem abre os controles de seleção; clicar novamente nela fecha, e arrastar continua movendo.
+- A seleção retangular consegue passar e selecionar imagens e outras mídias.
+- Removido o botão X da barra superior; a exclusão fica na lixeira da mídia, no menu de contexto e no atalho Delete.
+
+### Mídias
+
+- Imagens idênticas importadas ou coladas são armazenadas uma única vez no vault e reutilizam o mesmo identificador.
+- O catálogo Media agrupa referências da mesma imagem e mostra no hover os nomes das notas onde ela aparece, separados por vírgula.
+- Aprimorada a colagem com Ctrl+V de imagens, inclusive pela janela Media.
+
 ## v0.8.3
 
 ### Notas Canvas
