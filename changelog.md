@@ -1,5 +1,14 @@
 # Histórico de atualizações
 
+## v0.8.3
+
+### Notas Canvas
+
+- O canvas agora ocupa toda a área da nota, com o título no canto superior direito.
+- Ferramentas reorganizadas em barras flutuantes: zoom, histórico e fundo no topo esquerdo; ferramentas e configurações do lápis na parte inferior.
+- Arraste o canvas com o botão direito em qualquer ferramenta; o clique simples com o botão direito abre o menu de contexto.
+- Removida a ferramenta de mão; o deslocamento fica disponível pelo botão direito, botão do meio, espaço ou no modo de visualização.
+
 ## v0.8.2
 
 ### Notas Canvas
