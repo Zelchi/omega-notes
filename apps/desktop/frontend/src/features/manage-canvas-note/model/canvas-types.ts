@@ -2,7 +2,6 @@ import type { CanvasElement, CanvasFillStyle, CanvasStrokeStyle } from "@/entiti
 
 export type CanvasTool =
 	| "select"
-	| "hand"
 	| "freedraw"
 	| "rectangle"
 	| "ellipse"

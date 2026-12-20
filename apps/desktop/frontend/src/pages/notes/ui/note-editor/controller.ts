@@ -45,7 +45,10 @@ export const useNoteEditorController = (props: NoteEditorProps) => {
 	});
 
 	const fitTitle = () => {
-		const availableWidth = headingElement.clientWidth;
+		const headingStyle = getComputedStyle(headingElement);
+		const paddingLeft = Number.parseFloat(headingStyle.paddingLeft) || 0;
+		const paddingRight = Number.parseFloat(headingStyle.paddingRight) || 0;
+		const availableWidth = headingElement.clientWidth - paddingLeft - paddingRight;
 		const measureWidth = measureElement.getBoundingClientRect().width;
 		const baseFontSize = Number.parseFloat(getComputedStyle(measureElement).fontSize);
 		if (!availableWidth || !measureWidth || !baseFontSize) return;
