@@ -4,12 +4,13 @@ export const styles = {
 	root: style({
 		paddingTop: 40 }),
 	canvasRoot: style({
+		position: "relative",
 		display: "flex",
 		flexDirection: "column",
 		width: "100%",
 		height: "100%",
 		minHeight: 0,
-		padding: "72px 20px 16px",
+		padding: 0,
 		overflow: "hidden",
 	}),
 	heading: style({
@@ -76,5 +77,40 @@ export const styles = {
 		lineHeight: "14px",
 		textAlign: "center",
 		pointerEvents: "none",
+	}),
+	canvasHeading: style({
+		boxSizing: "border-box",
+		position: "absolute",
+		top: 12,
+		right: 16,
+		zIndex: 35,
+		width: "min(320px, calc(50vw - 300px))",
+		height: 36,
+		margin: 0,
+		paddingInline: 10,
+		backgroundColor: "var(--surface-search)",
+		borderWidth: 1,
+		borderStyle: "solid",
+		borderColor: "var(--border-soft)",
+		borderRadius: 6,
+		"@media": {
+			"(max-width: 1040px)": {
+				top: 58,
+				width: "min(320px, calc(100vw - 32px))",
+			},
+		},
+	}),
+	canvasTitle: style({
+		fontSize: "var(--note-title-fit-size, 20px)",
+		lineHeight: 1.1,
+		letterSpacing: "-0.03em",
+		textAlign: "center",
+	}),
+	canvasTitleMeasure: style({
+		fontSize: 20,
+		letterSpacing: "-0.03em",
+	}),
+	canvasTitleError: style({
+		textAlign: "center",
 	}),
 };

@@ -546,7 +546,6 @@
   "noteKindNote": "Note",
   "noteKindCanvas": "Canvas",
   "canvasToolSelect": "Select",
-  "canvasToolHand": "Pan",
   "canvasToolFreedraw": "Pencil",
   "canvasToolRectangle": "Rectangle",
   "canvasToolEllipse": "Ellipse",
@@ -579,5 +578,7 @@
   "canvasContextLock": "Lock",
   "canvasContextUnlock": "Unlock",
   "canvasContextMoveUp": "Move up",
-  "canvasContextMoveDown": "Move down"
+  "canvasContextMoveDown": "Move down",
+  "canvasToolbar": "Canvas tools",
+  "canvasViewToolbar": "Canvas view and history"
 }

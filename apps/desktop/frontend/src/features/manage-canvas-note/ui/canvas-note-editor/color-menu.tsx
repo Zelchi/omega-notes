@@ -9,6 +9,7 @@ type Props = {
 	customLabel: string;
 	transparentLabel?: string;
 	disabled?: boolean;
+	triggerClass?: string;
 	onChange: (color: string) => void;
 };
 
@@ -88,7 +89,7 @@ const ColorMenu: Component<Props> = (props) => {
 			<button
 				ref={trigger}
 				type="button"
-				class={styles.colorTrigger}
+				class={props.triggerClass ?? styles.colorTrigger}
 				aria-label={props.label}
 				aria-expanded={open()}
 				aria-haspopup="dialog"

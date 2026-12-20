@@ -42,7 +42,7 @@ const clamp = (value: number, min: number, max: number): number => Math.min(max,
 
 const cursorValue = (tool: CanvasTool, panning: boolean, spacePressed: boolean): string => {
 	if (panning) return "grabbing";
-	if (spacePressed || tool === "hand") return "grab";
+	if (spacePressed) return "grab";
 	if (tool === "select") return "default";
 	if (tool === "text") return "text";
 	if (tool === "eraser") return "cell";
@@ -79,6 +79,13 @@ export class CanvasEngine {
 	private isPanning = false;
 	private spacePressed = false;
 	private panLastPointer: CanvasPoint = [0, 0];
+	private rightPanPointerId: number | null = null;
+	private rightPanLast: CanvasPoint | null = null;
+	private rightPanStart: CanvasPoint | null = null;
+	private rightPanMoved = false;
+	private rightPanSawContextMenu = false;
+	private suppressContextMenu = false;
+	private suppressContextMenuTimer: number | undefined;
 	private isErasing = false;
 	private eraseLastPointer: CanvasPoint | null = null;
 	private pendingEraseIds = new Set<string>();
@@ -192,16 +199,9 @@ export class CanvasEngine {
 		if (!canEdit) {
 			this.finishActivePointerInteractions();
 			this.clearSelection();
-			if (this.tool !== "hand") {
-				this.tool = "hand";
-				this.syncDraggability();
-				this.updateCursor();
-				this.callbacks.onToolChange?.("hand");
-			}
-		} else {
-			this.syncDraggability();
-			this.updateCursor();
 		}
+		this.syncDraggability();
+		this.updateCursor();
 	}
 
 	resetState(nextState: CanvasNoteDocument): void {
@@ -236,13 +236,12 @@ export class CanvasEngine {
 	}
 
 	setTool(tool: CanvasTool): void {
-		const effective = this.canEdit ? tool : "hand";
-		if (this.tool === effective) return;
-		this.tool = effective;
-		if (effective !== "select") this.clearSelection();
+		if (!this.canEdit || this.tool === tool) return;
+		this.tool = tool;
+		if (tool !== "select") this.clearSelection();
 		this.syncDraggability();
 		this.updateCursor();
-		this.callbacks.onToolChange?.(effective);
+		this.callbacks.onToolChange?.(tool);
 	}
 
 	getTool(): CanvasTool {
@@ -536,6 +535,12 @@ export class CanvasEngine {
 		window.removeEventListener("keydown", this.onKeyDown);
 		window.removeEventListener("keyup", this.onKeyUp);
 		window.removeEventListener("blur", this.onWindowBlur);
+		window.removeEventListener("pointerdown", this.onRightPanPointerDown, true);
+		window.removeEventListener("pointermove", this.onRightPanPointerMove, true);
+		window.removeEventListener("pointerup", this.onRightPanPointerUp, true);
+		window.removeEventListener("pointercancel", this.onRightPanPointerUp, true);
+		window.removeEventListener("contextmenu", this.onContextMenuCapture, true);
+		window.clearTimeout(this.suppressContextMenuTimer);
 		this.stage.destroy();
 		this.nodeMap.clear();
 		this.elementMap.clear();
@@ -774,7 +779,7 @@ export class CanvasEngine {
 
 	private attachNodeEvents(node: Konva.Node, id: string): void {
 		node.on("mousedown touchstart", (event) => {
-			if (!this.canEdit || this.isPanning || this.spacePressed || this.tool === "hand") return;
+			if (!this.canEdit || this.isPanning || this.spacePressed) return;
 			const mouseButton = "button" in event.evt ? event.evt.button : 0;
 			if (mouseButton !== 0) return;
 			const currentElement = this.elementMap.get(id);
@@ -911,7 +916,7 @@ export class CanvasEngine {
 
 			const mouseButton = "button" in event.evt ? event.evt.button : 0;
 			if (mouseButton === 2) return;
-			if (mouseButton === 1 || this.spacePressed || this.tool === "hand" || !this.canEdit) {
+			if (mouseButton === 1 || this.spacePressed || !this.canEdit) {
 				this.isPanning = true;
 				this.panLastPointer = [pointer.x, pointer.y];
 				this.updateCursor();
@@ -1056,12 +1061,105 @@ export class CanvasEngine {
 		window.addEventListener("keydown", this.onKeyDown);
 		window.addEventListener("keyup", this.onKeyUp);
 		window.addEventListener("blur", this.onWindowBlur);
+		window.addEventListener("pointerdown", this.onRightPanPointerDown, true);
+		window.addEventListener("pointermove", this.onRightPanPointerMove, true);
+		window.addEventListener("pointerup", this.onRightPanPointerUp, true);
+		window.addEventListener("pointercancel", this.onRightPanPointerUp, true);
+		window.addEventListener("contextmenu", this.onContextMenuCapture, true);
 	}
 
+	private onRightPanPointerDown = (event: PointerEvent): void => {
+		if (event.button !== 2 || !this.active || this.rightPanPointerId !== null) return;
+		const root = this.container.parentElement;
+		const target = event.target as HTMLElement | null;
+		if (!root || !target || !root.contains(target)) return;
+		if (target.closest("input, textarea, select, [contenteditable='true']")) return;
+		event.preventDefault();
+		event.stopPropagation();
+		this.rightPanPointerId = event.pointerId;
+		this.rightPanLast = [event.clientX, event.clientY];
+		this.rightPanStart = [event.clientX, event.clientY];
+		this.rightPanMoved = false;
+		this.rightPanSawContextMenu = false;
+		this.suppressContextMenu = false;
+		window.clearTimeout(this.suppressContextMenuTimer);
+		this.updateCursor();
+	};
+
+	private onRightPanPointerMove = (event: PointerEvent): void => {
+		if (event.pointerId !== this.rightPanPointerId || !this.rightPanLast || !this.rightPanStart) return;
+		event.preventDefault();
+		event.stopPropagation();
+		const dx = event.clientX - this.rightPanLast[0];
+		const dy = event.clientY - this.rightPanLast[1];
+		this.rightPanLast = [event.clientX, event.clientY];
+		if (
+			!this.rightPanMoved &&
+			Math.hypot(event.clientX - this.rightPanStart[0], event.clientY - this.rightPanStart[1]) >= 3
+		) {
+			this.rightPanMoved = true;
+		}
+		if (dx === 0 && dy === 0) return;
+		this.camera = {
+			...this.camera,
+			x: this.camera.x + dx,
+			y: this.camera.y + dy,
+		};
+		this.applyCamera();
+		this.callbacks.onCameraChange?.({ ...this.camera });
+	};
+
+	private onRightPanPointerUp = (event: PointerEvent): void => {
+		if (event.pointerId !== this.rightPanPointerId) return;
+		event.stopPropagation();
+		const moved = this.rightPanMoved;
+		const openContextMenu = !moved && this.rightPanSawContextMenu;
+		this.rightPanPointerId = null;
+		this.rightPanLast = null;
+		this.rightPanStart = null;
+		this.rightPanMoved = false;
+		this.rightPanSawContextMenu = false;
+		if (moved) {
+			this.suppressContextMenu = true;
+			window.clearTimeout(this.suppressContextMenuTimer);
+			this.suppressContextMenuTimer = window.setTimeout(() => {
+				this.suppressContextMenu = false;
+			}, 100);
+		}
+		this.updateCursor();
+		if (!openContextMenu) return;
+		const target = document.elementFromPoint(event.clientX, event.clientY);
+		target?.dispatchEvent(new MouseEvent("contextmenu", {
+			bubbles: true,
+			cancelable: true,
+			clientX: event.clientX,
+			clientY: event.clientY,
+			button: 2,
+		}));
+	};
+
+	private onContextMenuCapture = (event: MouseEvent): void => {
+		if (this.rightPanPointerId !== null) {
+			this.rightPanSawContextMenu = true;
+			event.preventDefault();
+			event.stopPropagation();
+			return;
+		}
+		if (!this.suppressContextMenu) return;
+		event.preventDefault();
+		event.stopPropagation();
+		this.suppressContextMenu = false;
+		window.clearTimeout(this.suppressContextMenuTimer);
+	};
+
 	private onWindowBlur = (): void => {
-		if (!this.spacePressed) return;
 		this.spacePressed = false;
 		this.isPanning = false;
+		this.rightPanPointerId = null;
+		this.rightPanLast = null;
+		this.rightPanStart = null;
+		this.rightPanMoved = false;
+		this.rightPanSawContextMenu = false;
 		this.updateCursor();
 	};
 
@@ -1115,7 +1213,6 @@ export class CanvasEngine {
 		if (event.metaKey || event.ctrlKey || event.altKey) return;
 		const shortcutMap: Record<string, CanvasTool> = {
 			v: "select",
-			h: "hand",
 			p: "freedraw",
 			r: "rectangle",
 			o: "ellipse",
@@ -1372,8 +1469,9 @@ export class CanvasEngine {
 	}
 
 	private updateCursor(): void {
+		const panning = this.isPanning || this.rightPanPointerId !== null;
 		this.container.style.cursor = this.canEdit
-			? cursorValue(this.tool, this.isPanning, this.spacePressed)
-			: this.isPanning ? "grabbing" : "default";
+			? cursorValue(this.tool, panning, this.spacePressed)
+			: panning ? "grabbing" : "default";
 	}
 }

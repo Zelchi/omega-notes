@@ -16,22 +16,22 @@ const NoteEditor: Component<NoteEditorProps> = (props) => {
 		<section class={cx(styles.root, isCanvas() && styles.canvasRoot)}>
 			<div
 				ref={editor.setHeadingElement}
-				class={styles.heading}
+				class={cx(styles.heading, isCanvas() && styles.canvasHeading)}
 				style={{ "--note-title-fit-size": `${editor.titleFontSize()}px` }}
 			>
-				<span ref={editor.setMeasureElement} class={styles.titleMeasure} aria-hidden="true">
+				<span ref={editor.setMeasureElement} class={cx(styles.titleMeasure, isCanvas() && styles.canvasTitleMeasure)} aria-hidden="true">
 					{editor.visibleTitle() || " "}
 				</span>
 				<Show
 					when={props.mode === "edit"}
 					fallback={
-						<h1 class={styles.titleDisplay} tabIndex={0} onKeyDown={editor.onDisplayTitleKeyDown}>
+						<h1 class={cx(styles.titleDisplay, isCanvas() && styles.canvasTitle)} tabIndex={0} onKeyDown={editor.onDisplayTitleKeyDown}>
 							{editor.displayTitle()}
 						</h1>
 					}
 				>
 					<Input
-						class={styles.title}
+						class={cx(styles.title, isCanvas() && styles.canvasTitle)}
 						value={editor.titleDraft()}
 						maxLength={NOTE_TITLE_MAX_LENGTH}
 						disabled={editor.positioningElement() || editor.savingTitle()}
@@ -42,7 +42,7 @@ const NoteEditor: Component<NoteEditorProps> = (props) => {
 					/>
 				</Show>
 				<Show when={editor.visibleTitleError()}>
-					<span class={styles.titleError} role="alert">
+					<span class={cx(styles.titleError, isCanvas() && styles.canvasTitleError)} role="alert">
 						{editor.visibleTitleError()}
 					</span>
 				</Show>

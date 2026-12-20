@@ -546,7 +546,6 @@
   "noteKindNote": "Nota",
   "noteKindCanvas": "Canvas",
   "canvasToolSelect": "Selecionar",
-  "canvasToolHand": "Mover",
   "canvasToolFreedraw": "Lápis",
   "canvasToolRectangle": "Retângulo",
   "canvasToolEllipse": "Elipse",
@@ -579,5 +578,7 @@
   "canvasContextLock": "Bloquear",
   "canvasContextUnlock": "Desbloquear",
   "canvasContextMoveUp": "Mover para cima",
-  "canvasContextMoveDown": "Mover para baixo"
+  "canvasContextMoveDown": "Mover para baixo",
+  "canvasToolbar": "Ferramentas do canvas",
+  "canvasViewToolbar": "Visualização e histórico do canvas"
 }

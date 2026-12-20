@@ -1,43 +1,16 @@
+import { toolbarStyles } from "@/shared/ui/toolbar/style.css";
 import { windowLayout } from "@/shared/ui/window-layout";
 import { style } from "@vanilla-extract/css";
 
-const button = style({
-	boxSizing: "border-box",
-	display: "inline-flex",
-	alignItems: "center",
-	justifyContent: "center",
-	flexShrink: 0,
-	gap: 6,
-	height: "100%",
-	minWidth: 36,
-	padding: "0 8px",
-	borderWidth: 0,
-	borderStyle: "solid",
-	borderColor: "var(--border-soft)",
-	background: "transparent",
-	color: "var(--text-control)",
-	fontSize: 12,
-	fontWeight: 500,
-	whiteSpace: "nowrap",
-	cursor: "pointer",
-	transition: "background-color 120ms ease, color 120ms ease",
-	selectors: {
-		"&:hover:not(:disabled)": { color: "var(--ink)", background: "var(--surface-hover)" },
-		"&:disabled": { opacity: 0.38, cursor: "default" },
-		"&:focus-visible": { outline: "2px solid var(--focus)", outlineOffset: -3 },
-	},
-});
-
 const activeButton = style({
 	color: "var(--ink)",
-	background: "var(--surface-hover)",
-	boxShadow: "inset 0 -2px 0 var(--ink)",
+	backgroundColor: "var(--surface-hover)",
 });
 
 const dangerButton = style({
 	color: "var(--danger)",
 	selectors: {
-		"&:hover:not(:disabled)": { color: "var(--ink)", background: "var(--danger-hover)" },
+		"&:hover:not(:disabled)": { color: "var(--ink)", backgroundColor: "var(--danger-hover)" },
 	},
 });
 
@@ -63,6 +36,38 @@ const checkerboard = {
 	backgroundColor: "#f0f0f1",
 } as const;
 
+const colorTrigger = style({
+		boxSizing: "border-box",
+		display: "flex",
+		alignItems: "center",
+		justifyContent: "center",
+		width: 36,
+		height: 36,
+		flexShrink: 0,
+		padding: 6,
+		border: "1px solid var(--border-soft)",
+		borderRadius: 4,
+		background: "var(--surface-input)",
+		cursor: "pointer",
+		selectors: {
+			"&:hover:not(:disabled)": { borderColor: "var(--border-strong)" },
+			"&:disabled": { opacity: 0.38, cursor: "default" },
+			"&:focus-visible": { outline: "2px solid var(--focus)", outlineOffset: 1 },
+		},
+	});
+
+const leftButton = style([toolbarStyles.button, {
+	width: 34,
+	height: 34,
+}]);
+
+const leftColorTrigger = style([colorTrigger, {
+	width: 34,
+	height: 34,
+	padding: 5,
+	borderWidth: 0,
+}]);
+
 export const styles = {
 	root: style({
 		position: "relative",
@@ -73,76 +78,45 @@ export const styles = {
 		minWidth: 0,
 		minHeight: 0,
 		overflow: "hidden",
-		border: "1px solid var(--border-soft)",
-		borderRadius: 2,
+		border: 0,
+		borderRadius: 0,
 		background: "#18181a",
 		textAlign: "left",
 		userSelect: "none",
 	}),
-	toolbar: style({
-		display: "flex",
-		alignItems: "stretch",
-		height: windowLayout.titlebarHeight,
-		minHeight: windowLayout.titlebarHeight,
-		flexShrink: 0,
-		background: "var(--surface-panel)",
-		borderBottom: "1px solid var(--border-soft)",
-		overflowX: "auto",
-		overflowY: "hidden",
-		scrollbarWidth: "none",
-		selectors: { "&::-webkit-scrollbar": { display: "none" } },
-	}),
-	cluster: style({
-		display: "flex",
-		alignItems: "stretch",
-		height: "100%",
-		flexShrink: 0,
-		borderRight: "1px solid var(--border-soft)",
-		selectors: { "&:last-child": { borderRight: "none" } },
-	}),
-	styleCluster: style({
-		display: "flex",
-		alignItems: "stretch",
-		height: "100%",
-		flexShrink: 0,
-		borderRight: "1px solid var(--border-soft)",
-		paddingInline: 4,
-		gap: 2,
-		selectors: { "&:last-child": { borderRight: "none" } },
-	}),
-	rightSection: style({
-		display: "flex",
-		alignItems: "stretch",
-		height: "100%",
-		marginLeft: "auto",
-		flexShrink: 0,
-	}),
-	button,
+	toolbar: style([toolbarStyles.root, { zIndex: 30 }]),
+	leftToolbar: style([toolbarStyles.root, {
+		top: windowLayout.titlebarHeight + 13,
+		bottom: "auto",
+		left: 16,
+		right: "auto",
+		transform: "none",
+		zIndex: 30,
+		"@media": { "(max-width: 1200px)": { top: windowLayout.titlebarHeight + 59 } },
+	}]),
+	row: toolbarStyles.row,
+	divider: toolbarStyles.divider,
+	button: toolbarStyles.button,
 	activeButton,
 	dangerButton,
 	zoomValue: style({
-		minWidth: 44,
+		width: 44,
 		padding: "0",
 		fontVariantNumeric: "tabular-nums",
 	}),
-	colorTrigger: style({
+	colorTrigger,
+	leftButton,
+	leftColorTrigger,
+	leftRow: style([toolbarStyles.row, {
 		boxSizing: "border-box",
-		display: "flex",
-		alignItems: "center",
-		justifyContent: "center",
-		width: 30,
-		height: 30,
-		alignSelf: "center",
-		padding: 3,
-		border: "1px solid var(--border-soft)",
-		borderRadius: 4,
-		background: "var(--surface-input)",
-		cursor: "pointer",
-		selectors: {
-			"&:hover:not(:disabled)": { borderColor: "var(--border-strong)" },
-			"&:disabled": { opacity: 0.38, cursor: "default" },
-			"&:focus-visible": { outline: "2px solid var(--focus)", outlineOffset: 1 },
-		},
+		height: 36,
+		paddingBlock: 0,
+		paddingInline: 4,
+	}]),
+	leftZoomValue: style({
+		width: 42,
+		padding: 0,
+		fontVariantNumeric: "tabular-nums",
 	}),
 	colorSwatch: style({
 		display: "block",

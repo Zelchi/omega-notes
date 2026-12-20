@@ -61,7 +61,6 @@ type Props = {
 
 const TOOLS: readonly { id: CanvasTool; labelKey: TranslationKey; key: string }[] = [
 	{ id: "select", labelKey: "canvasToolSelect", key: "V" },
-	{ id: "hand", labelKey: "canvasToolHand", key: "H" },
 	{ id: "freedraw", labelKey: "canvasToolFreedraw", key: "P" },
 	{ id: "rectangle", labelKey: "canvasToolRectangle", key: "R" },
 	{ id: "ellipse", labelKey: "canvasToolEllipse", key: "O" },
@@ -133,7 +132,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	let suppressNextTextOpen = false;
 
 	const editable = () => props.mode === "edit";
-	const styleControlsActive = () => editable() && activeTool() !== "hand" && activeTool() !== "eraser";
+	const styleControlsActive = () => editable() && activeTool() !== "eraser";
 	const catalogPresence = createPresence(catalogOpen, 210);
 	const mediaElements = createMemo(() =>
 		props.document.elements.filter((element) => element.type === "image" || element.type === "audio" || element.type === "video"),
@@ -163,12 +162,12 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 			setContextMenu(null);
 		};
 		const close = () => setContextMenu(null);
-		document.addEventListener("pointerdown", closeOutside, true);
+		window.addEventListener("pointerdown", closeOutside, true);
 		document.addEventListener("keydown", closeKey, true);
 		window.addEventListener("resize", close);
 		window.addEventListener("blur", close);
 		onCleanup(() => {
-			document.removeEventListener("pointerdown", closeOutside, true);
+			window.removeEventListener("pointerdown", closeOutside, true);
 			document.removeEventListener("keydown", closeKey, true);
 			window.removeEventListener("resize", close);
 			window.removeEventListener("blur", close);
@@ -432,7 +431,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 			onSelectionChange: (ids) => setSelectedIds(ids),
 			onToolChange: (tool) => {
 				setActiveTool(tool);
-				if (editable() && tool !== "hand") lastEditTool = tool;
+				if (editable()) lastEditTool = tool;
 			},
 			onCameraChange: (next) => {
 				setCamera(next);
@@ -538,9 +537,94 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 
 	return (
 		<div class={styles.root}>
-			<header class={styles.toolbar}>
+			<div class={styles.leftToolbar}>
+				<div class={styles.leftRow} role="toolbar" aria-label={props.t("canvasViewToolbar")}>
+						<Button
+							type="button"
+							class={styles.leftButton}
+							aria-label={props.t("canvasZoomOut")}
+							title={props.t("canvasZoomOut")}
+							onClick={() => engine?.zoomBy(1 / 1.15)}
+						>
+							−
+						</Button>
+						<Button
+							type="button"
+							class={cx(styles.leftButton, styles.leftZoomValue)}
+							aria-label={props.t("canvasZoomReset")}
+							title={props.t("canvasZoomReset")}
+							onClick={() => engine?.resetCamera()}
+						>
+							{Math.round(zoom() * 100)}%
+						</Button>
+						<Button
+							type="button"
+							class={styles.leftButton}
+							aria-label={props.t("canvasZoomIn")}
+							title={props.t("canvasZoomIn")}
+							onClick={() => engine?.zoomBy(1.15)}
+						>
+							+
+						</Button>
+						<Show when={editable()}>
+							<span class={styles.divider} aria-hidden="true" />
+							<Button
+								type="button"
+								class={styles.leftButton}
+								aria-label={props.t("canvasUndo")}
+							title={`${props.t("canvasUndo")} (Ctrl+Z)`}
+							disabled={!canUndo()}
+							onClick={() => engine?.undo()}
+						>
+							<UndoIcon />
+						</Button>
+						<Button
+							type="button"
+							class={styles.leftButton}
+							aria-label={props.t("canvasRedo")}
+							title={`${props.t("canvasRedo")} (Ctrl+Shift+Z)`}
+							disabled={!canRedo()}
+							onClick={() => engine?.redo()}
+						>
+							<RedoIcon />
+						</Button>
+						<Show when={selectedIds().length > 0}>
+							<Button
+								type="button"
+								class={cx(styles.leftButton, styles.dangerButton)}
+								aria-label={props.t("canvasDeleteSelection")}
+								title={`${props.t("canvasDeleteSelection")} (Delete)`}
+								onClick={() => engine?.deleteSelected()}
+							>
+								<DeleteSelectionIcon />
+							</Button>
+						</Show>
+						<span class={styles.divider} aria-hidden="true" />
+						<Button
+							type="button"
+							class={cx(styles.leftButton, props.document.grid && styles.activeButton)}
+							aria-label={props.t("canvasGridToggle")}
+							aria-pressed={props.document.grid}
+							title={props.t("canvasGridToggle")}
+							onClick={() => engine?.setGrid(!props.document.grid)}
+						>
+							<GridIcon />
+						</Button>
+						<ColorMenu
+							value={props.document.background}
+							colors={CANVAS_BACKGROUND_PALETTE}
+							label={props.t("canvasBackgroundColor")}
+							customLabel={props.t("canvasCustomColor")}
+							triggerClass={styles.leftColorTrigger}
+							onChange={(color) => engine?.setBackground(color)}
+						/>
+						</Show>
+					</div>
+				</div>
+
 				<Show when={editable()}>
-					<div class={styles.cluster}>
+				<div class={styles.toolbar}>
+					<div class={styles.row} role="toolbar" aria-label={props.t("canvasToolbar")}>
 						<For each={TOOLS}>
 							{(tool) => {
 								const label = () => props.t(tool.labelKey);
@@ -565,14 +649,12 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 							title={props.t("attachMedia")}
 							onClick={() => setCatalogOpen(true)}
 						>
-							<Icon name="attachment" size={15} />
+							<Icon name="attachment" size={17} />
 						</Button>
-					</div>
-
-					<div class={styles.styleCluster}>
+						<span class={styles.divider} aria-hidden="true" />
 						<Button
 							type="button"
-							class={styles.colorTrigger}
+							class={styles.button}
 							disabled={!styleControlsActive()}
 							aria-label={props.t("canvasStrokeWidth")}
 							title={`${props.t("canvasStrokeWidth")}: ${styleState().strokeWidth}px`}
@@ -586,7 +668,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 						</Button>
 						<Button
 							type="button"
-							class={styles.colorTrigger}
+							class={styles.button}
 							disabled={!styleControlsActive()}
 							aria-label={styleState().roughness > 0.2 ? props.t("canvasRoughStyle") : props.t("canvasCleanStyle")}
 							aria-pressed={styleState().roughness > 0.2}
@@ -613,98 +695,8 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 							onChange={(color) => updateStyle({ fill: color })}
 						/>
 					</div>
-				</Show>
-
-				<div class={styles.rightSection}>
-					<Show when={editable()}>
-						<div class={styles.cluster}>
-							<Button
-								type="button"
-								class={styles.button}
-								aria-label={props.t("canvasUndo")}
-								title={`${props.t("canvasUndo")} (Ctrl+Z)`}
-								disabled={!canUndo()}
-								onClick={() => engine?.undo()}
-							>
-								<UndoIcon />
-							</Button>
-							<Button
-								type="button"
-								class={styles.button}
-								aria-label={props.t("canvasRedo")}
-								title={`${props.t("canvasRedo")} (Ctrl+Shift+Z)`}
-								disabled={!canRedo()}
-								onClick={() => engine?.redo()}
-							>
-								<RedoIcon />
-							</Button>
-							<Show when={selectedIds().length > 0}>
-								<Button
-									type="button"
-									class={cx(styles.button, styles.dangerButton)}
-									aria-label={props.t("canvasDeleteSelection")}
-									title={`${props.t("canvasDeleteSelection")} (Delete)`}
-									onClick={() => engine?.deleteSelected()}
-								>
-									<DeleteSelectionIcon />
-								</Button>
-							</Show>
-						</div>
-					</Show>
-
-					<div class={styles.cluster}>
-						<Button
-							type="button"
-							class={styles.button}
-							aria-label={props.t("canvasZoomOut")}
-							title={props.t("canvasZoomOut")}
-							onClick={() => engine?.zoomBy(1 / 1.15)}
-						>
-							−
-						</Button>
-						<Button
-							type="button"
-							class={cx(styles.button, styles.zoomValue)}
-							aria-label={props.t("canvasZoomReset")}
-							title={props.t("canvasZoomReset")}
-							onClick={() => engine?.resetCamera()}
-						>
-							{Math.round(zoom() * 100)}%
-						</Button>
-						<Button
-							type="button"
-							class={styles.button}
-							aria-label={props.t("canvasZoomIn")}
-							title={props.t("canvasZoomIn")}
-							onClick={() => engine?.zoomBy(1.15)}
-						>
-							+
-						</Button>
-					</div>
-
-					<Show when={editable()}>
-						<div class={styles.styleCluster}>
-							<Button
-								type="button"
-								class={cx(styles.button, props.document.grid && styles.activeButton)}
-								aria-label={props.t("canvasGridToggle")}
-								aria-pressed={props.document.grid}
-								title={props.t("canvasGridToggle")}
-								onClick={() => engine?.setGrid(!props.document.grid)}
-							>
-								<GridIcon />
-							</Button>
-							<ColorMenu
-								value={props.document.background}
-								colors={CANVAS_BACKGROUND_PALETTE}
-								label={props.t("canvasBackgroundColor")}
-								customLabel={props.t("canvasCustomColor")}
-								onChange={(color) => engine?.setBackground(color)}
-							/>
-						</div>
-					</Show>
 				</div>
-			</header>
+				</Show>
 
 			<div class={styles.stageWrap} ref={stageWrapRef} onContextMenu={handleCanvasContextMenu}>
 				<div
