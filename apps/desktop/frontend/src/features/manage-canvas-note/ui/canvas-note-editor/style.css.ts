@@ -7,13 +7,6 @@ const activeButton = style({
 	backgroundColor: "var(--surface-hover)",
 });
 
-const dangerButton = style({
-	color: "var(--danger)",
-	selectors: {
-		"&:hover:not(:disabled)": { color: "var(--ink)", backgroundColor: "var(--danger-hover)" },
-	},
-});
-
 const colorOption = style({
 	boxSizing: "border-box",
 	width: "100%",
@@ -98,7 +91,6 @@ export const styles = {
 	divider: toolbarStyles.divider,
 	button: toolbarStyles.button,
 	activeButton,
-	dangerButton,
 	zoomValue: style({
 		width: 44,
 		padding: "0",
@@ -225,19 +217,6 @@ export const styles = {
 		zIndex: 5,
 		background: "transparent",
 		cursor: "cell",
-	}),
-	mediaResize: style({
-		position: "absolute",
-		right: -8,
-		bottom: -8,
-		zIndex: 4,
-		width: 14,
-		height: 14,
-		border: "1px solid var(--surface-panel)",
-		borderRadius: 3,
-		background: "var(--ink)",
-		cursor: "nwse-resize",
-		touchAction: "none",
 	}),
 	mediaImage: style({
 		display: "block",

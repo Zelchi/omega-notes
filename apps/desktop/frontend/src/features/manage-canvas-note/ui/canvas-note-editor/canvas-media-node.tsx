@@ -4,6 +4,7 @@ import { isDesktopRuntime } from "@/shared/lib/desktop";
 import type { TranslationKey } from "@/shared/lib/i18n";
 import NoteAudioPlayer from "@/pages/notes/ui/note-audio-player";
 import NoteVideoPlayer from "@/pages/notes/ui/note-video-player";
+import MediaPositioningActions from "@/pages/notes/ui/media-positioning-actions";
 import { readMediaSource } from "@/pages/notes/model/media-import";
 import { resolveNoteImageSource } from "@/pages/notes/model/note-image-url";
 import { styles } from "./style.css.ts";
@@ -16,6 +17,8 @@ type Interaction = {
 	startY: number;
 	initial: Point;
 	aspect: number;
+	additive: boolean;
+	wasSingleSelected: boolean;
 };
 
 type Props = {
@@ -25,6 +28,7 @@ type Props = {
 	tool: string;
 	interactive: boolean;
 	selected: boolean;
+	showActions: boolean;
 	locked: boolean;
 	zoom: number;
 	t: (key: TranslationKey) => string;
@@ -33,6 +37,7 @@ type Props = {
 	onTransform: (id: string, patch: Partial<CanvasElement>) => void;
 	onVolumeChange: (id: string, volume: number) => void;
 	onVideoAspect: (id: string, aspect: number) => void;
+	onConfirm: () => void;
 	onDelete: (id: string) => void;
 };
 
@@ -99,9 +104,11 @@ const CanvasMediaNode: Component<Props> = (props) => {
 	const beginInteraction = (event: PointerEvent, kind: Interaction["kind"]) => {
 		if (!canInteract() || event.button !== 0) return;
 		const element = props.element;
+		const additive = event.shiftKey;
+		const wasSingleSelected = props.showActions;
 		event.preventDefault();
 		event.stopPropagation();
-		props.onSelect(element.id, event.shiftKey);
+		props.onSelect(element.id, additive);
 		interaction = {
 			kind,
 			pointerId: event.pointerId,
@@ -114,6 +121,8 @@ const CanvasMediaNode: Component<Props> = (props) => {
 				height: element.height,
 			},
 			aspect: element.height > 0 ? element.width / element.height : 1,
+			additive,
+			wasSingleSelected,
 		};
 		setPreview({ ...interaction.initial });
 		try {
@@ -155,6 +164,7 @@ const CanvasMediaNode: Component<Props> = (props) => {
 	const finishInteraction = (event: PointerEvent) => {
 		if (!interaction || interaction.pointerId !== event.pointerId) return;
 		const current = preview();
+		const completed = interaction;
 		interaction = undefined;
 		try {
 			if (root?.hasPointerCapture(event.pointerId)) root.releasePointerCapture(event.pointerId);
@@ -169,7 +179,13 @@ const CanvasMediaNode: Component<Props> = (props) => {
 		if (Math.abs(current.y - element.y) > 0.01) patch.y = Math.round(current.y * 10) / 10;
 		if (Math.abs(current.width - element.width) > 0.01) patch.width = Math.round(current.width * 10) / 10;
 		if (Math.abs(current.height - element.height) > 0.01) patch.height = Math.round(current.height * 10) / 10;
-		if (Object.keys(patch).length) props.onTransform(element.id, patch);
+		if (Object.keys(patch).length) {
+			props.onTransform(element.id, patch);
+			return;
+		}
+		if (completed.kind === "move" && completed.wasSingleSelected && !completed.additive) {
+			props.onSelect(element.id, true);
+		}
 	};
 
 	const handlePointerDown = (event: PointerEvent) => {
@@ -194,6 +210,26 @@ const CanvasMediaNode: Component<Props> = (props) => {
 
 	const handleVolumeChange = (volume: number) => {
 		if (props.element.type === "audio") props.onVolumeChange(props.element.id, volume);
+	};
+
+	const handleResizeKeyDown = (event: KeyboardEvent) => {
+		if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
+		event.preventDefault();
+		const element = props.element;
+		const amount = event.shiftKey ? 10 : 1;
+		const delta = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -amount : amount;
+		if (element.type === "audio") {
+			const width = Math.max(180, element.width + delta);
+			if (width !== element.width) props.onTransform(element.id, { width: Math.round(width * 10) / 10 });
+			return;
+		}
+		const aspect = element.height > 0 ? element.width / element.height : 1;
+		const width = Math.max(40, element.width + delta);
+		if (width === element.width) return;
+		props.onTransform(element.id, {
+			width: Math.round(width * 10) / 10,
+			height: Math.round((width / aspect) * 10) / 10,
+		});
 	};
 
 	return (
@@ -289,14 +325,18 @@ const CanvasMediaNode: Component<Props> = (props) => {
 				/>
 			</Show>
 
-			<Show when={canInteract() && props.selected}>
-				<div
-					class={styles.mediaResize}
-					role="slider"
-					tabIndex={-1}
-					aria-label={props.t("canvasResizeMedia")}
-					title={props.t("canvasResizeMedia")}
-					onPointerDown={(event) => beginInteraction(event, "resize")}
+			<Show when={props.showActions && !props.locked}>
+				<MediaPositioningActions
+					x={0}
+					width={currentPoint().width}
+					pageWidth={currentPoint().width}
+					audio={props.element.type === "audio"}
+					unbounded
+					t={props.t}
+					onConfirm={props.onConfirm}
+					onDelete={() => props.onDelete(props.element.id)}
+					onResize={(event) => beginInteraction(event, "resize")}
+					onResizeKeyDown={handleResizeKeyDown}
 				/>
 			</Show>
 		</div>

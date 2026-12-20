@@ -13,6 +13,20 @@ const audioExtensions = new Set(["aac", "flac", "m4a", "mp3", "oga", "ogg", "opu
 const videoExtensions = new Set(["mp4", "ogv", "webm"]);
 const clipboardImageTypes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif"]);
 
+export const clipboardImageFiles = (
+	data: (Pick<DataTransfer, "files"> & { items?: ArrayLike<DataTransferItem> | null }) | null,
+): File[] => {
+	const files = Array.from(data?.files ?? []);
+	if (!files.length && data?.items) {
+		for (const item of Array.from(data.items)) {
+			if (item.kind !== "file") continue;
+			const file = item.getAsFile();
+			if (file) files.push(file);
+		}
+	}
+	return files.filter((file) => clipboardImageTypes.has(file.type.toLowerCase()));
+};
+
 const mediaTypeFromExtension = (extension: string): "image" | "audio" | "video" | undefined => {
 	if (imageExtensions.has(extension)) return "image";
 	if (audioExtensions.has(extension)) return "audio";

@@ -22,15 +22,16 @@ pub(super) fn import_note_image(
     let source = PathBuf::from(source_path);
     let extension = repository::extension_from_path(&source)?;
     let directory = resolve_notes_directory()?;
+    let bytes =
+        fs::read(&source).map_err(|error| format!("Não foi possível ler a imagem: {error}"))?;
     let image_id = Uuid::now_v7().to_string();
-    repository::store_copy(&directory, &image_id, extension, &source)?;
-    Ok(image_id)
+    repository::store_unique_bytes(&directory, &image_id, extension, &bytes)
 }
 
 pub(super) fn import_clipboard_image(directory: &Path, bytes: &[u8]) -> Result<String, String> {
+    let extension = repository::extension_from_bytes(bytes)?;
     let image_id = Uuid::now_v7().to_string();
-    repository::store_bytes(directory, &image_id, bytes)?;
-    Ok(image_id)
+    repository::store_unique_bytes(directory, &image_id, extension, bytes)
 }
 
 pub(super) fn resolve_note_image_path(
@@ -201,7 +202,10 @@ fn remove_media_asset(
 
 #[cfg(test)]
 mod tests {
-    use super::{delete_media_from_all_vaults, resolve_note_image_path};
+    use super::{
+        delete_media_from_all_vaults, import_clipboard_image, import_note_image,
+        resolve_note_image_path,
+    };
     use std::fs;
     use tempfile::tempdir;
     use uuid::Uuid;
@@ -280,6 +284,31 @@ mod tests {
         let backups = app_directory.join(".temp").join(vault_id);
         crate::notes::write_note(notes, &backups, &note_id, "Media note", &document).unwrap();
         note_id
+    }
+
+    #[test]
+    fn reuses_identical_imported_images_without_duplicate_files() {
+        let temporary = tempdir().unwrap();
+        let notes = temporary.path().join("vault/notes");
+        let images = temporary.path().join("vault/images");
+        fs::create_dir_all(&notes).unwrap();
+
+        let png = b"\x89PNG\r\n\x1a\nfirst-image";
+        let first = import_clipboard_image(&notes, png).unwrap();
+        let second = import_clipboard_image(&notes, png).unwrap();
+        assert_eq!(first, second);
+        assert_eq!(fs::read_dir(&images).unwrap().count(), 1);
+
+        let source = temporary.path().join("source.png");
+        fs::write(&source, png).unwrap();
+        let from_file = import_note_image(&|| Ok(notes.clone()), source.to_str().unwrap()).unwrap();
+        assert_eq!(from_file, first);
+        assert_eq!(fs::read_dir(&images).unwrap().count(), 1);
+
+        let other = b"\x89PNG\r\n\x1a\nsecond-image";
+        let other_id = import_clipboard_image(&notes, other).unwrap();
+        assert_ne!(other_id, first);
+        assert_eq!(fs::read_dir(&images).unwrap().count(), 2);
     }
 
     #[test]

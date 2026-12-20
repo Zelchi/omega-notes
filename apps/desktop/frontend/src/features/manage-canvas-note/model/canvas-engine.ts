@@ -531,6 +531,10 @@ export class CanvasEngine {
 	destroy(): void {
 		if (this.destroyed) return;
 		this.destroyed = true;
+		if (this.marqueeStart) {
+			this.marqueeStart = null;
+			this.callbacks.onMarqueeChange?.(false);
+		}
 		this.resizeObserver.disconnect();
 		window.removeEventListener("keydown", this.onKeyDown);
 		window.removeEventListener("keyup", this.onKeyUp);
@@ -604,7 +608,7 @@ export class CanvasEngine {
 		});
 	}
 
-	private clearSelection(): void {
+	clearSelection(): void {
 		if (this.selectedIds.size === 0) return;
 		this.selectedIds.clear();
 		this.syncTransformer();
@@ -943,6 +947,7 @@ export class CanvasEngine {
 				if (event.target === this.stage) {
 					if (!event.evt.shiftKey) this.clearSelection();
 					this.marqueeStart = [worldX, worldY];
+					this.callbacks.onMarqueeChange?.(true);
 					this.marqueeRect.setAttrs({
 						x: worldX,
 						y: worldY,
@@ -1277,6 +1282,7 @@ export class CanvasEngine {
 		const box = this.marqueeRect.getClientRect({ relativeTo: this.sceneLayer });
 		this.marqueeStart = null;
 		this.marqueeRect.visible(false);
+		this.callbacks.onMarqueeChange?.(false);
 
 		if (box.width > 4 || box.height > 4) {
 			for (const element of this.state.elements) {

@@ -1,5 +1,6 @@
 import { htmlClipboardToNoteText } from "@/shared/lib/html-clipboard-to-note-text";
 import { normalizeClipboardText } from "@/shared/lib/normalize-clipboard-text";
+import { clipboardImageFiles } from "../../model/media-import";
 
 const imageTypes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif"]);
 
@@ -7,11 +8,11 @@ type NoteClipboard = Pick<Clipboard, "readText"> & Partial<Pick<Clipboard, "read
 type ClipboardPaste = { images: File[]; text?: string };
 
 export const readNoteClipboardEvent = (
-	data: Pick<DataTransfer, "files" | "getData"> | null,
+	data: (Pick<DataTransfer, "files" | "getData"> & Partial<Pick<DataTransfer, "items">>) | null,
 	plainText: boolean,
 	acceptImages: boolean,
 ): ClipboardPaste => {
-	const images = plainText ? [] : [...(data?.files ?? [])].filter((file) => file.type.startsWith("image/"));
+	const images = plainText ? [] : clipboardImageFiles(data);
 	if (acceptImages && images.length) return { images };
 
 	const htmlText = plainText ? "" : data?.getData("text/html");

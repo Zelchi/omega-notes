@@ -111,6 +111,16 @@ test('paste events convert rich HTML, normalize text, and fall back to plain tex
 	}, false, false), { images: [], text: 'café\nnext' });
 });
 
+test('paste events fall back to clipboard items when files are empty', () => {
+	const image = new File(['image'], 'clipboard.png', { type: 'image/png' });
+	const data = {
+		files: [],
+		items: [{ kind: 'file', type: 'image/png', getAsFile: () => image }],
+		getData: () => '',
+	};
+	assert.deepEqual(readNoteClipboardEvent(data, false, true), { images: [image] });
+});
+
 test('paste events prioritize supported image files only when image handling is available', () => {
 	const image = new File(['image'], 'pasted.png', { type: 'image/png' });
 	const data = { files: [image], getData: type => type === 'text/plain' ? 'description' : '' };

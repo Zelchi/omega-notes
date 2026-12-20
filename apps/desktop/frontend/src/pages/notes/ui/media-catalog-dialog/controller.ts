@@ -34,10 +34,18 @@ const searchKey = (value: string): string => {
 		.toLocaleLowerCase("pt-BR");
 };
 
-const sourceKey = (source: ImportedMedia, elementId: string): string => {
-	if (source.type === "image") return `image:${"imageId" in source ? source.imageId : elementId}`;
-	if (source.type === "audio") return `audio:${"audioId" in source ? source.audioId : elementId}`;
-	return `video:${"videoId" in source ? source.videoId : elementId}`;
+const sourceKey = (source: ImportedMedia): string => {
+	if (source.type === "image") {
+		return "imageId" in source ? `image:${source.imageId}` : `data-image:${source.dataUrl}`;
+	}
+	if (source.type === "audio") {
+		return "audioId" in source
+			? `audio:${source.audioId}`
+			: `data-audio:${source.extension}:${source.dataUrl}`;
+	}
+	return "videoId" in source
+		? `video:${source.videoId}`
+		: `data-video:${source.extension}:${source.dataUrl}`;
 };
 
 const deletionTarget = (item: CatalogMedia): DeletableMedia | undefined => {
@@ -85,18 +93,18 @@ export const useMediaCatalogDialogController = (props: MediaCatalogDialogProps) 
 		for (const entry of entries) noteNames.set(entry.noteId, { id: entry.noteId, title: entry.noteTitle });
 		noteNames.set(currentNote.id, { id: currentNote.id, title: currentNote.title });
 		const displayTitles = createNoteDisplayTitleIndex([...noteNames.values()]);
-		const addMedia = (noteId: string, noteTitle: string, elementId: string, source: ImportedMedia): void => {
-			const id = sourceKey(source, elementId);
+		const addMedia = (noteId: string, noteTitle: string, source: ImportedMedia): void => {
+			const id = sourceKey(source);
 			const item = catalog.get(id) ?? { id, source, noteTitles: [] };
 			const title = displayTitles.get(noteId) ?? noteTitle;
 			if (!item.noteTitles.includes(title)) item.noteTitles.push(title);
 			catalog.set(id, item);
 		};
 		for (const entry of entries) {
-			if (entry.noteId !== currentNote.id) addMedia(entry.noteId, entry.noteTitle, entry.elementId, entry.source);
+			if (entry.noteId !== currentNote.id) addMedia(entry.noteId, entry.noteTitle, entry.source);
 		}
-		for (const { elementId, source } of documentMediaSources(currentNote.document)) {
-			addMedia(currentNote.id, currentNote.title, elementId, source);
+		for (const { source } of documentMediaSources(currentNote.document)) {
+			addMedia(currentNote.id, currentNote.title, source);
 		}
 		return [...catalog.values()];
 	});
@@ -323,4 +331,5 @@ export type MediaCatalogViewProps = {
 	exiting: boolean;
 	t: (key: TranslationKey) => string;
 	catalog: MediaCatalogController;
+	onPasteImages: (files: File[]) => void;
 };
