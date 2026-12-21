@@ -12,13 +12,31 @@ export const styles = {
 		maxWidth: "calc(100% - 24px)",
 		transform: "translateX(-50%)",
 		"@media": {
-			"(max-width: 860px)": { width: "min(504px, calc(58vw + 84px))" },
+			"(max-width: 1060px)": { width: 318 },
+			"(max-width: 876px)": { width: "calc(100vw - 558px)" },
+			"(max-width: 839px)": { width: "calc(100vw - 32px)" },
 		},
 	}),
 	rootWithBack: style({
 		width: "min(546px, calc(42vw + 126px))",
 		"@media": {
-			"(max-width: 860px)": { width: "min(546px, calc(58vw + 126px))" },
+			"(max-width: 1060px)": { width: 360 },
+			"(max-width: 876px)": { width: "calc(100vw - 516px)" },
+			"(max-width: 839px)": { width: "calc(100vw - 32px)" },
+		},
+	}),
+	canvasRoot: style({
+		"@media": {
+			"(max-width: 1200px)": {
+				left: 258,
+				width: "calc(100vw - 516px)",
+				transform: "none",
+			},
+			"(max-width: 839px)": {
+				left: 16,
+				width: "calc(100vw - 32px)",
+				transform: "none",
+			},
 		},
 	}),
 	row: style({ display: "flex", alignItems: "center", gap: 6, width: "100%" }),

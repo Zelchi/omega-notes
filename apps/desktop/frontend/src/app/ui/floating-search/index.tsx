@@ -14,7 +14,7 @@ const FloatingSearch: Component<FloatingSearchProps> = (props) => {
 
 	return (
 		<div
-			class={cx(styles.root, props.showBackButton && styles.rootWithBack)}
+			class={cx(styles.root, props.showBackButton && styles.rootWithBack, props.isCanvasNote && styles.canvasRoot)}
 			ref={search.setRoot}
 			data-omega-floating-search
 		>

@@ -13,6 +13,7 @@ export type FloatingSearchProps = {
 	canGoBack: boolean;
 	canGoForward: boolean;
 	isOnCanvas: boolean;
+	isCanvasNote: boolean;
 	searchShortcut: SearchShortcut;
 	t: (key: TranslationKey) => string;
 	onBack: () => void;

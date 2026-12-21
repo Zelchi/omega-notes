@@ -52,6 +52,10 @@ const colorTrigger = style({
 const leftButton = style([toolbarStyles.button, {
 	width: 34,
 	height: 34,
+	"@media": {
+		"(max-width: 1200px)": { width: 28 },
+		"(max-width: 839px)": { flexGrow: 1 },
+	},
 }]);
 
 const leftColorTrigger = style([colorTrigger, {
@@ -59,6 +63,10 @@ const leftColorTrigger = style([colorTrigger, {
 	height: 34,
 	padding: 5,
 	borderWidth: 0,
+	"@media": {
+		"(max-width: 1200px)": { width: 28, padding: 4 },
+		"(max-width: 839px)": { flexGrow: 1 },
+	},
 }]);
 
 export const styles = {
@@ -85,10 +93,18 @@ export const styles = {
 		right: "auto",
 		transform: "none",
 		zIndex: 30,
-		"@media": { "(max-width: 1200px)": { top: windowLayout.titlebarHeight + 59 } },
+		"@media": {
+			"(max-width: 839px)": {
+				top: windowLayout.titlebarHeight + 59,
+				width: "calc(50vw - 20px)",
+			},
+		},
 	}]),
 	row: toolbarStyles.row,
 	divider: toolbarStyles.divider,
+	leftDivider: style([toolbarStyles.divider, {
+		"@media": { "(max-width: 1200px)": { marginInline: 1 } },
+	}]),
 	button: toolbarStyles.button,
 	activeButton,
 	zoomValue: style({
@@ -104,11 +120,19 @@ export const styles = {
 		height: 36,
 		paddingBlock: 0,
 		paddingInline: 4,
+		"@media": {
+			"(max-width: 1200px)": { gap: 2 },
+			"(max-width: 839px)": { width: "100%" },
+		},
 	}]),
 	leftZoomValue: style({
 		width: 42,
 		padding: 0,
 		fontVariantNumeric: "tabular-nums",
+		"@media": {
+			"(max-width: 1200px)": { width: 30 },
+			"(max-width: 839px)": { flexGrow: 1 },
+		},
 	}),
 	colorSwatch: style({
 		display: "block",

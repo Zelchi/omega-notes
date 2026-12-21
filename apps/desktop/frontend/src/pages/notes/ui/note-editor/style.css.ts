@@ -94,9 +94,10 @@ export const styles = {
 		borderColor: "var(--border-soft)",
 		borderRadius: 6,
 		"@media": {
-			"(max-width: 1040px)": {
+			"(max-width: 1200px)": { width: 234 },
+			"(max-width: 839px)": {
 				top: 58,
-				width: "min(320px, calc(100vw - 32px))",
+				width: "calc(50vw - 20px)",
 			},
 		},
 	}),

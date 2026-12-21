@@ -140,6 +140,7 @@ const AppView: Component = () => {
 							onHistoryBack={() => void app.navigation.goBack()}
 							onHistoryForward={() => void app.navigation.goForward()}
 							isOnCanvas={app.navigation.route() === "canvas"}
+							isCanvasNote={app.navigation.route() === "note" && app.navigation.selectedNote()?.document.format === "omega-canvas"}
 							searchShortcut={app.preferences.searchShortcut()}
 							t={app.t}
 							onBack={() => {
