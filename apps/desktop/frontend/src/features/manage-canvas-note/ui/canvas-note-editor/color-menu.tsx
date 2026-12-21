@@ -14,7 +14,7 @@ type Props = {
 };
 
 const POPOVER_WIDTH = 184;
-const POPOVER_HEIGHT = 178;
+const POPOVER_HEIGHT = 131;
 
 const fallbackHex = (value: string): string => {
 	if (/^#[0-9a-fA-F]{6}$/.test(value)) return value;
