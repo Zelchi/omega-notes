@@ -84,7 +84,7 @@ export const styles = {
 		top: 12,
 		right: 16,
 		zIndex: 35,
-		width: "min(320px, calc(50vw - 300px))",
+		width: 290,
 		height: 36,
 		margin: 0,
 		paddingInline: 10,

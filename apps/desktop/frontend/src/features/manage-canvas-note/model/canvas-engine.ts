@@ -86,6 +86,11 @@ export class CanvasEngine {
 	private rightPanSawContextMenu = false;
 	private suppressContextMenu = false;
 	private suppressContextMenuTimer: number | undefined;
+	private eventRoot: HTMLElement | null = null;
+	private forwardingMouse = false;
+	private previewMediaId: string | null = null;
+	private previewBaseElements: CanvasElement[] | null = null;
+	private previewAttachedIds = new Set<string>();
 	private isErasing = false;
 	private eraseLastPointer: CanvasPoint | null = null;
 	private pendingEraseIds = new Set<string>();
@@ -177,6 +182,7 @@ export class CanvasEngine {
 
 		this.bindStageEvents();
 		this.bindWindowEvents();
+		this.bindForwardedStageEvents();
 
 		this.resizeObserver = new ResizeObserver(() => this.handleResize());
 		this.resizeObserver.observe(this.container);
@@ -427,6 +433,71 @@ export class CanvasEngine {
 		return id && this.elementMap.has(id) ? id : null;
 	}
 
+	previewElementTransform(
+		id: string,
+		target: { x: number; y: number; width: number; height: number },
+	): void {
+		if (!this.canEdit) return;
+		if (this.previewMediaId !== id || !this.previewBaseElements) {
+			const base = this.state.elements;
+			const mediaIndex = base.findIndex((element) => element.id === id);
+			const media = mediaIndex >= 0 ? base[mediaIndex] : undefined;
+			if (!media) return;
+			this.previewMediaId = id;
+			this.previewBaseElements = base.map((element) => ({ ...element }));
+			this.previewAttachedIds = new Set<string>();
+			const minX = media.x;
+			const maxX = media.x + media.width;
+			const minY = media.y;
+			const maxY = media.y + media.height;
+			for (let index = mediaIndex + 1; index < base.length; index += 1) {
+				const element = base[index];
+				if (element.type === "image" || element.type === "audio" || element.type === "video") continue;
+				const centerX = element.x + element.width / 2;
+				const centerY = element.y + element.height / 2;
+				if (centerX >= minX && centerX <= maxX && centerY >= minY && centerY <= maxY) {
+					this.previewAttachedIds.add(element.id);
+				}
+			}
+		}
+		const base = this.previewBaseElements;
+		const media = base.find((element) => element.id === id);
+		if (!base || !media) return;
+		const scaleX = media.width !== 0 ? target.width / media.width : 1;
+		const scaleY = media.height !== 0 ? target.height / media.height : 1;
+		const proportionalScale = Math.min(Math.abs(scaleX), Math.abs(scaleY));
+		const round = (value: number) => Math.round(value * 10) / 10;
+		const nextElements = base.map((element) => {
+			if (element.id === id) {
+				return { ...element, x: target.x, y: target.y, width: target.width, height: target.height };
+			}
+			if (!this.previewAttachedIds.has(element.id)) return element;
+			const next: CanvasElement = {
+				...element,
+				x: round(target.x + (element.x - media.x) * scaleX),
+				y: round(target.y + (element.y - media.y) * scaleY),
+				width: round(element.width * scaleX),
+				height: round(element.height * scaleY),
+				strokeWidth: clamp(round(element.strokeWidth * proportionalScale), 1, 32),
+			};
+			if (element.points) {
+				next.points = element.points.map(([px, py]) => [round(px * scaleX), round(py * scaleY)]);
+			}
+			if (element.type === "text" && element.fontSize !== undefined) {
+				next.fontSize = clamp(Math.round(element.fontSize * proportionalScale), 8, 128);
+			}
+			return next;
+		});
+		this.state = { ...this.state, elements: nextElements };
+		this.syncNodes();
+	}
+
+	clearTransformPreview(): void {
+		this.previewMediaId = null;
+		this.previewBaseElements = null;
+		this.previewAttachedIds.clear();
+	}
+
 	updateElements(patches: ReadonlyMap<string, Partial<CanvasElement>>, recordHistory = true): void {
 		if (!this.canEdit || patches.size === 0) return;
 		let changed = false;
@@ -482,28 +553,51 @@ export class CanvasEngine {
 		rawText: string,
 		fontSize: number,
 		color: string,
-	): void {
-		if (!this.canEdit) return;
+		recordHistory = true,
+	): string | null {
+		if (!this.canEdit) return elementId;
 		const text = rawText.trimEnd();
 		if (elementId) {
-			if (!text.trim()) {
-				this.commitElements(this.state.elements.filter((element) => element.id !== elementId));
-				this.selectedIds.delete(elementId);
-				this.syncTransformer();
-				this.callbacks.onSelectionChange?.([...this.selectedIds]);
-				return;
+			const existing = this.elementMap.get(elementId);
+			if (existing?.type === "text") {
+				if (!text.trim()) {
+					this.selectedIds.delete(elementId);
+					this.syncTransformer();
+					this.callbacks.onSelectionChange?.([...this.selectedIds]);
+					this.applyElements(
+						this.state.elements.filter((element) => element.id !== elementId),
+						recordHistory,
+					);
+					return null;
+				}
+				if (
+					existing.text === text &&
+					existing.fontSize === fontSize &&
+					existing.stroke === color
+				) {
+					return elementId;
+				}
+				const lines = text.split("\n");
+				const maxChars = lines.reduce((acc, line) => Math.max(acc, line.length), 1);
+				const nextElements = this.state.elements.map((element) =>
+					element.id === elementId
+						? {
+								...element,
+								text,
+								fontSize,
+								stroke: color,
+								width: Math.max(40, maxChars * fontSize * 0.62),
+								height: Math.max(24, fontSize * 1.35 * lines.length),
+							}
+						: element,
+				);
+				this.applyElements(nextElements, recordHistory);
+				return elementId;
 			}
-			const nextElements = this.state.elements.map((element) =>
-				element.id === elementId
-					? { ...element, text, fontSize, stroke: color }
-					: element,
-			);
-			this.commitElements(nextElements);
-			return;
 		}
 
-		if (!text.trim()) return;
-		if (this.state.elements.length >= CANVAS_MAX_ELEMENTS) return;
+		if (!text.trim()) return null;
+		if (this.state.elements.length >= CANVAS_MAX_ELEMENTS) return null;
 		const lines = text.split("\n");
 		const maxChars = lines.reduce((acc, line) => Math.max(acc, line.length), 1);
 		const newElement: CanvasElement = {
@@ -525,7 +619,8 @@ export class CanvasEngine {
 			text,
 			fontSize,
 		};
-		this.commitElements([...this.state.elements, newElement]);
+		this.applyElements([...this.state.elements, newElement], recordHistory);
+		return newElement.id;
 	}
 
 	destroy(): void {
@@ -545,6 +640,20 @@ export class CanvasEngine {
 		window.removeEventListener("pointercancel", this.onRightPanPointerUp, true);
 		window.removeEventListener("contextmenu", this.onContextMenuCapture, true);
 		window.clearTimeout(this.suppressContextMenuTimer);
+		const eventRoot = this.eventRoot;
+		if (eventRoot) {
+			eventRoot.removeEventListener("mousedown", this.onForwardMouse);
+			eventRoot.removeEventListener("mousemove", this.onForwardMouse);
+			eventRoot.removeEventListener("mouseup", this.onForwardMouse);
+			eventRoot.removeEventListener("mouseleave", this.onForwardMouseLeave);
+			eventRoot.removeEventListener("wheel", this.onForwardWheel);
+			eventRoot.removeEventListener("touchstart", this.onForwardTouch);
+			eventRoot.removeEventListener("touchmove", this.onForwardTouch);
+			eventRoot.removeEventListener("touchend", this.onForwardTouch);
+			eventRoot.removeEventListener("touchcancel", this.onForwardTouch);
+		}
+		this.eventRoot = null;
+		this.forwardingMouse = false;
 		this.stage.destroy();
 		this.nodeMap.clear();
 		this.elementMap.clear();
@@ -559,7 +668,9 @@ export class CanvasEngine {
 	}
 
 	private applyBackgroundStyle(): void {
-		this.container.style.backgroundColor = this.state.background || "#18181a";
+		this.container.style.backgroundColor = "transparent";
+		const surface = this.container.parentElement ?? this.container;
+		surface.style.backgroundColor = this.state.background || "#18181a";
 	}
 
 	private applyCamera(): void {
@@ -594,8 +705,13 @@ export class CanvasEngine {
 	}
 
 	private commitElements(elements: CanvasElement[]): void {
+		this.applyElements(elements, true);
+	}
+
+	private applyElements(elements: CanvasElement[], recordHistory: boolean): void {
 		this.state = { ...this.state, elements };
-		this.history.push(elements);
+		if (recordHistory) this.history.push(elements);
+		else this.history.syncExternal(elements);
 		this.syncNodes();
 		this.emitHistoryStatus();
 		this.callbacks.onStateChange?.(this.state);
@@ -1062,6 +1178,126 @@ export class CanvasEngine {
 		});
 	}
 
+	private bindForwardedStageEvents(): void {
+		const root = this.container.parentElement;
+		if (!root) return;
+		this.eventRoot = root;
+		root.addEventListener("mousedown", this.onForwardMouse);
+		root.addEventListener("mousemove", this.onForwardMouse);
+		root.addEventListener("mouseup", this.onForwardMouse);
+		root.addEventListener("mouseleave", this.onForwardMouseLeave);
+		root.addEventListener("wheel", this.onForwardWheel, { passive: false });
+		root.addEventListener("touchstart", this.onForwardTouch, { passive: false });
+		root.addEventListener("touchmove", this.onForwardTouch, { passive: false });
+		root.addEventListener("touchend", this.onForwardTouch, { passive: false });
+		root.addEventListener("touchcancel", this.onForwardTouch, { passive: false });
+	}
+
+	private canForwardStageEvent(event: Event): boolean {
+		if (!this.active || this.destroyed) return false;
+		const target = event.target;
+		if (!(target instanceof Node)) return false;
+		if (target === this.stage.content || this.stage.content.contains(target)) return false;
+		if (target instanceof Element) {
+			if (event.type === "wheel") {
+				return !target.closest("input, textarea, select, [contenteditable='true']");
+			}
+			if (target.closest("input, textarea, select, button, a, [contenteditable='true'], [role='alert']")) return false;
+			const media = target.closest("[data-omega-canvas-media]");
+			if (media) {
+				if (target.closest("audio, video, [role='slider']")) return false;
+				if (!this.spacePressed && !(event instanceof MouseEvent && event.button === 1)) {
+					if (this.forwardingMouse) return true;
+					if (!(event instanceof MouseEvent) || !this.hitElementAtClientPoint(event.clientX, event.clientY)) return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	private onForwardMouse = (event: MouseEvent): void => {
+		if (!this.canForwardStageEvent(event)) return;
+		if (event.type === "mousedown") this.forwardingMouse = true;
+		const forwarded = new MouseEvent(event.type, {
+			bubbles: true,
+			cancelable: true,
+			view: window,
+			detail: event.detail,
+			screenX: event.screenX,
+			screenY: event.screenY,
+			clientX: event.clientX,
+			clientY: event.clientY,
+			ctrlKey: event.ctrlKey,
+			shiftKey: event.shiftKey,
+			altKey: event.altKey,
+			metaKey: event.metaKey,
+			button: event.button,
+			buttons: event.buttons,
+			relatedTarget: event.relatedTarget,
+		});
+		this.stage.content.dispatchEvent(forwarded);
+		if (forwarded.defaultPrevented) event.preventDefault();
+		if (event.type === "mouseup") this.forwardingMouse = false;
+	};
+
+	private onForwardMouseLeave = (event: MouseEvent): void => {
+		if (!this.active || this.destroyed) return;
+		this.forwardingMouse = false;
+		const forwarded = new MouseEvent("mouseleave", {
+			bubbles: false,
+			cancelable: false,
+			view: window,
+			clientX: event.clientX,
+			clientY: event.clientY,
+		});
+		this.stage.content.dispatchEvent(forwarded);
+	};
+
+	private onForwardWheel = (event: WheelEvent): void => {
+		if (!this.canForwardStageEvent(event)) return;
+		const forwarded = new WheelEvent("wheel", {
+			bubbles: true,
+			cancelable: true,
+			view: window,
+			clientX: event.clientX,
+			clientY: event.clientY,
+			screenX: event.screenX,
+			screenY: event.screenY,
+			deltaX: event.deltaX,
+			deltaY: event.deltaY,
+			deltaZ: event.deltaZ,
+			deltaMode: event.deltaMode,
+			ctrlKey: event.ctrlKey,
+			shiftKey: event.shiftKey,
+			altKey: event.altKey,
+			metaKey: event.metaKey,
+		});
+		event.preventDefault();
+		this.stage.content.dispatchEvent(forwarded);
+	};
+
+	private onForwardTouch = (event: TouchEvent): void => {
+		if (!this.canForwardStageEvent(event)) return;
+		try {
+			const forwarded = new TouchEvent(event.type, {
+				bubbles: true,
+				cancelable: true,
+				composed: true,
+				touches: Array.from(event.touches),
+				targetTouches: Array.from(event.targetTouches),
+				changedTouches: Array.from(event.changedTouches),
+				ctrlKey: event.ctrlKey,
+				shiftKey: event.shiftKey,
+				altKey: event.altKey,
+				metaKey: event.metaKey,
+			});
+			this.stage.content.dispatchEvent(forwarded);
+			if (forwarded.defaultPrevented) event.preventDefault();
+		} catch {
+			// Fall back to mouse/pointer events if the browser blocks TouchEvent construction.
+		}
+	};
+
 	private bindWindowEvents(): void {
 		window.addEventListener("keydown", this.onKeyDown);
 		window.addEventListener("keyup", this.onKeyUp);
@@ -1476,7 +1712,8 @@ export class CanvasEngine {
 
 	private updateCursor(): void {
 		const panning = this.isPanning || this.rightPanPointerId !== null;
-		this.container.style.cursor = this.canEdit
+		const surface = this.container.parentElement ?? this.container;
+		surface.style.cursor = this.canEdit
 			? cursorValue(this.tool, panning, this.spacePressed)
 			: panning ? "grabbing" : "default";
 	}

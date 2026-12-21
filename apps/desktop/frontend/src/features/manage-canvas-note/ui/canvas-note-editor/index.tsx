@@ -130,6 +130,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	let mediaImportErrorTimer: ReturnType<typeof setTimeout> | undefined;
 	let lastEditTool: CanvasTool = "freedraw";
 	let suppressNextTextOpen = false;
+	let textEditRecorded = false;
 
 	const editable = () => props.mode === "edit";
 	const styleControlsActive = () => editable() && activeTool() !== "eraser";
@@ -188,8 +189,9 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		setMarqueeActive(false);
 		const current = textEdit();
 		if (current && engine && !disposed && props.noteId === mountedNoteId) {
-			engine.commitTextEdit(current.elementId, current.worldX, current.worldY, textDraft(), current.fontSize, current.color);
+			engine.commitTextEdit(current.elementId, current.worldX, current.worldY, textDraft(), current.fontSize, current.color, !textEditRecorded);
 		}
+		textEditRecorded = false;
 		disposed = true;
 		engine?.destroy();
 		engine = undefined;
@@ -211,13 +213,40 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		if (selectedIds().length > 0) engine?.patchSelectedElements(patch);
 	};
 
+	const updateTextDraft = (value: string) => {
+		setTextDraft(value);
+		const current = textEdit();
+		if (!current || !editable() || !engine) return;
+		const nextId = engine.commitTextEdit(
+			current.elementId,
+			current.worldX,
+			current.worldY,
+			value,
+			current.fontSize,
+			current.color,
+			!textEditRecorded,
+		);
+		if (nextId !== null || current.elementId) textEditRecorded = true;
+		if (nextId !== current.elementId) setTextEdit({ ...current, elementId: nextId });
+	};
+
 	const commitTextEditor = () => {
 		const current = textEdit();
 		if (!current) return;
 		setTextEdit(null);
 		if (!editable() || props.noteId !== mountedNoteId) return;
-		engine?.commitTextEdit(current.elementId, current.worldX, current.worldY, textDraft(), current.fontSize, current.color);
+		engine?.commitTextEdit(
+			current.elementId,
+			current.worldX,
+			current.worldY,
+			textDraft(),
+			current.fontSize,
+			current.color,
+			!textEditRecorded,
+		);
+		textEditRecorded = false;
 	};
+
 
 	const screenToWorld = (clientX: number, clientY: number) => {
 		const bounds = hostRef?.getBoundingClientRect();
@@ -354,6 +383,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 
 	const handleMediaTransform = (id: string, patch: Partial<CanvasElement>) => {
 		if (!editable()) return;
+		engine?.clearTransformPreview();
 		engine?.updateElements(new Map([[id, patch]]));
 	};
 
@@ -455,6 +485,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 				}
 				const maxLeft = Math.max(8, (hostRef?.clientWidth ?? 400) - 160);
 				const maxTop = Math.max(8, (hostRef?.clientHeight ?? 300) - 48);
+				textEditRecorded = false;
 				setTextDraft(request.initialText);
 				setTextEdit({
 					...request,
@@ -528,8 +559,21 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 				if (paste.images.length) pasteImages(paste.images);
 			}).catch(() => undefined);
 		};
+		const onOutsideTextPointerDown = (event: PointerEvent) => {
+			if (!textEdit()) {
+				if (suppressNextTextOpen) suppressNextTextOpen = false;
+				return;
+			}
+			if (event.target instanceof Node && textareaRef?.contains(event.target)) return;
+			suppressNextTextOpen = true;
+			commitTextEditor();
+		};
 		window.addEventListener("paste", onPaste);
-		onCleanup(() => window.removeEventListener("paste", onPaste));
+		window.addEventListener("pointerdown", onOutsideTextPointerDown, true);
+		onCleanup(() => {
+			window.removeEventListener("paste", onPaste);
+			window.removeEventListener("pointerdown", onOutsideTextPointerDown, true);
+		});
 	});
 
 	createEffect(() => {
@@ -703,20 +747,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 				</Show>
 
 			<div class={styles.stageWrap} ref={stageWrapRef} onContextMenu={handleCanvasContextMenu}>
-				<div
-					ref={hostRef}
-					class={styles.stageHost}
-					onPointerDown={() => {
-						if (textEdit()) suppressNextTextOpen = true;
-					}}
-					onPointerUp={() => {
-						if (suppressNextTextOpen) {
-							queueMicrotask(() => {
-								suppressNextTextOpen = false;
-							});
-						}
-					}}
-				/>
+				<div ref={hostRef} class={styles.stageHost} />
 
 				<div
 					class={styles.mediaLayer}
@@ -740,8 +771,11 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 								onSelect={(id, additive) => engine?.selectElement(id, additive)}
 								onContextMenu={openContextMenu}
 								onTransform={handleMediaTransform}
+								onTransformPreview={(id, target) => engine?.previewElementTransform(id, target)}
+								onTransformEnd={() => engine?.clearTransformPreview()}
 								onVolumeChange={(id, volume) => engine?.updateElements(new Map([[id, { volume }]]), false)}
 								onVideoAspect={handleVideoAspect}
+								hasShapeAtPoint={(clientX, clientY) => Boolean(engine?.hitElementAtClientPoint(clientX, clientY))}
 								onConfirm={() => engine?.clearSelection()}
 								onDelete={(id) => engine?.removeElement(id)}
 							/>
@@ -765,12 +799,13 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 							}}
 							onPointerDown={(event) => event.stopPropagation()}
 							onMouseDown={(event) => event.stopPropagation()}
-							onInput={(event) => setTextDraft(event.currentTarget.value)}
+							onInput={(event) => updateTextDraft(event.currentTarget.value)}
 							onBlur={commitTextEditor}
 							onKeyDown={(event) => {
 								if (event.key === "Escape") {
 									event.preventDefault();
 									event.stopPropagation();
+									textEditRecorded = false;
 									setTextEdit(null);
 								} else if (event.key === "Enter" && (event.ctrlKey || event.metaKey || !event.shiftKey)) {
 									event.preventDefault();
