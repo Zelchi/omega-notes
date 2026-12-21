@@ -41,6 +41,31 @@ const createSeed = (): number => Math.floor(Math.random() * 2147483640) + 1;
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 
+const TEXT_ONLY_PATCH_KEYS = ["fontSize", "bold", "italic", "underline", "strike"] as const;
+
+const textFontStyle = (value: { bold?: boolean; italic?: boolean }): string => {
+	const parts: string[] = [];
+	if (value.italic) parts.push("italic");
+	if (value.bold) parts.push("bold");
+	return parts.length ? parts.join(" ") : "normal";
+};
+
+const textDecoration = (value: { underline?: boolean; strike?: boolean }): string => {
+	const parts: string[] = [];
+	if (value.underline) parts.push("underline");
+	if (value.strike) parts.push("line-through");
+	return parts.join(" ");
+};
+
+const estimateTextBounds = (text: string, fontSize: number, bold = false): { width: number; height: number } => {
+	const lines = text.split("\n");
+	const maxChars = lines.reduce((acc, line) => Math.max(acc, line.length), 1);
+	return {
+		width: Math.max(40, maxChars * fontSize * (bold ? 0.66 : 0.62)),
+		height: Math.max(24, fontSize * 1.35 * lines.length),
+	};
+};
+
 const cursorValue = (tool: CanvasTool, panning: boolean, spacePressed: boolean): string => {
 	if (panning) return "grabbing";
 	if (spacePressed) return "grab";
@@ -284,8 +309,13 @@ export class CanvasEngine {
 		let changed = false;
 		const nextElements = this.state.elements.map((element) => {
 			if (!this.selectedIds.has(element.id) || element.locked) return element;
+			const nextPatch: CanvasElementPatch = { ...patch };
+			if (element.type !== "text") {
+				for (const key of TEXT_ONLY_PATCH_KEYS) delete nextPatch[key];
+			}
+			if (Object.keys(nextPatch).length === 0) return element;
 			changed = true;
-			return { ...element, ...patch };
+			return { ...element, ...nextPatch };
 		});
 		if (!changed) return;
 		this.commitElements(nextElements);
@@ -593,8 +623,7 @@ export class CanvasEngine {
 				) {
 					return elementId;
 				}
-				const lines = text.split("\n");
-				const maxChars = lines.reduce((acc, line) => Math.max(acc, line.length), 1);
+				const bounds = estimateTextBounds(text, fontSize, existing.bold === true);
 				const nextElements = this.state.elements.map((element) =>
 					element.id === elementId
 						? {
@@ -602,8 +631,7 @@ export class CanvasEngine {
 								text,
 								fontSize,
 								stroke: color,
-								width: Math.max(40, maxChars * fontSize * 0.62),
-								height: Math.max(24, fontSize * 1.35 * lines.length),
+								...bounds,
 							}
 						: element,
 				);
@@ -614,15 +642,13 @@ export class CanvasEngine {
 
 		if (!text.trim()) return null;
 		if (this.state.elements.length >= CANVAS_MAX_ELEMENTS) return null;
-		const lines = text.split("\n");
-		const maxChars = lines.reduce((acc, line) => Math.max(acc, line.length), 1);
+		const bounds = estimateTextBounds(text, fontSize, this.style.bold);
 		const newElement: CanvasElement = {
 			id: createElementId(),
 			type: "text",
 			x: worldX,
 			y: worldY,
-			width: Math.max(40, maxChars * fontSize * 0.62),
-			height: Math.max(24, fontSize * 1.35 * lines.length),
+			...bounds,
 			rotation: 0,
 			stroke: color,
 			fill: "transparent",
@@ -634,6 +660,10 @@ export class CanvasEngine {
 			seed: createSeed(),
 			text,
 			fontSize,
+			...(this.style.bold ? { bold: true } : {}),
+			...(this.style.italic ? { italic: true } : {}),
+			...(this.style.underline ? { underline: true } : {}),
+			...(this.style.strike ? { strike: true } : {}),
 		};
 		this.applyElements([...this.state.elements, newElement], recordHistory);
 		return newElement.id;
@@ -846,6 +876,8 @@ export class CanvasEngine {
 							text: element.text ?? "",
 							fontSize: element.fontSize ?? 22,
 							fill: element.stroke,
+							fontStyle: textFontStyle(element),
+							textDecoration: textDecoration(element),
 							padding: 4,
 							scaleX: 1,
 							scaleY: 1,
@@ -1013,6 +1045,10 @@ export class CanvasEngine {
 				initialText: element.text ?? "",
 				fontSize: element.fontSize ?? 22,
 				color: element.stroke,
+				bold: element.bold === true,
+				italic: element.italic === true,
+				underline: element.underline === true,
+				strike: element.strike === true,
 				zoom: this.camera.zoom,
 			});
 		});
@@ -1234,6 +1270,10 @@ export class CanvasEngine {
 				initialText: existing.text ?? "",
 				fontSize: existing.fontSize ?? 22,
 				color: existing.stroke,
+				bold: existing.bold === true,
+				italic: existing.italic === true,
+				underline: existing.underline === true,
+				strike: existing.strike === true,
 				zoom: this.camera.zoom,
 			});
 			return;
@@ -1248,6 +1288,10 @@ export class CanvasEngine {
 			initialText: "",
 			fontSize: this.style.fontSize,
 			color: this.style.stroke,
+			bold: this.style.bold,
+			italic: this.style.italic,
+			underline: this.style.underline,
+			strike: this.style.strike,
 			zoom: this.camera.zoom,
 		});
 	}

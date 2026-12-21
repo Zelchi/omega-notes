@@ -28,19 +28,24 @@ import {
 	DEFAULT_CANVAS_TOOL_STYLE,
 	type CanvasCamera,
 	type CanvasTextEditRequest,
+	type CanvasTextFormat,
 	type CanvasTool,
 	type CanvasToolStyle,
 } from "../../model/canvas-types";
 import CanvasMediaNode from "./canvas-media-node";
 import ColorMenu from "./color-menu";
 import {
+	BoldIcon,
 	GridIcon,
+	ItalicIcon,
 	MoveDownIcon,
 	MoveUpIcon,
 	RedoIcon,
 	RoughStyleIcon,
+	StrikeIcon,
 	StrokeWidthIcon,
 	ToolIcon,
+	UnderlineIcon,
 	UndoIcon,
 } from "./icons";
 import { styles } from "./style.css.ts";
@@ -74,6 +79,20 @@ const TOOLS: readonly { id: CanvasTool; labelKey: TranslationKey; key: string }[
 type ContextMenuState = { x: number; y: number; targetIds: string[] };
 
 const STROKE_WIDTHS = [2, 4, 7] as const;
+
+const TEXT_FORMATS: readonly { format: CanvasTextFormat; labelKey: TranslationKey; shortcut?: string }[] = [
+	{ format: "bold", labelKey: "bold", shortcut: "Ctrl+B" },
+	{ format: "italic", labelKey: "italic", shortcut: "Ctrl+I" },
+	{ format: "underline", labelKey: "underline", shortcut: "Ctrl+U" },
+	{ format: "strike", labelKey: "strikethrough" },
+];
+
+const textFormatIcons = {
+	bold: BoldIcon,
+	italic: ItalicIcon,
+	underline: UnderlineIcon,
+	strike: StrikeIcon,
+} as const;
 
 const createSeed = (): number => Math.floor(Math.random() * 2147483640) + 1;
 
@@ -138,6 +157,17 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	const mediaElements = createMemo(() =>
 		props.document.elements.filter((element) => element.type === "image" || element.type === "audio" || element.type === "video"),
 	);
+	const selectedTextElements = createMemo(() => {
+		const ids = new Set(selectedIds());
+		return props.document.elements.filter((element) => element.type === "text" && ids.has(element.id));
+	});
+	const textControlsActive = () => editable() && (activeTool() === "text" || selectedTextElements().length > 0);
+	const textFormatActive = (format: CanvasTextFormat) => {
+		if (!editable()) return false;
+		const texts = selectedTextElements();
+		if (texts.length > 0) return texts.every((element) => element[format] === true);
+		return styleState()[format];
+	};
 	const mediaInteractive = () => (!editable() || activeTool() === "select") && !marqueeActive();
 	const showMediaActions = (id: string) => {
 		const ids = selectedIds();
@@ -212,6 +242,20 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		setStyleState(next);
 		engine?.setStyle(next);
 		if (selectedIds().length > 0) engine?.patchSelectedElements(patch);
+	};
+
+	const toggleTextFormat = (format: CanvasTextFormat) => {
+		if (!editable() || !textControlsActive()) return;
+		const next = !textFormatActive(format);
+		const patch: Partial<CanvasToolStyle> = {};
+		patch[format] = next;
+		updateStyle(patch);
+		const current = textEdit();
+		if (current) {
+			const request: CanvasTextEditRequest = { ...current };
+			request[format] = next;
+			setTextEdit(request);
+		}
 	};
 
 	const updateTextDraft = (value: string) => {
@@ -759,6 +803,32 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 							disabled={!styleControlsActive()}
 							onChange={(color) => updateStyle({ fill: color })}
 						/>
+						<div
+							class={cx(styles.textFormatGroup, textControlsActive() && styles.textFormatGroupOpen)}
+							aria-hidden={!textControlsActive() || undefined}
+							inert={!textControlsActive()}
+						>
+							<span class={styles.divider} aria-hidden="true" />
+							<For each={TEXT_FORMATS}>
+								{(item) => {
+									const label = () => props.t(item.labelKey);
+									const FormatIcon = textFormatIcons[item.format];
+									return (
+										<Button
+											type="button"
+											class={cx(styles.button, textFormatActive(item.format) && styles.activeButton)}
+											disabled={!styleControlsActive()}
+											aria-label={label()}
+											aria-pressed={textFormatActive(item.format)}
+											title={item.shortcut ? `${label()} (${item.shortcut})` : label()}
+											onClick={() => toggleTextFormat(item.format)}
+										>
+											<FormatIcon />
+										</Button>
+									);
+								}}
+							</For>
+						</div>
 					</div>
 				</div>
 				</Show>
@@ -811,6 +881,12 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 								top: `${request().screenY}px`,
 								"caret-color": request().color,
 								"font-size": `${Math.max(10, request().fontSize * request().zoom)}px`,
+								"font-weight": request().bold ? 700 : 400,
+								"font-style": request().italic ? "italic" : "normal",
+								"text-decoration": [
+									request().underline ? "underline" : "",
+									request().strike ? "line-through" : "",
+								].filter(Boolean).join(" ") || "none",
 								padding: `${4 * request().zoom}px`,
 							}}
 							onPointerDown={(event) => event.stopPropagation()}
@@ -818,6 +894,16 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 							onInput={(event) => updateTextDraft(event.currentTarget.value)}
 							onBlur={commitTextEditor}
 							onKeyDown={(event) => {
+								if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+									const key = event.key.toLowerCase();
+									const format = key === "b" ? "bold" : key === "i" ? "italic" : key === "u" ? "underline" : null;
+									if (format) {
+										event.preventDefault();
+										event.stopPropagation();
+										toggleTextFormat(format);
+										return;
+									}
+								}
 								if (event.key === "Escape") {
 									event.preventDefault();
 									event.stopPropagation();
