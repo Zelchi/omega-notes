@@ -11,6 +11,7 @@ import Konva from "konva/lib/Core";
 import { Rect } from "konva/lib/shapes/Rect";
 import { Text as KonvaText } from "konva/lib/shapes/Text";
 import { Transformer } from "konva/lib/shapes/Transformer";
+import { Group } from "konva/lib/Group";
 import { CanvasHistory } from "./canvas-history";
 import {
 	renderCanvasElementHit,
@@ -61,7 +62,7 @@ export class CanvasEngine {
 	private resizeObserver: ResizeObserver;
 
 	private state: CanvasNoteDocument = createEmptyCanvasDocument();
-	private tool: CanvasTool = "freedraw";
+	private tool: CanvasTool = "select";
 	private style: CanvasToolStyle = { ...DEFAULT_CANVAS_TOOL_STYLE };
 	private camera: CanvasCamera = { x: 0, y: 0, zoom: 1 };
 	private active = false;
@@ -70,7 +71,7 @@ export class CanvasEngine {
 
 	private history = new CanvasHistory();
 	private elementMap = new Map<string, CanvasElement>();
-	private nodeMap = new Map<string, Konva.Shape | KonvaText>();
+	private nodeMap = new Map<string, Konva.Shape | KonvaText | Group>();
 	private selectedIds = new Set<string>();
 
 	private draftElement: CanvasElement | null = null;
@@ -84,6 +85,7 @@ export class CanvasEngine {
 	private rightPanStart: CanvasPoint | null = null;
 	private rightPanMoved = false;
 	private rightPanSawContextMenu = false;
+	private activePanButton: 1 | 2 | null = null;
 	private suppressContextMenu = false;
 	private suppressContextMenuTimer: number | undefined;
 	private eventRoot: HTMLElement | null = null;
@@ -91,6 +93,7 @@ export class CanvasEngine {
 	private previewMediaId: string | null = null;
 	private previewBaseElements: CanvasElement[] | null = null;
 	private previewAttachedIds = new Set<string>();
+	private editingTextId: string | null = null;
 	private isErasing = false;
 	private eraseLastPointer: CanvasPoint | null = null;
 	private pendingEraseIds = new Set<string>();
@@ -312,7 +315,10 @@ export class CanvasEngine {
 
 	deleteSelected(): void {
 		if (!this.canEdit || this.selectedIds.size === 0) return;
-		const removable = new Set([...this.selectedIds].filter((id) => !this.elementMap.get(id)?.locked));
+		const removable = new Set([...this.selectedIds].filter((id) => {
+			const element = this.elementMap.get(id);
+			return Boolean(element && !element.locked);
+		}));
 		if (removable.size === 0) return;
 		const remaining = this.state.elements.filter((element) => !removable.has(element.id));
 		for (const id of removable) this.selectedIds.delete(id);
@@ -429,13 +435,12 @@ export class CanvasEngine {
 			x: clientX - bounds.left,
 			y: clientY - bounds.top,
 		});
-		const id = hit?.id();
-		return id && this.elementMap.has(id) ? id : null;
+		return this.elementIdFromNode(hit);
 	}
 
 	previewElementTransform(
 		id: string,
-		target: { x: number; y: number; width: number; height: number },
+		target: { x: number; y: number; width: number; height: number; rotation: number },
 	): void {
 		if (!this.canEdit) return;
 		if (this.previewMediaId !== id || !this.previewBaseElements) {
@@ -466,18 +471,29 @@ export class CanvasEngine {
 		const scaleX = media.width !== 0 ? target.width / media.width : 1;
 		const scaleY = media.height !== 0 ? target.height / media.height : 1;
 		const proportionalScale = Math.min(Math.abs(scaleX), Math.abs(scaleY));
+		const mediaRotation = media.rotation ?? 0;
+		const rotationDelta = target.rotation - mediaRotation;
+		const rad = rotationDelta * Math.PI / 180;
+		const cos = Math.cos(rad), sin = Math.sin(rad);
+		const baseCenterX = media.x + media.width / 2;
+		const baseCenterY = media.y + media.height / 2;
+		const targetCenterX = target.x + target.width / 2;
+		const targetCenterY = target.y + target.height / 2;
 		const round = (value: number) => Math.round(value * 10) / 10;
 		const nextElements = base.map((element) => {
 			if (element.id === id) {
-				return { ...element, x: target.x, y: target.y, width: target.width, height: target.height };
+				return { ...element, x: target.x, y: target.y, width: target.width, height: target.height, rotation: target.rotation };
 			}
 			if (!this.previewAttachedIds.has(element.id)) return element;
+			const relativeX = (element.x - baseCenterX) * scaleX;
+			const relativeY = (element.y - baseCenterY) * scaleY;
 			const next: CanvasElement = {
 				...element,
-				x: round(target.x + (element.x - media.x) * scaleX),
-				y: round(target.y + (element.y - media.y) * scaleY),
+				x: round(targetCenterX + relativeX * cos - relativeY * sin),
+				y: round(targetCenterY + relativeX * sin + relativeY * cos),
 				width: round(element.width * scaleX),
 				height: round(element.height * scaleY),
+				rotation: round((element.rotation ?? 0) + rotationDelta),
 				strokeWidth: clamp(round(element.strokeWidth * proportionalScale), 1, 32),
 			};
 			if (element.points) {
@@ -638,6 +654,9 @@ export class CanvasEngine {
 		window.removeEventListener("pointermove", this.onRightPanPointerMove, true);
 		window.removeEventListener("pointerup", this.onRightPanPointerUp, true);
 		window.removeEventListener("pointercancel", this.onRightPanPointerUp, true);
+		window.removeEventListener("mousedown", this.onRightPanMouseDown, true);
+		window.removeEventListener("mousemove", this.onRightPanMouseMove, true);
+		window.removeEventListener("mouseup", this.onRightPanMouseUp, true);
 		window.removeEventListener("contextmenu", this.onContextMenuCapture, true);
 		window.clearTimeout(this.suppressContextMenuTimer);
 		const eventRoot = this.eventRoot;
@@ -713,6 +732,7 @@ export class CanvasEngine {
 		if (recordHistory) this.history.push(elements);
 		else this.history.syncExternal(elements);
 		this.syncNodes();
+		this.syncTransformer();
 		this.emitHistoryStatus();
 		this.callbacks.onStateChange?.(this.state);
 	}
@@ -731,6 +751,12 @@ export class CanvasEngine {
 		this.callbacks.onSelectionChange?.([]);
 	}
 
+	setEditingTextId(id: string | null): void {
+		if (this.editingTextId === id) return;
+		this.editingTextId = id;
+		this.syncTransformer();
+	}
+
 	private pruneSelection(): void {
 		let changed = false;
 		for (const id of [...this.selectedIds]) {
@@ -744,7 +770,8 @@ export class CanvasEngine {
 	}
 
 	private syncTransformer(): void {
-		if (this.tool !== "select" || this.selectedIds.size === 0) {
+		const editing = this.editingTextId !== null && this.selectedIds.has(this.editingTextId);
+		if ((this.tool !== "select" && !editing) || this.selectedIds.size === 0) {
 			this.transformer.nodes([]);
 			this.overlayLayer.batchDraw();
 			return;
@@ -752,10 +779,12 @@ export class CanvasEngine {
 		const nodes: Konva.Node[] = [];
 		for (const id of this.selectedIds) {
 			if (this.elementMap.get(id)?.locked) continue;
+			if (this.tool !== "select" && id !== this.editingTextId) continue;
 			const node = this.nodeMap.get(id);
 			if (node) nodes.push(node);
 		}
 		this.transformer.nodes(nodes);
+		this.transformer.forceUpdate();
 		this.overlayLayer.batchDraw();
 	}
 
@@ -798,39 +827,74 @@ export class CanvasEngine {
 				const erasedFade = this.pendingEraseIds.has(element.id) ? 0.35 : 1;
 
 				if (element.type === "text") {
-					if (existing && existing instanceof KonvaText) {
-						existing.setAttrs({
+					const configureText = (group: Group) => {
+						const background = group.findOne<Rect>(".text-background");
+						const textNode = group.findOne<KonvaText>(".text-glyph");
+						if (!background || !textNode) return;
+						group.setAttrs({
 							x: element.x,
 							y: element.y,
-							text: element.text ?? "",
-							fontSize: element.fontSize ?? 22,
-							fill: element.stroke,
 							rotation: element.rotation,
 							opacity: (element.opacity / 100) * erasedFade,
 							scaleX: 1,
 							scaleY: 1,
 							draggable: elementDraggable,
 						});
-						existing.zIndex(index);
+						textNode.setAttrs({
+							x: 0,
+							y: 0,
+							text: element.text ?? "",
+							fontSize: element.fontSize ?? 22,
+							fill: element.stroke,
+							padding: 4,
+							scaleX: 1,
+							scaleY: 1,
+						});
+						const hasBackground = element.fill !== "transparent";
+						background.setAttrs({
+							x: 0,
+							y: 0,
+							width: Math.max(1, textNode.getWidth()),
+							height: Math.max(1, textNode.getHeight()),
+							fill: hasBackground ? element.fill : undefined,
+							visible: hasBackground,
+							listening: hasBackground,
+						});
+						group.zIndex(index);
+					};
+					if (existing instanceof Group) {
+						configureText(existing);
 					} else {
 						existing?.destroy();
-						const textNode = new KonvaText({
+						const group = new Group({
 							id: element.id,
-							x: element.x,
-							y: element.y,
+						});
+						const background = new Rect({
+							name: "text-background",
+							x: 0,
+							y: 0,
+							width: 0,
+							height: 0,
+							listening: false,
+						});
+						const textNode = new KonvaText({
+							name: "text-glyph",
+							x: 0,
+							y: 0,
 							text: element.text ?? "",
 							fontSize: element.fontSize ?? 22,
 							fontFamily: "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
 							fill: element.stroke,
-							rotation: element.rotation,
-							opacity: (element.opacity / 100) * erasedFade,
 							padding: 4,
-							draggable: elementDraggable,
+							scaleX: 1,
+							scaleY: 1,
 						});
-						this.attachNodeEvents(textNode, element.id);
-						this.sceneLayer.add(textNode);
-						textNode.zIndex(index);
-						this.nodeMap.set(element.id, textNode);
+						group.add(background, textNode);
+						configureText(group);
+						this.attachNodeEvents(group, element.id);
+						this.sceneLayer.add(group);
+						group.zIndex(index);
+						this.nodeMap.set(element.id, group);
 					}
 					continue;
 				}
@@ -838,7 +902,7 @@ export class CanvasEngine {
 				const hitStrokeWidth = Math.max(18, element.strokeWidth + 14);
 				const shapeFill = element.fill !== "transparent" ? element.fill : undefined;
 
-				if (existing && !(existing instanceof KonvaText)) {
+				if (existing && !(existing instanceof KonvaText) && !(existing instanceof Group)) {
 					existing.setAttrs({
 						x: element.x,
 						y: element.y,
@@ -895,6 +959,16 @@ export class CanvasEngine {
 			finishBatch();
 		}
 		this.sceneLayer.batchDraw();
+	}
+
+	private elementIdFromNode(node: Konva.Node | null | undefined): string | null {
+		let current: Konva.Node | null = node ?? null;
+		while (current) {
+			const id = current.id();
+			if (id && this.elementMap.has(id)) return id;
+			current = current.getParent();
+		}
+		return null;
 	}
 
 	private attachNodeEvents(node: Konva.Node, id: string): void {
@@ -1147,7 +1221,7 @@ export class CanvasEngine {
 
 	private openTextAtScreenPoint(screenX: number, screenY: number): void {
 		const hit = this.stage.getIntersection({ x: screenX, y: screenY });
-		const hitId = hit?.id();
+		const hitId = this.elementIdFromNode(hit);
 		const existing = hitId ? this.elementMap.get(hitId) : undefined;
 		if (existing?.type === "text") {
 			const [sx, sy] = this.worldToScreen(existing.x, existing.y);
@@ -1194,7 +1268,7 @@ export class CanvasEngine {
 	}
 
 	private canForwardStageEvent(event: Event): boolean {
-		if (!this.active || this.destroyed) return false;
+		if (!this.active || this.destroyed || this.rightPanPointerId !== null) return false;
 		const target = event.target;
 		if (!(target instanceof Node)) return false;
 		if (target === this.stage.content || this.stage.content.contains(target)) return false;
@@ -1237,6 +1311,12 @@ export class CanvasEngine {
 		});
 		this.stage.content.dispatchEvent(forwarded);
 		if (forwarded.defaultPrevented) event.preventDefault();
+		const cursor = this.stage.content.style.cursor;
+		const surface = this.container.parentElement;
+		if (surface) {
+			if (cursor) surface.style.cursor = cursor;
+			else this.updateCursor();
+		}
 		if (event.type === "mouseup") this.forwardingMouse = false;
 	};
 
@@ -1306,37 +1386,49 @@ export class CanvasEngine {
 		window.addEventListener("pointermove", this.onRightPanPointerMove, true);
 		window.addEventListener("pointerup", this.onRightPanPointerUp, true);
 		window.addEventListener("pointercancel", this.onRightPanPointerUp, true);
+		window.addEventListener("mousedown", this.onRightPanMouseDown, true);
+		window.addEventListener("mousemove", this.onRightPanMouseMove, true);
+		window.addEventListener("mouseup", this.onRightPanMouseUp, true);
 		window.addEventListener("contextmenu", this.onContextMenuCapture, true);
 	}
 
-	private onRightPanPointerDown = (event: PointerEvent): void => {
-		if (event.button !== 2 || !this.active || this.rightPanPointerId !== null) return;
+	private canStartRightPan(target: EventTarget | null): target is HTMLElement {
 		const root = this.container.parentElement;
-		const target = event.target as HTMLElement | null;
-		if (!root || !target || !root.contains(target)) return;
-		if (target.closest("input, textarea, select, [contenteditable='true']")) return;
+		if (!root || !(target instanceof HTMLElement) || !root.contains(target)) return false;
+		return !target.closest("input, textarea, select, [contenteditable='true']");
+	}
+
+	private startRightPan(pointerId: number, clientX: number, clientY: number, event: Event, button: 1 | 2): void {
+		if (!this.active || this.rightPanPointerId !== null) return;
+		if (!this.canStartRightPan(event.target)) return;
 		event.preventDefault();
 		event.stopPropagation();
-		this.rightPanPointerId = event.pointerId;
-		this.rightPanLast = [event.clientX, event.clientY];
-		this.rightPanStart = [event.clientX, event.clientY];
+		this.rightPanPointerId = pointerId;
+		this.activePanButton = button;
+		this.rightPanLast = [clientX, clientY];
+		this.rightPanStart = [clientX, clientY];
 		this.rightPanMoved = false;
 		this.rightPanSawContextMenu = false;
 		this.suppressContextMenu = false;
 		window.clearTimeout(this.suppressContextMenuTimer);
+		if (pointerId >= 0) {
+			try {
+				this.eventRoot?.setPointerCapture(pointerId);
+			} catch {
+				// Pointer capture is optional; window listeners still receive the drag.
+			}
+		}
 		this.updateCursor();
-	};
+	}
 
-	private onRightPanPointerMove = (event: PointerEvent): void => {
-		if (event.pointerId !== this.rightPanPointerId || !this.rightPanLast || !this.rightPanStart) return;
-		event.preventDefault();
-		event.stopPropagation();
-		const dx = event.clientX - this.rightPanLast[0];
-		const dy = event.clientY - this.rightPanLast[1];
-		this.rightPanLast = [event.clientX, event.clientY];
+	private moveRightPan(clientX: number, clientY: number): void {
+		if (!this.rightPanLast || !this.rightPanStart) return;
+		const dx = clientX - this.rightPanLast[0];
+		const dy = clientY - this.rightPanLast[1];
+		this.rightPanLast = [clientX, clientY];
 		if (
 			!this.rightPanMoved &&
-			Math.hypot(event.clientX - this.rightPanStart[0], event.clientY - this.rightPanStart[1]) >= 3
+			Math.hypot(clientX - this.rightPanStart[0], clientY - this.rightPanStart[1]) >= 3
 		) {
 			this.rightPanMoved = true;
 		}
@@ -1348,19 +1440,27 @@ export class CanvasEngine {
 		};
 		this.applyCamera();
 		this.callbacks.onCameraChange?.({ ...this.camera });
-	};
+	}
 
-	private onRightPanPointerUp = (event: PointerEvent): void => {
-		if (event.pointerId !== this.rightPanPointerId) return;
-		event.stopPropagation();
+	private finishRightPan(clientX: number, clientY: number): void {
+		const pointerId = this.rightPanPointerId;
+		const button = this.activePanButton;
 		const moved = this.rightPanMoved;
-		const openContextMenu = !moved && this.rightPanSawContextMenu;
+		const openContextMenu = button === 2 && !moved && this.rightPanSawContextMenu;
 		this.rightPanPointerId = null;
+		this.activePanButton = null;
 		this.rightPanLast = null;
 		this.rightPanStart = null;
 		this.rightPanMoved = false;
 		this.rightPanSawContextMenu = false;
-		if (moved) {
+		if (pointerId !== null && pointerId >= 0) {
+			try {
+				if (this.eventRoot?.hasPointerCapture(pointerId)) this.eventRoot.releasePointerCapture(pointerId);
+			} catch {
+				// Ignore unavailable pointer capture cleanup.
+			}
+		}
+		if (button === 2 && moved) {
 			this.suppressContextMenu = true;
 			window.clearTimeout(this.suppressContextMenuTimer);
 			this.suppressContextMenuTimer = window.setTimeout(() => {
@@ -1369,18 +1469,60 @@ export class CanvasEngine {
 		}
 		this.updateCursor();
 		if (!openContextMenu) return;
-		const target = document.elementFromPoint(event.clientX, event.clientY);
+		const target = document.elementFromPoint(clientX, clientY);
 		target?.dispatchEvent(new MouseEvent("contextmenu", {
 			bubbles: true,
 			cancelable: true,
-			clientX: event.clientX,
-			clientY: event.clientY,
+			clientX,
+			clientY,
 			button: 2,
 		}));
+	}
+
+	private onRightPanPointerDown = (event: PointerEvent): void => {
+		const button = event.button === 2 || (event.buttons & 2) !== 0
+			? 2
+			: event.button === 1 || (event.buttons & 4) !== 0 ? 1 : null;
+		if (button === null) return;
+		this.startRightPan(event.pointerId, event.clientX, event.clientY, event, button);
+	};
+
+	private onRightPanPointerMove = (event: PointerEvent): void => {
+		if (this.rightPanPointerId === null || this.rightPanPointerId < 0 || event.pointerId !== this.rightPanPointerId) return;
+		event.preventDefault();
+		event.stopPropagation();
+		this.moveRightPan(event.clientX, event.clientY);
+	};
+
+	private onRightPanPointerUp = (event: PointerEvent): void => {
+		if (this.rightPanPointerId === null || this.rightPanPointerId < 0 || event.pointerId !== this.rightPanPointerId) return;
+		event.stopPropagation();
+		this.finishRightPan(event.clientX, event.clientY);
+	};
+
+	private onRightPanMouseDown = (event: MouseEvent): void => {
+		const button = event.button === 2 || (event.buttons & 2) !== 0
+			? 2
+			: event.button === 1 || (event.buttons & 4) !== 0 ? 1 : null;
+		if (button === null) return;
+		this.startRightPan(-1, event.clientX, event.clientY, event, button);
+	};
+
+	private onRightPanMouseMove = (event: MouseEvent): void => {
+		if (this.rightPanPointerId !== -1) return;
+		event.preventDefault();
+		event.stopPropagation();
+		this.moveRightPan(event.clientX, event.clientY);
+	};
+
+	private onRightPanMouseUp = (event: MouseEvent): void => {
+		if (this.rightPanPointerId !== -1) return;
+		event.stopPropagation();
+		this.finishRightPan(event.clientX, event.clientY);
 	};
 
 	private onContextMenuCapture = (event: MouseEvent): void => {
-		if (this.rightPanPointerId !== null) {
+		if (this.rightPanPointerId !== null && this.activePanButton === 2) {
 			this.rightPanSawContextMenu = true;
 			event.preventDefault();
 			event.stopPropagation();
@@ -1397,6 +1539,7 @@ export class CanvasEngine {
 		this.spacePressed = false;
 		this.isPanning = false;
 		this.rightPanPointerId = null;
+		this.activePanButton = null;
 		this.rightPanLast = null;
 		this.rightPanStart = null;
 		this.rightPanMoved = false;
@@ -1496,8 +1639,8 @@ export class CanvasEngine {
 			const sampleX = previous[0] + (screenX - previous[0]) * t;
 			const sampleY = previous[1] + (screenY - previous[1]) * t;
 			const hit = this.stage.getIntersection({ x: sampleX, y: sampleY });
-			const hitId = hit?.id();
-			if (hitId && this.elementMap.has(hitId)) this.markEraseTarget(hitId);
+			const hitId = this.elementIdFromNode(hit);
+			if (hitId) this.markEraseTarget(hitId);
 		}
 	}
 

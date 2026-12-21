@@ -111,7 +111,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	const mountedNoteId = props.noteId;
 	const mountedVaultId = props.vaultId;
 
-	const [activeTool, setActiveTool] = createSignal<CanvasTool>("freedraw");
+	const [activeTool, setActiveTool] = createSignal<CanvasTool>("select");
 	const [styleState, setStyleState] = createSignal<CanvasToolStyle>({ ...DEFAULT_CANVAS_TOOL_STYLE });
 	const [selectedIds, setSelectedIds] = createSignal<string[]>([]);
 	const [canUndo, setCanUndo] = createSignal(false);
@@ -128,7 +128,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	let contextMenuRef: HTMLDivElement | undefined;
 	let pasteErrorTimer: ReturnType<typeof setTimeout> | undefined;
 	let mediaImportErrorTimer: ReturnType<typeof setTimeout> | undefined;
-	let lastEditTool: CanvasTool = "freedraw";
+	let lastEditTool: CanvasTool = "select";
 	let suppressNextTextOpen = false;
 	let textEditRecorded = false;
 
@@ -138,7 +138,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	const mediaElements = createMemo(() =>
 		props.document.elements.filter((element) => element.type === "image" || element.type === "audio" || element.type === "video"),
 	);
-	const mediaInteractive = () => (!editable() || activeTool() === "select" || activeTool() === "eraser") && !marqueeActive();
+	const mediaInteractive = () => (!editable() || activeTool() === "select") && !marqueeActive();
 	const showMediaActions = (id: string) => {
 		const ids = selectedIds();
 		return editable() && activeTool() === "select" && !marqueeActive() && ids.length === 1 && ids[0] === id;
@@ -191,6 +191,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		if (current && engine && !disposed && props.noteId === mountedNoteId) {
 			engine.commitTextEdit(current.elementId, current.worldX, current.worldY, textDraft(), current.fontSize, current.color, !textEditRecorded);
 		}
+		engine?.setEditingTextId(null);
 		textEditRecorded = false;
 		disposed = true;
 		engine?.destroy();
@@ -228,6 +229,13 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		);
 		if (nextId !== null || current.elementId) textEditRecorded = true;
 		if (nextId !== current.elementId) setTextEdit({ ...current, elementId: nextId });
+		if (nextId) {
+			engine.setEditingTextId(nextId);
+			engine.selectElement(nextId, false);
+		} else if (current.elementId) {
+			engine.setEditingTextId(null);
+			engine.clearSelection();
+		}
 	};
 
 	const commitTextEditor = () => {
@@ -244,6 +252,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 			current.color,
 			!textEditRecorded,
 		);
+		engine?.setEditingTextId(null);
 		textEditRecorded = false;
 	};
 
@@ -398,6 +407,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 
 	const openContextMenu = (elementId: string, clientX: number, clientY: number) => {
 		if (!editable() || !engine) return;
+		if (activeTool() !== "select") selectTool("select");
 		if (!engine.getSelectedIds().includes(elementId)) engine.selectElement(elementId, false);
 		const x = Math.min(Math.max(8, clientX), Math.max(8, window.innerWidth - 204));
 		const y = Math.min(Math.max(8, clientY), Math.max(8, window.innerHeight - 164));
@@ -492,6 +502,13 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 					screenX: Math.min(Math.max(4, request.screenX), maxLeft),
 					screenY: Math.min(Math.max(4, request.screenY), maxTop),
 				});
+				if (request.elementId) {
+					engine?.setEditingTextId(request.elementId);
+					engine?.selectElement(request.elementId, false);
+				} else {
+					engine?.setEditingTextId(null);
+					engine?.clearSelection();
+				}
 				requestAnimationFrame(() => {
 					if (!textareaRef) return;
 					textareaRef.focus();
@@ -776,7 +793,6 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 								onVolumeChange={(id, volume) => engine?.updateElements(new Map([[id, { volume }]]), false)}
 								onVideoAspect={handleVideoAspect}
 								hasShapeAtPoint={(clientX, clientY) => Boolean(engine?.hitElementAtClientPoint(clientX, clientY))}
-								onConfirm={() => engine?.clearSelection()}
 								onDelete={(id) => engine?.removeElement(id)}
 							/>
 						)}
@@ -789,13 +805,13 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 							ref={textareaRef}
 							class={styles.textArea}
 							value={textDraft()}
-							placeholder={props.t("canvasTextPlaceholder")}
 							spellcheck={false}
 							style={{
 								left: `${request().screenX}px`,
 								top: `${request().screenY}px`,
-								color: request().color,
+								"caret-color": request().color,
 								"font-size": `${Math.max(10, request().fontSize * request().zoom)}px`,
+								padding: `${4 * request().zoom}px`,
 							}}
 							onPointerDown={(event) => event.stopPropagation()}
 							onMouseDown={(event) => event.stopPropagation()}
@@ -806,6 +822,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 									event.preventDefault();
 									event.stopPropagation();
 									textEditRecorded = false;
+									engine?.setEditingTextId(null);
 									setTextEdit(null);
 								} else if (event.key === "Enter" && (event.ctrlKey || event.metaKey || !event.shiftKey)) {
 									event.preventDefault();
