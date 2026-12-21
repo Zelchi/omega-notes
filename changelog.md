@@ -1,5 +1,16 @@
 # Histórico de atualizações
 
+## v0.8.5
+
+### Notas Canvas
+
+- Texto é criado e salvo desde o primeiro caractere, sem precisar confirmar com Enter.
+- Clicar fora do texto confirma apenas o texto aberto, sem abrir outra caixa de texto no mesmo clique.
+- Desenhos agora podem ser feitos por cima de imagens e outras mídias.
+- Desenhos sobre uma imagem acompanham o movimento e o redimensionamento dela, incluindo posição, tamanho, pontos do traço, espessura e fonte.
+- A roda do mouse continua funcionando com imagem selecionada, inclusive sobre os controles da mídia.
+- Barra superior responsiva: lados espelhados em telas grandes, Search preenchendo o espaço central e layout em duas linhas preenchendo toda a largura.
+
 ## v0.8.4
 
 ### Notas Canvas
