@@ -1,6 +1,6 @@
 import { toolbarStyles } from "@/shared/ui/toolbar/style.css";
 import { windowLayout } from "@/shared/ui/window-layout";
-import { style } from "@vanilla-extract/css";
+import { globalStyle, style } from "@vanilla-extract/css";
 
 const activeButton = style({
 	color: "var(--ink)",
@@ -195,13 +195,16 @@ export const styles = {
 	stageHost: style({
 		position: "absolute",
 		inset: 0,
+		zIndex: 2,
 		width: "100%",
 		height: "100%",
 		touchAction: "none",
+		pointerEvents: "none",
 	}),
 	mediaLayer: style({
 		position: "absolute",
 		inset: 0,
+		zIndex: 1,
 		transformOrigin: "0 0",
 		pointerEvents: "none",
 	}),
@@ -360,3 +363,5 @@ export const styles = {
 		},
 	}),
 };
+
+globalStyle(`${styles.stageHost} *`, { pointerEvents: "none" });

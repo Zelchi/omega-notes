@@ -35,8 +35,11 @@ type Props = {
 	onSelect: (id: string, additive: boolean) => void;
 	onContextMenu: (id: string, clientX: number, clientY: number) => void;
 	onTransform: (id: string, patch: Partial<CanvasElement>) => void;
+	onTransformPreview: (id: string, target: { x: number; y: number; width: number; height: number }) => void;
+	onTransformEnd: () => void;
 	onVolumeChange: (id: string, volume: number) => void;
 	onVideoAspect: (id: string, aspect: number) => void;
+	hasShapeAtPoint: (clientX: number, clientY: number) => boolean;
 	onConfirm: () => void;
 	onDelete: (id: string) => void;
 };
@@ -136,29 +139,30 @@ const CanvasMediaNode: Component<Props> = (props) => {
 		if (!interaction || interaction.pointerId !== event.pointerId) return;
 		const dx = (event.clientX - interaction.startX) / Math.max(0.01, props.zoom);
 		const dy = (event.clientY - interaction.startY) / Math.max(0.01, props.zoom);
-		if (interaction.kind === "move") {
-			setPreview({
+		const next = (() => {
+			if (interaction.kind === "move") {
+				return {
+					...interaction.initial,
+					x: interaction.initial.x + dx,
+					y: interaction.initial.y + dy,
+				};
+			}
+			if (props.element.type === "audio") {
+				return {
+					...interaction.initial,
+					width: Math.max(180, interaction.initial.width + dx),
+				};
+			}
+			const aspect = interaction.aspect || 1;
+			const width = Math.max(40, interaction.initial.width + dx);
+			return {
 				...interaction.initial,
-				x: interaction.initial.x + dx,
-				y: interaction.initial.y + dy,
-			});
-			return;
-		}
-		const element = props.element;
-		if (element.type === "audio") {
-			setPreview({
-				...interaction.initial,
-				width: Math.max(180, interaction.initial.width + dx),
-			});
-			return;
-		}
-		const aspect = interaction.aspect || 1;
-		const width = Math.max(40, interaction.initial.width + dx);
-		setPreview({
-			...interaction.initial,
-			width,
-			height: width / aspect,
-		});
+				width,
+				height: width / aspect,
+			};
+		})();
+		setPreview(next);
+		props.onTransformPreview(props.element.id, next);
 	};
 
 	const finishInteraction = (event: PointerEvent) => {
@@ -181,8 +185,10 @@ const CanvasMediaNode: Component<Props> = (props) => {
 		if (Math.abs(current.height - element.height) > 0.01) patch.height = Math.round(current.height * 10) / 10;
 		if (Object.keys(patch).length) {
 			props.onTransform(element.id, patch);
+			props.onTransformEnd();
 			return;
 		}
+		props.onTransformEnd();
 		if (completed.kind === "move" && completed.wasSingleSelected && !completed.additive) {
 			props.onSelect(element.id, true);
 		}
@@ -198,6 +204,7 @@ const CanvasMediaNode: Component<Props> = (props) => {
 		}
 		if (props.locked || !canInteract()) return;
 		if (props.element.type === "image") {
+			if (props.hasShapeAtPoint(event.clientX, event.clientY)) return;
 			beginInteraction(event, "move");
 		}
 	};
@@ -235,6 +242,7 @@ const CanvasMediaNode: Component<Props> = (props) => {
 	return (
 		<div
 			ref={root}
+			data-omega-canvas-media={props.element.type}
 			class={styles.mediaNode}
 			classList={{
 				[styles.mediaNodeSelected]: props.selected,
