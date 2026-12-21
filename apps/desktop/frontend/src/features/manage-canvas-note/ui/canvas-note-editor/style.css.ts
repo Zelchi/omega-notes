@@ -2,6 +2,9 @@ import { toolbarStyles } from "@/shared/ui/toolbar/style.css";
 import { windowLayout } from "@/shared/ui/window-layout";
 import { globalStyle, style } from "@vanilla-extract/css";
 
+const textFormatGroupWidth = 161;
+const textFormatEase = "cubic-bezier(0.22, 1, 0.36, 1)";
+
 const activeButton = style({
 	color: "var(--ink)",
 	backgroundColor: "var(--surface-hover)",
@@ -107,6 +110,30 @@ export const styles = {
 	}]),
 	button: toolbarStyles.button,
 	activeButton,
+	textFormatGroup: style({
+		display: "flex",
+		alignItems: "center",
+		flexShrink: 0,
+		gap: 3,
+		width: 0,
+		minWidth: 0,
+		marginLeft: -3,
+		overflow: "hidden",
+		opacity: 0,
+		transform: "translateX(-6px)",
+		pointerEvents: "none",
+		transition: `width 220ms ${textFormatEase}, margin-left 220ms ${textFormatEase}, opacity 160ms ease-out, transform 220ms ${textFormatEase}`,
+		"@media": {
+			"(prefers-reduced-motion: reduce)": { transition: "none" },
+		},
+	}),
+	textFormatGroupOpen: style({
+		width: textFormatGroupWidth,
+		marginLeft: 0,
+		opacity: 1,
+		transform: "translateX(0)",
+		pointerEvents: "auto",
+	}),
 	zoomValue: style({
 		width: 44,
 		padding: "0",

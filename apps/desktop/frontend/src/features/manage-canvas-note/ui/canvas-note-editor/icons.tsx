@@ -111,6 +111,30 @@ export const RoughStyleIcon = (props: { rough: boolean }) => (
 	</svg>
 );
 
+export const BoldIcon = (props: IconProps) => (
+	<svg aria-hidden="true" width={props.size ?? 17} height={props.size ?? 17} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round">
+		<path d="M7 5h6a4 4 0 0 1 0 8H7V5Zm0 8h7a3.5 3.5 0 0 1 0 7H7v-7Z" />
+	</svg>
+);
+
+export const ItalicIcon = (props: IconProps) => (
+	<svg aria-hidden="true" width={props.size ?? 17} height={props.size ?? 17} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+		<path d="M10 5h8M6 19h8M14 5l-4 14" />
+	</svg>
+);
+
+export const UnderlineIcon = (props: IconProps) => (
+	<svg aria-hidden="true" width={props.size ?? 17} height={props.size ?? 17} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+		<path d="M7 4v7a5 5 0 0 0 10 0V4M5 20h14" />
+	</svg>
+);
+
+export const StrikeIcon = (props: IconProps) => (
+	<svg aria-hidden="true" width={props.size ?? 17} height={props.size ?? 17} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+		<path d="M17 6c-1-2-3-3-5-3-3 0-5 2-5 4 0 3 3 4 5 5M4 12h16M7 18c1 2 3 3 5 3 3 0 5-2 5-4 0-1-.4-2-1-2.5" />
+	</svg>
+);
+
 export const DeleteSelectionIcon = (props: IconProps) => (
 	<svg aria-hidden="true" width={props.size ?? 17} height={props.size ?? 17} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
 		<line x1="6" y1="6" x2="18" y2="18" />

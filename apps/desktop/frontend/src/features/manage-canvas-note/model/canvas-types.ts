@@ -11,6 +11,8 @@ export type CanvasTool =
 	| "text"
 	| "eraser";
 
+export type CanvasTextFormat = "bold" | "italic" | "underline" | "strike";
+
 export type CanvasToolStyle = {
 	stroke: string;
 	fill: string;
@@ -20,6 +22,10 @@ export type CanvasToolStyle = {
 	roughness: number;
 	opacity: number;
 	fontSize: number;
+	bold: boolean;
+	italic: boolean;
+	underline: boolean;
+	strike: boolean;
 };
 
 export type CanvasCamera = {
@@ -37,6 +43,10 @@ export type CanvasTextEditRequest = {
 	initialText: string;
 	fontSize: number;
 	color: string;
+	bold: boolean;
+	italic: boolean;
+	underline: boolean;
+	strike: boolean;
 	zoom: number;
 };
 
@@ -59,6 +69,10 @@ export const DEFAULT_CANVAS_TOOL_STYLE: CanvasToolStyle = {
 	roughness: 1.4,
 	opacity: 100,
 	fontSize: 22,
+	bold: false,
+	italic: false,
+	underline: false,
+	strike: false,
 };
 
 export const CANVAS_STROKE_PALETTE = [
@@ -95,5 +109,8 @@ export const CANVAS_BACKGROUND_PALETTE = [
 ] as const;
 
 export type CanvasElementPatch = Partial<
-	Pick<CanvasElement, "stroke" | "fill" | "strokeWidth" | "strokeStyle" | "fillStyle" | "roughness" | "opacity" | "fontSize">
+	Pick<
+		CanvasElement,
+		"stroke" | "fill" | "strokeWidth" | "strokeStyle" | "fillStyle" | "roughness" | "opacity" | "fontSize" | "bold" | "italic" | "underline" | "strike"
+	>
 >;

@@ -40,6 +40,10 @@ export type CanvasElement = {
 	pressures?: number[];
 	text?: string;
 	fontSize?: number;
+	bold?: boolean;
+	italic?: boolean;
+	underline?: boolean;
+	strike?: boolean;
 	imageId?: string;
 	audioId?: string;
 	videoId?: string;
@@ -185,6 +189,12 @@ const decodeElement = (value: unknown): CanvasElement => {
 	if (raw.fontSize !== undefined && raw.fontSize !== null) {
 		if (!isNumberInRange(raw.fontSize, 8, 128)) return fail();
 		element.fontSize = raw.fontSize;
+	}
+	for (const key of ["bold", "italic", "underline", "strike"] as const) {
+		const format = raw[key];
+		if (format === undefined || format === null) continue;
+		if (typeof format !== "boolean") return fail();
+		if (format) element[key] = true;
 	}
 	if (raw.locked !== undefined && raw.locked !== null) {
 		if (typeof raw.locked !== "boolean") return fail();
