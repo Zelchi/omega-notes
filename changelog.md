@@ -1,5 +1,15 @@
 # Histórico de atualizações
 
+## v0.8.7
+
+### Notas Canvas
+
+- Formatação de texto no Canvas com negrito, itálico, sublinhado e tachado.
+- Os estilos podem ser aplicados diretamente no texto selecionado ou definidos antes de criar um novo texto.
+- Atalhos durante a edição: Ctrl/Cmd+B para negrito, Ctrl/Cmd+I para itálico e Ctrl/Cmd+U para sublinhado.
+- A formatação é salva junto com o documento do Canvas e preservada ao redimensionar textos e imagens com desenhos vinculados.
+- A barra de ferramentas cresce e encolhe suavemente ao mostrar ou ocultar os controles de formatação de texto, respeitando a preferência de movimento reduzido.
+
 ## v0.8.6
 
 ### Notas Canvas
