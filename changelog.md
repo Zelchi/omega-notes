@@ -1,5 +1,20 @@
 # Histórico de atualizações
 
+## v0.8.6
+
+### Notas Canvas
+
+- A ferramenta padrão ao abrir uma nota Canvas agora é o cursor de seleção.
+- Texto em edição usa a caixa de seleção do Canvas, com input transparente e sem fundo/borda próprios; clicar fora confirma apenas o texto aberto.
+- Textos já posicionados podem ter a cor do texto e a cor de fundo alteradas.
+- Imagem selecionada usa a mesma caixa tracejada do texto, com 8 alças de redimensionamento e alça de rotação.
+- Desenhos sobre uma imagem acompanham movimento, redimensionamento e rotação da imagem.
+- Removida a barra inferior de ações da mídia; exclusão voltou ao menu de contexto.
+- A borracha não apaga imagens/mídias.
+- Botão direito e botão do scroll (meio) arrastam a câmera independentemente da ferramenta; a roda continua controlando o zoom.
+- Cursor do mouse acompanha as alças de redimensionamento/rotação.
+- Seletor de cor mais próximo da barra de ferramentas.
+
 ## v0.8.5
 
 ### Notas Canvas
