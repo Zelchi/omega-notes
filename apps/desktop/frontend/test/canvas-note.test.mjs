@@ -267,6 +267,7 @@ test('canvas media identities stay stable while editing and canvas editor remoun
 	assert.match(engine, /zoomByStep\(direction: 1 \| -1, screenX\?: number, screenY\?: number\)/);
 	assert.match(engine, /requestAnimationFrame\(tick\)/);
 	assert.match(engine, /prefers-reduced-motion: reduce/);
+	assert.match(engine, /if \(mouseButton === 2\) return;\s*this\.completeZoomAnimation\(\);/);
 	assert.match(canvasIndex, /engine\?\.zoomByStep\(-1\)/);
 	assert.match(canvasIndex, /engine\?\.zoomByStep\(1\)/);
 	assert.match(canvasIndex, /Math\.round\(zoom\(\) \* 10\) \* 10/);

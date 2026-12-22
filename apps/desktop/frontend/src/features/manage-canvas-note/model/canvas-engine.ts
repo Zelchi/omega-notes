@@ -1232,8 +1232,8 @@ export class CanvasEngine {
 
 			const mouseButton = "button" in event.evt ? event.evt.button : 0;
 			if (mouseButton === 2) return;
+			this.completeZoomAnimation();
 			if (mouseButton === 1 || this.spacePressed || !this.canEdit) {
-				this.completeZoomAnimation();
 				this.isPanning = true;
 				this.panLastPointer = [pointer.x, pointer.y];
 				this.updateCursor();
