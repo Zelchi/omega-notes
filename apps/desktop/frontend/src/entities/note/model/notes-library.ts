@@ -28,10 +28,30 @@ const documentSignature = (document: NoteDocument): string => JSON.stringify(doc
 
 export const useNotes = (activeVaultId: Accessor<string | undefined>, observeExternal: Accessor<boolean> = () => false) => {
 	const observerId = crypto.randomUUID();
+	const sameSummary = (a: NoteSummary | undefined, b: NoteSummary | undefined) => a === b || !!a && !!b &&
+		a.title === b.title && a.updatedAt === b.updatedAt &&
+		a.hasContent === b.hasContent && a.hasText === b.hasText &&
+		a.studyContentCharacters === b.studyContentCharacters && a.studyContentWords === b.studyContentWords && a.studyContentLines === b.studyContentLines &&
+		a.links.join("\0") === b.links.join("\0");
 	const [notes, setNotes] = createSignal<NoteSummary[]>([], { equals: false });
+	let displayedCache = new Map<string, NoteSummary>();
 	const displayedNotes = createMemo(() => {
-		const titles = createNoteDisplayTitleIndex(notes());
-		return notes().map((note) => ({ ...note, displayTitle: titles.get(note.id) }));
+		const current = notes();
+		const titles = createNoteDisplayTitleIndex(current);
+		const nextCache = new Map<string, NoteSummary>();
+		const displayed = current.map((note) => {
+			const displayTitle = titles.get(note.id);
+			const previous = displayedCache.get(note.id);
+			if (previous && previous.displayTitle === displayTitle && sameSummary(previous, note)) {
+				nextCache.set(note.id, previous);
+				return previous;
+			}
+			const next = { ...note, displayTitle };
+			nextCache.set(note.id, next);
+			return next;
+		});
+		displayedCache = nextCache;
+		return displayed;
 	});
 	const [loadedNotes, setLoadedNotes] = createSignal<Map<string, StudyNote>>(new Map());
 	const [loading, setLoading] = createSignal(true);
@@ -50,11 +70,6 @@ export const useNotes = (activeVaultId: Accessor<string | undefined>, observeExt
 	const [resolvingConflict, setResolvingConflict] = createSignal(false);
 	const [reloadRevision, setReloadRevision] = createSignal(0);
 	const sameNote = (a: StudyNote | undefined, b: StudyNote | undefined) => a === b || !!a && !!b && a.title === b.title && documentSignature(a.document) === documentSignature(b.document);
-	const sameSummary = (a: NoteSummary | undefined, b: NoteSummary | undefined) => a === b || !!a && !!b &&
-		a.title === b.title && a.updatedAt === b.updatedAt &&
-		a.hasContent === b.hasContent && a.hasText === b.hasText &&
-		a.studyContentCharacters === b.studyContentCharacters && a.studyContentWords === b.studyContentWords && a.studyContentLines === b.studyContentLines &&
-		a.links.join("\0") === b.links.join("\0");
 	const readSummaryLibrary = async (vaultId: string, external: boolean, resetObserverSnapshot = true, signal?: AbortSignal) => {
 		const summaries: NoteSummary[] = [];
 		const completion = await streamNoteSummaries(vaultId, observerId, external, resetObserverSnapshot, (batch) => summaries.push(...batch), signal ?? new AbortController().signal);
@@ -84,14 +99,16 @@ export const useNotes = (activeVaultId: Accessor<string | undefined>, observeExt
 		baselines.set(note.id, note);
 	};
 	const updateSummary = (note: NoteSummary): void => {
-		setNotes((current) => {
-			const index = current.findIndex((item) => item.id === note.id);
-			if (index < 0) return [note, ...current];
-			if (sameSummary(current[index], note)) return current;
-			const next = [...current];
-			next[index] = note;
-			return next;
-		});
+		const current = untrack(notes);
+		const index = current.findIndex((item) => item.id === note.id);
+		if (index < 0) {
+			setNotes([note, ...current]);
+			return;
+		}
+		if (sameSummary(current[index], note)) return;
+		const next = [...current];
+		next[index] = note;
+		setNotes(next);
 	};
 	const loadNote = async (id: string): Promise<StudyNote> => {
 		const cached = loadedNotes().get(id);
