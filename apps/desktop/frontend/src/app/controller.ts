@@ -427,7 +427,7 @@ export const useAppController = () => {
 				case "pomodoro-reset": if (preferences.pomodoroEnabled()) pomodoro.reset(); break;
 				case "music-play-pause": toggleTrayMusic(); break;
 				case "music-next": lofiPlayer.nextSource(); break;
-				case "update": void updates.activate(); break;
+				case "update": void updates.requestUpdate(); break;
 				case "exit": void windowControls.exit(); break;
 			}
 		}).then(unlisten => { if (active) unlistenTray = unlisten; else unlisten(); }).catch(console.error);

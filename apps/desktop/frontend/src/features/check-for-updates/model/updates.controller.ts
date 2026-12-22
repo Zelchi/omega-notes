@@ -3,6 +3,8 @@ import type { Update } from "../api/updates.repository";
 
 type Status = "idle" | "checking" | "current" | "available" | "downloading" | "installing" | "failed" | "unavailable";
 
+export const UPDATE_RECHECK_INTERVAL_MS = 30 * 60 * 1000;
+
 export const useUpdatesController = (beforeInstall: () => Promise<boolean>, canInstall: Accessor<boolean>) => {
 	const [status, setStatus] = createSignal<Status>("idle");
 	const [version, setVersion] = createSignal("");
@@ -45,61 +47,98 @@ export const useUpdatesController = (beforeInstall: () => Promise<boolean>, canI
 		}
 	};
 
-	const check = async () => {
-		if (busy || !active) return;
+	const check = async (options: { silent?: boolean } = {}): Promise<Update | null> => {
+		if (busy || !active) return null;
 		busy = true;
 		clearTimeout(noticeTimeout);
+		if (!options.silent) setStatus("checking");
 		try {
-			setStatus("checking");
 			const repository = await import("../api/updates.repository");
-			if (!active) return;
+			if (!active) return null;
 			if (!(await repository.updatesConfigured())) {
-				if (active) {
+				if (active && !options.silent) {
 					setStatus("unavailable");
 					noticeTimeout = setTimeout(() => { if (active) setStatus("idle"); }, 2_000);
 				}
-				return;
+				return null;
 			}
 			const candidate = await repository.checkForUpdates();
-			if (!active) return;
+			if (!active) return null;
 
 			update = candidate ?? undefined;
 			downloadedUpdate = undefined;
 			setVersion(candidate?.version ?? "");
 			setStatus(candidate ? "available" : "current");
+			return candidate;
 		} catch (error) {
 			console.error(error);
-			if (active) setStatus("failed");
+			if (active && !options.silent) setStatus("failed");
+			return null;
 		} finally {
 			busy = false;
 		}
 	};
 
+	const runUpdateAction = async (installAfterCheck: boolean): Promise<void> => {
+		if (busy || !active) return;
+		if (status() === "available") {
+			await install();
+			return;
+		}
+		const candidate = await check();
+		if (!installAfterCheck || !active || !candidate) return;
+		if (status() === "available") await install();
+	};
+
+	const activate = () => runUpdateAction(false);
+	const requestUpdate = () => runUpdateAction(true);
+
 	onMount(() => {
-		if (!import.meta.env.PROD) return;
+		if (!import.meta.env?.PROD) return;
+		const refresh = () => {
+			if (!active || busy) return;
+			const current = status();
+			if (current === "available" || current === "downloading" || current === "installing") return;
+			void check({ silent: true });
+		};
+		const initialCheck = () => {
+			if (status() === "idle") void check();
+		};
 		const idleWindow = window as Window & {
 			requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
 			cancelIdleCallback?: (handle: number) => void;
 		};
 		if (idleWindow.requestIdleCallback) {
-			const handle = idleWindow.requestIdleCallback(() => void check(), { timeout: 4_000 });
+			const handle = idleWindow.requestIdleCallback(initialCheck, { timeout: 4_000 });
 			onCleanup(() => idleWindow.cancelIdleCallback?.(handle));
 		} else {
-			const timer = setTimeout(() => void check(), 1_200);
+			const timer = setTimeout(initialCheck, 1_200);
 			onCleanup(() => clearTimeout(timer));
 		}
+		const interval = setInterval(refresh, UPDATE_RECHECK_INTERVAL_MS);
+		const onFocus = () => refresh();
+		const onVisibilityChange = () => {
+			if (document.visibilityState === "visible") refresh();
+		};
+		window.addEventListener("focus", onFocus);
+		document.addEventListener("visibilitychange", onVisibilityChange);
+		onCleanup(() => {
+			clearInterval(interval);
+			window.removeEventListener("focus", onFocus);
+			document.removeEventListener("visibilitychange", onVisibilityChange);
+		});
 	});
 	onCleanup(() => {
 		active = false;
 		clearTimeout(noticeTimeout);
-
 	});
 
 	return {
 		status, version, progress,
 		installing: () => status() === "installing",
 		busy: () => ["checking", "downloading", "installing"].includes(status()),
-		activate: () => status() === "available" ? install() : check(),
+		activate,
+		requestUpdate,
 	};
 };
 
