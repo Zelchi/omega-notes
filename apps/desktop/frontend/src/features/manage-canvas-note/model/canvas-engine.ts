@@ -156,6 +156,8 @@ export class CanvasEngine {
 	private eraseLastPointer: CanvasPoint | null = null;
 	private pendingEraseIds = new Set<string>();
 	private textPointerDown: CanvasPoint | null = null;
+	private pendingTextClick: { id: string; startX: number; startY: number; time: number } | null = null;
+	private lastTextClick: { id: string; time: number } | null = null;
 	private destroyed = false;
 
 	constructor(container: HTMLElement, callbacks: CanvasEngineCallbacks = {}) {
@@ -234,6 +236,10 @@ export class CanvasEngine {
 			shouldOverdrawWholeArea: true,
 			padding: 4,
 			boundBoxFunc: (oldBox, newBox) => {
+				if (this.hasSelectedTextNode()) {
+					if (newBox.width < MIN_TEXT_BOX_WIDTH || newBox.height < MIN_TEXT_BOX_HEIGHT) return oldBox;
+					return newBox;
+				}
 				if (Math.abs(newBox.width) < 8 || Math.abs(newBox.height) < 8) return oldBox;
 				return newBox;
 			},
@@ -306,8 +312,22 @@ export class CanvasEngine {
 	setTool(tool: CanvasTool): void {
 		if (!this.canEdit || this.tool === tool) return;
 		this.tool = tool;
-		if (tool !== "select") this.clearSelection();
+		if (tool === "text") {
+			let changed = false;
+			for (const id of [...this.selectedIds]) {
+				if (this.elementMap.get(id)?.type !== "text") {
+					this.selectedIds.delete(id);
+					changed = true;
+				}
+			}
+			if (changed) {
+				this.callbacks.onSelectionChange?.([...this.selectedIds]);
+			}
+		} else if (tool !== "select") {
+			this.clearSelection();
+		}
 		this.syncDraggability();
+		this.syncTransformer();
 		this.updateCursor();
 		this.callbacks.onToolChange?.(tool);
 	}
@@ -358,11 +378,24 @@ export class CanvasEngine {
 				const nextBold = nextPatch.bold ?? element.bold;
 				const nextItalic = nextPatch.italic ?? element.italic;
 				if (element.textBox) {
-					nextElement.width = Math.max(MIN_TEXT_BOX_WIDTH, element.width);
+					const width = Math.max(MIN_TEXT_BOX_WIDTH, element.width);
+					const previousContentHeight = measureTextLayout(
+						element.text ?? "",
+						element.fontSize ?? 22,
+						element,
+						width,
+					).height;
+					const nextContentHeight = measureTextLayout(
+						element.text ?? "",
+						nextFontSize,
+						{ bold: nextBold, italic: nextItalic },
+						width,
+					).height;
+					nextElement.width = width;
 					nextElement.height = Math.max(
 						MIN_TEXT_BOX_HEIGHT,
-						element.height,
-						measureTextLayout(element.text ?? "", nextFontSize, { bold: nextBold, italic: nextItalic }, nextElement.width).height,
+						nextContentHeight,
+						element.height + (nextContentHeight - previousContentHeight),
 					);
 				} else {
 					const bounds = measureTextLayout(element.text ?? "", nextFontSize, { bold: nextBold, italic: nextItalic });
@@ -678,9 +711,18 @@ export class CanvasEngine {
 		fontSize: number,
 		color: string,
 		recordHistory = true,
+		textStyle?: {
+			bold?: boolean;
+			italic?: boolean;
+			underline?: boolean;
+			strike?: boolean;
+			textBox?: boolean;
+			width?: number;
+			height?: number;
+		},
 	): string | null {
 		if (!this.canEdit) return elementId;
-		const text = rawText.trimEnd();
+		const text = rawText;
 		if (elementId) {
 			const existing = this.elementMap.get(elementId);
 			if (existing?.type === "text") {
@@ -701,16 +743,27 @@ export class CanvasEngine {
 				) {
 					return elementId;
 				}
-				const bounds = existing.textBox
-					? {
-							width: Math.max(MIN_TEXT_BOX_WIDTH, existing.width),
-							height: Math.max(
-								MIN_TEXT_BOX_HEIGHT,
-								existing.height,
-								measureTextLayout(text, fontSize, existing, existing.width).height,
-							),
-						}
-					: measureTextLayout(text, fontSize, existing);
+				let bounds: { width: number; height: number };
+				if (existing.textBox) {
+					const width = Math.max(MIN_TEXT_BOX_WIDTH, existing.width);
+					const previousContentHeight = measureTextLayout(
+						existing.text ?? "",
+						existing.fontSize ?? fontSize,
+						existing,
+						width,
+					).height;
+					const nextContentHeight = measureTextLayout(text, fontSize, existing, width).height;
+					bounds = {
+						width,
+						height: Math.max(
+							MIN_TEXT_BOX_HEIGHT,
+							nextContentHeight,
+							existing.height + (nextContentHeight - previousContentHeight),
+						),
+					};
+				} else {
+					bounds = measureTextLayout(text, fontSize, existing);
+				}
 				const nextElements = this.state.elements.map((element) =>
 					element.id === elementId
 						? {
@@ -729,7 +782,22 @@ export class CanvasEngine {
 
 		if (!text.trim()) return null;
 		if (this.state.elements.length >= CANVAS_MAX_ELEMENTS) return null;
-		const bounds = measureTextLayout(text, fontSize, this.style);
+		const bold = textStyle?.bold ?? this.style.bold;
+		const italic = textStyle?.italic ?? this.style.italic;
+		const underline = textStyle?.underline ?? this.style.underline;
+		const strike = textStyle?.strike ?? this.style.strike;
+		const boxed = textStyle?.textBox === true;
+		const width = boxed ? Math.max(MIN_TEXT_BOX_WIDTH, textStyle?.width ?? MIN_TEXT_BOX_WIDTH) : undefined;
+		const bounds = width !== undefined
+			? {
+					width,
+					height: Math.max(
+						MIN_TEXT_BOX_HEIGHT,
+						textStyle?.height ?? MIN_TEXT_BOX_HEIGHT,
+						measureTextLayout(text, fontSize, { bold, italic }, width).height,
+					),
+				}
+			: measureTextLayout(text, fontSize, { bold, italic });
 		const newElement: CanvasElement = {
 			id: createElementId(),
 			type: "text",
@@ -747,10 +815,11 @@ export class CanvasEngine {
 			seed: createSeed(),
 			text,
 			fontSize,
-			...(this.style.bold ? { bold: true } : {}),
-			...(this.style.italic ? { italic: true } : {}),
-			...(this.style.underline ? { underline: true } : {}),
-			...(this.style.strike ? { strike: true } : {}),
+			...(bold ? { bold: true } : {}),
+			...(italic ? { italic: true } : {}),
+			...(underline ? { underline: true } : {}),
+			...(strike ? { strike: true } : {}),
+			...(boxed ? { textBox: true } : {}),
 		};
 		this.applyElements([...this.state.elements, newElement], recordHistory);
 		return newElement.id;
@@ -943,17 +1012,24 @@ export class CanvasEngine {
 		if (changed) this.callbacks.onSelectionChange?.([...this.selectedIds]);
 	}
 
+	private hasSelectedTextNode(): boolean {
+		return this.transformer?.nodes().some((node) => this.elementMap.get(node.id())?.type === "text") ?? false;
+	}
+
 	private syncTransformer(): void {
 		const editing = this.editingTextId !== null && this.selectedIds.has(this.editingTextId);
-		if ((this.tool !== "select" && !editing) || this.selectedIds.size === 0) {
+		const toolAllowsSelection = this.tool === "select" || this.tool === "text";
+		if ((!toolAllowsSelection && !editing) || this.selectedIds.size === 0) {
 			this.transformer.nodes([]);
 			this.overlayLayer.batchDraw();
 			return;
 		}
 		const nodes: Konva.Node[] = [];
 		for (const id of this.selectedIds) {
-			if (this.elementMap.get(id)?.locked) continue;
-			if (this.tool !== "select" && id !== this.editingTextId) continue;
+			const element = this.elementMap.get(id);
+			if (element?.locked) continue;
+			if (this.tool === "text" && element?.type !== "text" && id !== this.editingTextId) continue;
+			if (!toolAllowsSelection && id !== this.editingTextId) continue;
 			const node = this.nodeMap.get(id);
 			if (node) nodes.push(node);
 		}
@@ -963,10 +1039,11 @@ export class CanvasEngine {
 	}
 
 	private syncDraggability(): void {
-		const draggable = this.canEdit && this.tool === "select";
 		for (const node of this.nodeMap.values()) {
 			const element = this.elementMap.get(node.id());
-			node.draggable(draggable && !element?.locked);
+			const draggable = this.canEdit && !element?.locked
+				&& (this.tool === "select" || (this.tool === "text" && element?.type === "text"));
+			node.draggable(draggable);
 		}
 	}
 
@@ -983,12 +1060,11 @@ export class CanvasEngine {
 				}
 			}
 
-			const draggable = this.canEdit && this.tool === "select";
-
 			for (let index = 0; index < this.state.elements.length; index += 1) {
 				const element = this.state.elements[index];
 				this.elementMap.set(element.id, element);
-				const elementDraggable = draggable && !element.locked;
+				const elementDraggable = this.canEdit && !element.locked
+					&& (this.tool === "select" || (this.tool === "text" && element.type === "text"));
 				if (element.type === "image" || element.type === "audio" || element.type === "video") {
 					const mediaNode = this.nodeMap.get(element.id);
 					if (mediaNode) {
@@ -1175,7 +1251,8 @@ export class CanvasEngine {
 				this.markEraseTarget(id);
 				return;
 			}
-			if (this.tool !== "select") return;
+			const textToolText = this.tool === "text" && currentElement?.type === "text";
+			if (this.tool !== "select" && !textToolText) return;
 			event.cancelBubble = true;
 			const shift = Boolean((event.evt as { shiftKey?: boolean }).shiftKey);
 			if (shift) {
@@ -1186,34 +1263,24 @@ export class CanvasEngine {
 			}
 			this.syncTransformer();
 			this.callbacks.onSelectionChange?.([...this.selectedIds]);
+			if (currentElement?.type === "text" && !shift) this.registerTextClick(id);
 		});
 
 		node.on("dblclick dbltap", () => {
 			if (!this.canEdit) return;
 			const element = this.elementMap.get(id);
 			if (element?.type !== "text" || element.locked) return;
-			const [screenX, screenY] = this.worldToScreen(element.x, element.y);
-			this.callbacks.onTextEditRequest?.({
-				elementId: element.id,
-				worldX: element.x,
-				worldY: element.y,
-				screenX,
-				screenY,
-				initialText: element.text ?? "",
-				fontSize: element.fontSize ?? 22,
-				color: element.stroke,
-				bold: element.bold === true,
-				italic: element.italic === true,
-				underline: element.underline === true,
-				strike: element.strike === true,
-				zoom: this.camera.zoom,
-				textBox: element.textBox === true,
-				width: element.width,
-				height: element.height,
-			});
+			this.requestTextEdit(element);
+		});
+
+		node.on("dragstart", () => {
+			this.pendingTextClick = null;
+			this.lastTextClick = null;
 		});
 
 		node.on("dragend", () => {
+			this.pendingTextClick = null;
+			this.lastTextClick = null;
 			if (!this.canEdit) return;
 			const nextElements = this.state.elements.map((element) => {
 				const movedNode = this.nodeMap.get(element.id);
@@ -1228,15 +1295,99 @@ export class CanvasEngine {
 		});
 	}
 
+	private registerTextClick(id: string): void {
+		const pointer = this.stage.getPointerPosition();
+		const element = this.elementMap.get(id);
+		if (!pointer || element?.type !== "text" || element.locked) return;
+		this.pendingTextClick = { id, startX: pointer.x, startY: pointer.y, time: performance.now() };
+	}
+
+	private isTransformerTarget(target: unknown): boolean {
+		let node = target as Konva.Node | null;
+		while (node) {
+			if (node === this.transformer) return true;
+			node = typeof node.getParent === "function" ? node.getParent() : null;
+		}
+		return false;
+	}
+
+	private registerTransformerTextClick(target: unknown): void {
+		const node = target as Konva.Node | null;
+		if (!node || typeof node.name !== "function" || node.name() !== "back") return;
+		if (this.transformer.getActiveAnchor() !== null || this.selectedIds.size !== 1) return;
+		const [id] = [...this.selectedIds];
+		if (id) this.registerTextClick(id);
+	}
+
+	private finishPendingTextClick(): void {
+		const pending = this.pendingTextClick;
+		this.pendingTextClick = null;
+		if (!pending || (this.tool !== "select" && this.tool !== "text")) return;
+		const pointer = this.stage.getPointerPosition();
+		if (!pointer) return;
+		if (Math.hypot(pointer.x - pending.startX, pointer.y - pending.startY) >= 6) return;
+		const now = performance.now();
+		const isDoubleClick = this.lastTextClick?.id === pending.id && now - this.lastTextClick.time <= 450;
+		if (!isDoubleClick) {
+			this.lastTextClick = { id: pending.id, time: now };
+			return;
+		}
+		this.lastTextClick = null;
+		const element = this.elementMap.get(pending.id);
+		if (element?.type === "text" && !element.locked) this.requestTextEdit(element);
+	}
+
+	private requestTextEdit(element: CanvasElement): void {
+		if (element.type !== "text" || element.locked) return;
+		const [screenX, screenY] = this.worldToScreen(element.x, element.y);
+		const boxed = element.textBox === true;
+		const width = boxed ? Math.max(MIN_TEXT_BOX_WIDTH, element.width) : element.width;
+		const height = boxed
+			? Math.max(
+					MIN_TEXT_BOX_HEIGHT,
+					element.height,
+					measureTextLayout(element.text ?? "", element.fontSize ?? 22, element, width).height,
+				)
+			: element.height;
+		this.callbacks.onTextEditRequest?.({
+			elementId: element.id,
+			worldX: element.x,
+			worldY: element.y,
+			screenX,
+			screenY,
+			initialText: element.text ?? "",
+			fontSize: element.fontSize ?? 22,
+			color: element.stroke,
+			bold: element.bold === true,
+			italic: element.italic === true,
+			underline: element.underline === true,
+			strike: element.strike === true,
+			zoom: this.camera.zoom,
+			textBox: boxed,
+			width,
+			height,
+			rotation: element.rotation ?? 0,
+		});
+	}
+
 	private layoutTextBox(node: Group, width: number, height: number): { width: number; height: number } | null {
 		const textNode = node.findOne<KonvaText>(".text-glyph");
 		const background = node.findOne<Rect>(".text-background");
 		if (!textNode || !background) return null;
+		const previousWidth = Math.max(MIN_TEXT_BOX_WIDTH, background.width());
+		const previousHeight = Math.max(MIN_TEXT_BOX_HEIGHT, background.height());
 		const nextWidth = Math.max(MIN_TEXT_BOX_WIDTH, roundTenth(width));
 		const requestedHeight = Math.max(MIN_TEXT_BOX_HEIGHT, roundTenth(height));
+		textNode.setAttrs({ width: previousWidth, height: undefined, wrap: "word" });
+		const previousContentHeight = Math.max(MIN_TEXT_BOX_HEIGHT, roundTenth(textNode.getHeight()));
 		textNode.setAttrs({ width: nextWidth, height: undefined, wrap: "word" });
 		const contentHeight = Math.max(MIN_TEXT_BOX_HEIGHT, roundTenth(textNode.getHeight()));
-		const nextHeight = Math.max(requestedHeight, contentHeight);
+		const widthChanged = Math.abs(nextWidth - previousWidth) > 0.05;
+		const heightScaled = Math.abs(requestedHeight - previousHeight) > 0.05;
+		const flowHeight = widthChanged && !heightScaled
+			? requestedHeight + (contentHeight - previousContentHeight)
+			: requestedHeight;
+		const nextHeight = Math.max(MIN_TEXT_BOX_HEIGHT, contentHeight, flowHeight);
 		textNode.height(nextHeight);
 		background.setAttrs({ width: nextWidth, height: nextHeight });
 		return { width: nextWidth, height: nextHeight };
@@ -1249,8 +1400,11 @@ export class CanvasEngine {
 				if (!(node instanceof Group)) continue;
 				const element = this.elementMap.get(node.id());
 				if (element?.type !== "text") continue;
-				const scaleX = Math.abs(node.scaleX());
-				const scaleY = Math.abs(node.scaleY());
+				const rawScaleX = node.scaleX();
+				const rawScaleY = node.scaleY();
+				if (rawScaleX <= 0 || rawScaleY <= 0) continue;
+				const scaleX = rawScaleX;
+				const scaleY = rawScaleY;
 				if (scaleX <= 0.0001 || scaleY <= 0.0001) continue;
 				if (Math.abs(scaleX - 1) < 0.0001 && Math.abs(scaleY - 1) < 0.0001) continue;
 				const background = node.findOne<Rect>(".text-background");
@@ -1368,13 +1522,23 @@ export class CanvasEngine {
 			}
 
 			if (this.tool === "text") {
-				event.evt.preventDefault();
+				if (this.isTransformerTarget(event.target)) {
+					this.textPointerDown = null;
+					this.registerTransformerTextClick(event.target);
+					return;
+				}
+				if (!event.evt.shiftKey) this.clearSelection();
+				if (event.target === this.stage) event.evt.preventDefault();
+				this.pendingTextClick = null;
+				this.lastTextClick = null;
 				this.textPointerDown = [pointer.x, pointer.y];
 				return;
 			}
 
 			if (this.tool === "select") {
 				if (event.target === this.stage) {
+					this.pendingTextClick = null;
+					this.lastTextClick = null;
 					if (!event.evt.shiftKey) this.clearSelection();
 					this.marqueeStart = [worldX, worldY];
 					this.callbacks.onMarqueeChange?.(true);
@@ -1386,6 +1550,8 @@ export class CanvasEngine {
 						visible: true,
 					});
 					this.overlayLayer.batchDraw();
+				} else {
+					this.registerTransformerTextClick(event.target);
 				}
 				return;
 			}
@@ -1440,11 +1606,13 @@ export class CanvasEngine {
 					this.openTextAtScreenPoint(pointer.x, pointer.y);
 				}
 			}
+			this.finishPendingTextClick();
 			this.finishActivePointerInteractions();
 		});
 
 		this.stage.on("mouseleave", () => {
 			this.textPointerDown = null;
+			this.pendingTextClick = null;
 			this.finishActivePointerInteractions();
 		});
 	}
@@ -1463,26 +1631,8 @@ export class CanvasEngine {
 		const hit = this.stage.getIntersection({ x: screenX, y: screenY });
 		const hitId = this.elementIdFromNode(hit);
 		const existing = hitId ? this.elementMap.get(hitId) : undefined;
-		if (existing?.type === "text") {
-			const [sx, sy] = this.worldToScreen(existing.x, existing.y);
-			this.callbacks.onTextEditRequest?.({
-				elementId: existing.id,
-				worldX: existing.x,
-				worldY: existing.y,
-				screenX: sx,
-				screenY: sy,
-				initialText: existing.text ?? "",
-				fontSize: existing.fontSize ?? 22,
-				color: existing.stroke,
-				bold: existing.bold === true,
-				italic: existing.italic === true,
-				underline: existing.underline === true,
-				strike: existing.strike === true,
-				zoom: this.camera.zoom,
-				textBox: existing.textBox === true,
-				width: existing.width,
-				height: existing.height,
-			});
+		if (existing?.type === "text" && !existing.locked) {
+			this.requestTextEdit(existing);
 			return;
 		}
 		const [worldX, worldY] = this.pointerToWorld(screenX, screenY);
