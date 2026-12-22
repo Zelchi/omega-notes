@@ -198,6 +198,7 @@ export class CanvasEngine {
 			rotateAnchorOffset: 24,
 			ignoreStroke: true,
 			keepRatio: false,
+			shouldOverdrawWholeArea: true,
 			padding: 4,
 			boundBoxFunc: (oldBox, newBox) => {
 				if (Math.abs(newBox.width) < 8 || Math.abs(newBox.height) < 8) return oldBox;
