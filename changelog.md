@@ -1,5 +1,19 @@
 # Histórico de atualizações
 
+## v0.8.8
+
+### Notas Canvas
+
+- Imagens e mídias bloqueadas agora ignoram clique e seleção, deixando textos e outros elementos sobrepostos serem selecionados normalmente.
+- A seleção retangular ignora elementos bloqueados, e bloquear um item remove ele da seleção.
+- Imagens bloqueadas continuam acessíveis apenas pelo menu de contexto do botão direito, permitindo desbloquear sem selecionar a imagem.
+- A seleção pode ser arrastada a partir de qualquer ponto do retângulo, incluindo espaços vazios entre os itens selecionados.
+
+### Atualizações
+
+- O aplicativo verifica atualizações periodicamente e ao recuperar foco ou visibilidade, sem precisar fechar e abrir.
+- A ação Atualizar da bandeja verifica e, se houver versão nova, continua para o download e a instalação no mesmo clique.
+
 ## v0.8.7
 
 ### Notas Canvas
