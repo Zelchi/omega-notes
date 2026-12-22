@@ -1,5 +1,15 @@
 # Histórico de atualizações
 
+## v0.8.9
+
+### Notas Canvas
+
+- Abrir uma nota ou canvas no quadro agora responde ao primeiro clique; o pré-carregamento não recria mais o botão da nota.
+- O zoom do Canvas de notas avança de 10% em 10% e anima suavemente entre os níveis.
+- O zoom dos canvases estático e dinâmico também é animado suavemente, mantendo o ponto sob o cursor.
+- O zoom do leitor PDF agora usa uma prévia animada antes da renderização final das páginas.
+- As animações de zoom respeitam a preferência de movimento reduzido.
+
 ## v0.8.8
 
 ### Notas Canvas
