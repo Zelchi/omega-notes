@@ -2,9 +2,11 @@
 
 ## Ciclo de vida
 
-Em produção, o controlador agenda uma verificação depois que a janela fica ociosa (ou após um atraso curto, se o navegador não oferece `requestIdleCallback`). O botão também pode iniciar uma verificação manual. O estado passa por verificação, disponível/atual, download, instalação ou falha.
+Em produção, o controlador agenda uma verificação depois que a janela fica ociosa (ou após um atraso curto, se o navegador não oferece `requestIdleCallback`), repete a verificação periodicamente e ao voltar o foco/visibilidade para a janela. O botão também pode iniciar uma verificação manual. O estado passa por verificação, disponível/atual, download, instalação ou falha.
 
-Ao instalar, o app baixa a versão, espera o salvamento das notas e dos estados registrados pelo fechamento e então verifica a assinatura Minisign e chama o instalador nativo pelo backend Rust. A atualização disponível é mantida se a instalação não puder começar naquele momento.
+A ação Atualizar da bandeja executa a verificação e, se houver versão nova, continua para o download e a instalação no mesmo clique. A atualização disponível é mantida se a instalação não puder começar naquele momento.
+
+Ao instalar, o app baixa a versão, espera o salvamento das notas e dos estados registrados pelo fechamento e então verifica a assinatura Minisign e chama o instalador nativo pelo backend Rust.
 
 ## Falhas e limites
 
