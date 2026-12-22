@@ -1790,7 +1790,12 @@ export class CanvasEngine {
 	}
 
 	private finishMarqueeSelection(): void {
-		const box = this.marqueeRect.getClientRect({ relativeTo: this.sceneLayer });
+		const box = {
+			x: this.marqueeRect.x(),
+			y: this.marqueeRect.y(),
+			width: this.marqueeRect.width(),
+			height: this.marqueeRect.height(),
+		};
 		this.marqueeStart = null;
 		this.marqueeRect.visible(false);
 		this.callbacks.onMarqueeChange?.(false);

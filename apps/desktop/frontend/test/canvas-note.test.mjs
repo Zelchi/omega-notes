@@ -268,6 +268,7 @@ test('canvas media identities stay stable while editing and canvas editor remoun
 	assert.match(engine, /requestAnimationFrame\(tick\)/);
 	assert.match(engine, /prefers-reduced-motion: reduce/);
 	assert.match(engine, /if \(mouseButton === 2\) return;\s*this\.completeZoomAnimation\(\);/);
+	assert.match(engine, /const box = \{\s*x: this\.marqueeRect\.x\(\),\s*y: this\.marqueeRect\.y\(\),\s*width: this\.marqueeRect\.width\(\),\s*height: this\.marqueeRect\.height\(\),\s*\};/);
 	assert.match(canvasIndex, /engine\?\.zoomByStep\(-1\)/);
 	assert.match(canvasIndex, /engine\?\.zoomByStep\(1\)/);
 	assert.match(canvasIndex, /Math\.round\(zoom\(\) \* 10\) \* 10/);
