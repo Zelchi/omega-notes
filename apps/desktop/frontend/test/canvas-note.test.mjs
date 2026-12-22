@@ -300,3 +300,21 @@ test('canvas text formatting toolbar, schema, and engine rendering stay aligned'
 	assert.equal(en.underline, 'Underline');
 	assert.equal(Object.keys(pt).length, Object.keys(en).length);
 });
+
+test('locked media ignores pointer selection while context menu still targets it', async () => {
+	const [editor, mediaNode, engine] = await Promise.all([
+		source('../src/features/manage-canvas-note/ui/canvas-note-editor/index.tsx'),
+		source('../src/features/manage-canvas-note/ui/canvas-note-editor/canvas-media-node.tsx'),
+		source('../src/features/manage-canvas-note/model/canvas-engine.ts'),
+	]);
+	assert.match(mediaNode, /const pointerEnabled = \(\) => props\.interactive && !props\.locked/);
+	assert.match(mediaNode, /\[styles\.mediaLocked\]: !pointerEnabled\(\)/);
+	assert.match(mediaNode, /"pointer-events": pointerEnabled\(\) \? "auto" : "none"/);
+	assert.match(engine, /selectElement\(id: string, additive = false\): void \{[\s\S]*?if \(!this\.canEdit \|\| !element \|\| element\.locked\) return;/);
+	assert.match(engine, /if \(!element \|\| element\.locked\) \{[\s\S]*?this\.selectedIds\.delete\(id\)/);
+	assert.match(engine, /setElementsLocked\(ids: readonly string\[\], locked: boolean\)/);
+	assert.match(engine, /deleteElements\(ids: readonly string\[\]\)/);
+	assert.match(editor, /const targetIds = locked \? \[elementId\] : engine\.getSelectedIds\(\)/);
+	assert.match(editor, /engine\?\.setElementsLocked\(targetIds, !contextMenuAllLocked\(\)\)/);
+	assert.match(editor, /engine\?\.deleteElements\(contextMenu\(\)\?\.targetIds \?\? \[\]\)/);
+});

@@ -344,8 +344,13 @@ export class CanvasEngine {
 	}
 
 	deleteSelected(): void {
-		if (!this.canEdit || this.selectedIds.size === 0) return;
-		const removable = new Set([...this.selectedIds].filter((id) => {
+		this.deleteElements([...this.selectedIds]);
+	}
+
+	deleteElements(ids: readonly string[]): void {
+		if (!this.canEdit || ids.length === 0) return;
+		const requested = new Set(ids);
+		const removable = new Set([...requested].filter((id) => {
 			const element = this.elementMap.get(id);
 			return Boolean(element && !element.locked);
 		}));
@@ -394,7 +399,8 @@ export class CanvasEngine {
 	}
 
 	selectElement(id: string, additive = false): void {
-		if (!this.canEdit || !this.elementMap.has(id)) return;
+		const element = this.elementMap.get(id);
+		if (!this.canEdit || !element || element.locked) return;
 		if (additive) {
 			if (this.selectedIds.has(id)) this.selectedIds.delete(id);
 			else this.selectedIds.add(id);
@@ -410,10 +416,15 @@ export class CanvasEngine {
 	}
 
 	setSelectedLocked(locked: boolean): void {
-		if (!this.canEdit || this.selectedIds.size === 0) return;
+		this.setElementsLocked([...this.selectedIds], locked);
+	}
+
+	setElementsLocked(ids: readonly string[], locked: boolean): void {
+		if (!this.canEdit || ids.length === 0) return;
+		const targets = new Set(ids);
 		let changed = false;
 		const nextElements = this.state.elements.map((element) => {
-			if (!this.selectedIds.has(element.id)) return element;
+			if (!targets.has(element.id)) return element;
 			if (locked) {
 				if (element.locked) return element;
 				changed = true;
@@ -426,8 +437,15 @@ export class CanvasEngine {
 			return unlocked;
 		});
 		if (!changed) return;
+		let selectionChanged = false;
+		if (locked) {
+			for (const id of targets) {
+				if (this.selectedIds.delete(id)) selectionChanged = true;
+			}
+		}
 		this.commitElements(nextElements);
 		this.syncTransformer();
+		if (selectionChanged) this.callbacks.onSelectionChange?.([...this.selectedIds]);
 	}
 
 	moveSelectedLayer(direction: 1 | -1): void {
@@ -790,7 +808,8 @@ export class CanvasEngine {
 	private pruneSelection(): void {
 		let changed = false;
 		for (const id of [...this.selectedIds]) {
-			if (!this.elementMap.has(id)) {
+			const element = this.elementMap.get(id);
+			if (!element || element.locked) {
 				this.selectedIds.delete(id);
 				changed = true;
 			}

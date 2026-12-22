@@ -120,6 +120,7 @@ const CanvasMediaNode: Component<Props> = (props) => {
 		rotation: props.element.rotation ?? 0,
 	};
 
+	const pointerEnabled = () => props.interactive && !props.locked;
 	const canInteract = () => props.editable && props.tool === "select" && !props.locked;
 
 	const beginInteraction = (event: PointerEvent, kind: Interaction["kind"], anchor?: ResizeAnchor) => {
@@ -274,7 +275,7 @@ const CanvasMediaNode: Component<Props> = (props) => {
 			class={styles.mediaNode}
 			classList={{
 				[styles.mediaNodeSelected]: props.selected,
-				[styles.mediaLocked]: !props.interactive,
+				[styles.mediaLocked]: !pointerEnabled(),
 			}}
 			style={{
 				left: `${currentPoint().x}px`,
@@ -283,7 +284,7 @@ const CanvasMediaNode: Component<Props> = (props) => {
 				height: `${currentPoint().height}px`,
 				transform: `rotate(${currentPoint().rotation}deg)`,
 				opacity: props.element.opacity / 100,
-				"pointer-events": props.interactive ? "auto" : "none",
+				"pointer-events": pointerEnabled() ? "auto" : "none",
 			}}
 			onPointerDown={handlePointerDown}
 			onPointerMove={onPointerMove}
