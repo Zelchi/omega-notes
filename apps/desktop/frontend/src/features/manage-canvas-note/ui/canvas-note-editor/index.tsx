@@ -79,6 +79,9 @@ const TOOLS: readonly { id: CanvasTool; labelKey: TranslationKey; key: string }[
 type ContextMenuState = { x: number; y: number; targetIds: string[] };
 
 const STROKE_WIDTHS = [2, 4, 7] as const;
+const FONT_SIZE_MIN = 8;
+const FONT_SIZE_MAX = 128;
+const normalizeFontSize = (value: number): number => Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, Math.round(value)));
 
 const TEXT_FORMATS: readonly { format: CanvasTextFormat; labelKey: TranslationKey; shortcut?: string }[] = [
 	{ format: "bold", labelKey: "bold", shortcut: "Ctrl+B" },
@@ -162,6 +165,13 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		return props.document.elements.filter((element) => element.type === "text" && ids.has(element.id));
 	});
 	const textControlsActive = () => editable() && (activeTool() === "text" || selectedTextElements().length > 0);
+	const textFontSize = () => {
+		const texts = selectedTextElements();
+		if (texts.length > 0) return texts[0].fontSize ?? 22;
+		const current = textEdit();
+		if (current) return current.fontSize;
+		return styleState().fontSize;
+	};
 	const textFormatActive = (format: CanvasTextFormat) => {
 		if (!editable()) return false;
 		const texts = selectedTextElements();
@@ -256,6 +266,26 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 			request[format] = next;
 			setTextEdit(request);
 		}
+	};
+
+	const setTextFontSize = (raw: number | string): number | null => {
+		if (!editable() || !textControlsActive()) return null;
+		const parsed = typeof raw === "number" ? raw : Number.parseFloat(raw);
+		if (!Number.isFinite(parsed)) return null;
+		const next = normalizeFontSize(parsed);
+		updateStyle({ fontSize: next });
+		const current = textEdit();
+		if (current) setTextEdit({ ...current, fontSize: next });
+		return next;
+	};
+
+	const stepTextFontSize = (delta: number) => {
+		setTextFontSize(textFontSize() + delta);
+	};
+
+	const commitFontSizeInput = (input: HTMLInputElement) => {
+		const next = setTextFontSize(input.value);
+		input.value = String(next ?? textFontSize());
 	};
 
 	const updateTextDraft = (value: string) => {
@@ -814,6 +844,49 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 							inert={!textControlsActive()}
 						>
 							<span class={styles.divider} aria-hidden="true" />
+							<span class={styles.fontSizeControl}>
+								<button
+									type="button"
+									class={styles.fontSizeButton}
+									aria-label={props.t("canvasFontSizeDecrease")}
+									title={props.t("canvasFontSizeDecrease")}
+									onClick={() => stepTextFontSize(-1)}
+								>
+									−
+								</button>
+								<input
+									type="number"
+									class={styles.fontSizeInput}
+									min={FONT_SIZE_MIN}
+									max={FONT_SIZE_MAX}
+									step={1}
+									value={textFontSize()}
+									aria-label={props.t("canvasFontSize")}
+									title={props.t("canvasFontSize")}
+									onPointerDown={(event) => event.stopPropagation()}
+									onKeyDown={(event) => {
+										event.stopPropagation();
+										if (event.key === "Enter") {
+											event.preventDefault();
+											commitFontSizeInput(event.currentTarget);
+											event.currentTarget.blur();
+										} else if (event.key === "Escape") {
+											event.currentTarget.value = String(textFontSize());
+											event.currentTarget.blur();
+										}
+									}}
+									onChange={(event) => commitFontSizeInput(event.currentTarget)}
+								/>
+								<button
+									type="button"
+									class={styles.fontSizeButton}
+									aria-label={props.t("canvasFontSizeIncrease")}
+									title={props.t("canvasFontSizeIncrease")}
+									onClick={() => stepTextFontSize(1)}
+								>
+									+
+								</button>
+							</span>
 							<For each={TEXT_FORMATS}>
 								{(item) => {
 									const label = () => props.t(item.labelKey);
@@ -893,6 +966,13 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 									request().strike ? "line-through" : "",
 								].filter(Boolean).join(" ") || "none",
 								padding: `${4 * request().zoom}px`,
+								"white-space": request().textBox ? "pre-wrap" : "pre",
+								width: request().textBox && request().width !== undefined
+									? `${Math.max(24, request().width ?? 0) * request().zoom}px`
+									: undefined,
+								height: request().textBox && request().height !== undefined
+									? `${Math.max(20, request().height ?? 0) * request().zoom}px`
+									: undefined,
 							}}
 							onPointerDown={(event) => event.stopPropagation()}
 							onMouseDown={(event) => event.stopPropagation()}

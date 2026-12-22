@@ -31,6 +31,10 @@ const MAX_ZOOM = 4;
 const ZOOM_STEP = 0.1;
 const ZOOM_ANIMATION_MS = 180;
 const GRID_SPACING = 28;
+const TEXT_PADDING = 4;
+const MIN_TEXT_BOX_WIDTH = 24;
+const MIN_TEXT_BOX_HEIGHT = 20;
+const TEXT_FONT_FAMILY = "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
 
 const createElementId = (): string => {
 	if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -61,12 +65,34 @@ const textDecoration = (value: { underline?: boolean; strike?: boolean }): strin
 	return parts.join(" ");
 };
 
-const estimateTextBounds = (text: string, fontSize: number, bold = false): { width: number; height: number } => {
-	const lines = text.split("\n");
-	const maxChars = lines.reduce((acc, line) => Math.max(acc, line.length), 1);
+const roundTenth = (value: number): number => Math.round(value * 10) / 10;
+
+const measureTextLayout = (
+	text: string,
+	fontSize: number,
+	style: { bold?: boolean; italic?: boolean },
+	boxWidth?: number,
+): { width: number; height: number } => {
+	const node = new KonvaText({
+		text,
+		fontSize,
+		fontFamily: TEXT_FONT_FAMILY,
+		fontStyle: textFontStyle(style),
+		width: boxWidth,
+		height: undefined,
+		wrap: "word",
+		padding: TEXT_PADDING,
+	});
+	const measuredHeight = Math.max(1, roundTenth(node.getHeight()));
+	if (boxWidth !== undefined) {
+		return {
+			width: Math.max(MIN_TEXT_BOX_WIDTH, roundTenth(boxWidth)),
+			height: Math.max(MIN_TEXT_BOX_HEIGHT, measuredHeight),
+		};
+	}
 	return {
-		width: Math.max(40, maxChars * fontSize * (bold ? 0.66 : 0.62)),
-		height: Math.max(24, fontSize * 1.35 * lines.length),
+		width: Math.max(1, roundTenth(node.getWidth())),
+		height: measuredHeight,
 	};
 };
 
@@ -323,7 +349,28 @@ export class CanvasEngine {
 			}
 			if (Object.keys(nextPatch).length === 0) return element;
 			changed = true;
-			return { ...element, ...nextPatch };
+			const nextElement = { ...element, ...nextPatch };
+			if (
+				element.type === "text" &&
+				(nextPatch.fontSize !== undefined || nextPatch.bold !== undefined || nextPatch.italic !== undefined)
+			) {
+				const nextFontSize = nextPatch.fontSize ?? element.fontSize ?? 22;
+				const nextBold = nextPatch.bold ?? element.bold;
+				const nextItalic = nextPatch.italic ?? element.italic;
+				if (element.textBox) {
+					nextElement.width = Math.max(MIN_TEXT_BOX_WIDTH, element.width);
+					nextElement.height = Math.max(
+						MIN_TEXT_BOX_HEIGHT,
+						element.height,
+						measureTextLayout(element.text ?? "", nextFontSize, { bold: nextBold, italic: nextItalic }, nextElement.width).height,
+					);
+				} else {
+					const bounds = measureTextLayout(element.text ?? "", nextFontSize, { bold: nextBold, italic: nextItalic });
+					nextElement.width = bounds.width;
+					nextElement.height = bounds.height;
+				}
+			}
+			return nextElement;
 		});
 		if (!changed) return;
 		this.commitElements(nextElements);
@@ -654,7 +701,16 @@ export class CanvasEngine {
 				) {
 					return elementId;
 				}
-				const bounds = estimateTextBounds(text, fontSize, existing.bold === true);
+				const bounds = existing.textBox
+					? {
+							width: Math.max(MIN_TEXT_BOX_WIDTH, existing.width),
+							height: Math.max(
+								MIN_TEXT_BOX_HEIGHT,
+								existing.height,
+								measureTextLayout(text, fontSize, existing, existing.width).height,
+							),
+						}
+					: measureTextLayout(text, fontSize, existing);
 				const nextElements = this.state.elements.map((element) =>
 					element.id === elementId
 						? {
@@ -673,7 +729,7 @@ export class CanvasEngine {
 
 		if (!text.trim()) return null;
 		if (this.state.elements.length >= CANVAS_MAX_ELEMENTS) return null;
-		const bounds = estimateTextBounds(text, fontSize, this.style.bold);
+		const bounds = measureTextLayout(text, fontSize, this.style);
 		const newElement: CanvasElement = {
 			id: createElementId(),
 			type: "text",
@@ -958,6 +1014,8 @@ export class CanvasEngine {
 							scaleY: 1,
 							draggable: elementDraggable,
 						});
+						const boxed = element.textBox === true;
+						const boxWidth = boxed ? Math.max(MIN_TEXT_BOX_WIDTH, element.width) : undefined;
 						textNode.setAttrs({
 							x: 0,
 							y: 0,
@@ -966,18 +1024,29 @@ export class CanvasEngine {
 							fill: element.stroke,
 							fontStyle: textFontStyle(element),
 							textDecoration: textDecoration(element),
-							padding: 4,
+							width: boxWidth,
+							height: undefined,
+							wrap: "word",
+							padding: TEXT_PADDING,
 							scaleX: 1,
 							scaleY: 1,
 						});
+						let boxHeight: number;
+						if (boxed) {
+							const contentHeight = Math.max(MIN_TEXT_BOX_HEIGHT, roundTenth(textNode.getHeight()));
+							boxHeight = Math.max(MIN_TEXT_BOX_HEIGHT, element.height, contentHeight);
+							textNode.height(boxHeight);
+						} else {
+							boxHeight = Math.max(1, textNode.getHeight());
+						}
 						const hasBackground = element.fill !== "transparent";
 						background.setAttrs({
 							x: 0,
 							y: 0,
-							width: Math.max(1, textNode.getWidth()),
-							height: Math.max(1, textNode.getHeight()),
+							width: boxed ? boxWidth : Math.max(1, textNode.getWidth()),
+							height: boxHeight,
 							fill: hasBackground ? element.fill : undefined,
-							visible: hasBackground,
+							visible: true,
 							listening: hasBackground,
 						});
 						group.zIndex(index);
@@ -1003,9 +1072,9 @@ export class CanvasEngine {
 							y: 0,
 							text: element.text ?? "",
 							fontSize: element.fontSize ?? 22,
-							fontFamily: "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+							fontFamily: TEXT_FONT_FAMILY,
 							fill: element.stroke,
-							padding: 4,
+							padding: TEXT_PADDING,
 							scaleX: 1,
 							scaleY: 1,
 						});
@@ -1138,6 +1207,9 @@ export class CanvasEngine {
 				underline: element.underline === true,
 				strike: element.strike === true,
 				zoom: this.camera.zoom,
+				textBox: element.textBox === true,
+				width: element.width,
+				height: element.height,
 			});
 		});
 
@@ -1156,7 +1228,39 @@ export class CanvasEngine {
 		});
 	}
 
+	private layoutTextBox(node: Group, width: number, height: number): { width: number; height: number } | null {
+		const textNode = node.findOne<KonvaText>(".text-glyph");
+		const background = node.findOne<Rect>(".text-background");
+		if (!textNode || !background) return null;
+		const nextWidth = Math.max(MIN_TEXT_BOX_WIDTH, roundTenth(width));
+		const requestedHeight = Math.max(MIN_TEXT_BOX_HEIGHT, roundTenth(height));
+		textNode.setAttrs({ width: nextWidth, height: undefined, wrap: "word" });
+		const contentHeight = Math.max(MIN_TEXT_BOX_HEIGHT, roundTenth(textNode.getHeight()));
+		const nextHeight = Math.max(requestedHeight, contentHeight);
+		textNode.height(nextHeight);
+		background.setAttrs({ width: nextWidth, height: nextHeight });
+		return { width: nextWidth, height: nextHeight };
+	}
+
 	private bindStageEvents(): void {
+		this.transformer.on("transform", () => {
+			if (!this.canEdit) return;
+			for (const node of this.transformer.nodes()) {
+				if (!(node instanceof Group)) continue;
+				const element = this.elementMap.get(node.id());
+				if (element?.type !== "text") continue;
+				const scaleX = Math.abs(node.scaleX());
+				const scaleY = Math.abs(node.scaleY());
+				if (scaleX <= 0.0001 || scaleY <= 0.0001) continue;
+				if (Math.abs(scaleX - 1) < 0.0001 && Math.abs(scaleY - 1) < 0.0001) continue;
+				const background = node.findOne<Rect>(".text-background");
+				if (!background) continue;
+				this.layoutTextBox(node, background.width() * scaleX, background.height() * scaleY);
+				node.scaleX(1);
+				node.scaleY(1);
+			}
+		});
+
 		this.transformer.on("transformend", () => {
 			if (!this.canEdit) return;
 			const attachedIds = new Set(this.transformer.nodes().map((node) => node.id()));
@@ -1173,17 +1277,30 @@ export class CanvasEngine {
 				node.scaleY(1);
 
 				if (element.type === "text") {
-					const scaledFont = clamp(
-						Math.round((element.fontSize ?? 22) * Math.max(Math.abs(scaleX), Math.abs(scaleY))),
-						8,
-						128,
-					);
+					let nextWidth = Math.max(MIN_TEXT_BOX_WIDTH, element.width);
+					let nextHeight = Math.max(MIN_TEXT_BOX_HEIGHT, element.height);
+					if (node instanceof Group) {
+						const background = node.findOne<Rect>(".text-background");
+						if (background) {
+							const layout = this.layoutTextBox(
+								node,
+								background.width() * Math.abs(scaleX),
+								background.height() * Math.abs(scaleY),
+							);
+							if (layout) {
+								nextWidth = layout.width;
+								nextHeight = layout.height;
+							}
+						}
+					}
 					return {
 						...element,
 						x: Math.round(node.x() * 10) / 10,
 						y: Math.round(node.y() * 10) / 10,
 						rotation: Math.round(node.rotation() * 10) / 10,
-						fontSize: scaledFont,
+						width: nextWidth,
+						height: nextHeight,
+						textBox: true,
 					};
 				}
 
@@ -1362,6 +1479,9 @@ export class CanvasEngine {
 				underline: existing.underline === true,
 				strike: existing.strike === true,
 				zoom: this.camera.zoom,
+				textBox: existing.textBox === true,
+				width: existing.width,
+				height: existing.height,
 			});
 			return;
 		}

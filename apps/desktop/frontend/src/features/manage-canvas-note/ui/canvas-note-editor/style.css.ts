@@ -2,7 +2,8 @@ import { toolbarStyles } from "@/shared/ui/toolbar/style.css";
 import { windowLayout } from "@/shared/ui/window-layout";
 import { globalStyle, style } from "@vanilla-extract/css";
 
-const textFormatGroupWidth = 161;
+const fontSizeGroupWidth = 90;
+const textFormatGroupWidth = 254;
 const textFormatEase = "cubic-bezier(0.22, 1, 0.36, 1)";
 
 const activeButton = style({
@@ -133,6 +134,42 @@ export const styles = {
 		opacity: 1,
 		transform: "translateX(0)",
 		pointerEvents: "auto",
+	}),
+	fontSizeControl: style({
+		display: "flex",
+		alignItems: "center",
+		flexShrink: 0,
+		gap: 1,
+		width: fontSizeGroupWidth,
+	}),
+	fontSizeButton: style([toolbarStyles.button, {
+		width: 26,
+		height: 30,
+		padding: 0,
+		fontSize: 15,
+		lineHeight: 1,
+	}]),
+	fontSizeInput: style({
+		boxSizing: "border-box",
+		width: 36,
+		height: 30,
+		padding: 0,
+		border: "1px solid transparent",
+		borderRadius: 4,
+		background: "transparent",
+		color: "var(--text-control)",
+		fontSize: 12,
+		fontVariantNumeric: "tabular-nums",
+		textAlign: "center",
+		outline: "none",
+		userSelect: "text",
+		transition: "border-color 140ms ease, color 140ms ease",
+		selectors: {
+			"&:hover": { borderColor: "var(--border-soft)", color: "var(--ink)" },
+			"&:focus-visible": { borderColor: "var(--focus)", color: "var(--ink)" },
+			"&::-webkit-inner-spin-button": { appearance: "none", margin: 0 },
+			"&::-webkit-outer-spin-button": { appearance: "none", margin: 0 },
+		},
 	}),
 	zoomValue: style({
 		width: 44,

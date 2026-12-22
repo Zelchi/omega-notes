@@ -44,6 +44,7 @@ export type CanvasElement = {
 	italic?: boolean;
 	underline?: boolean;
 	strike?: boolean;
+	textBox?: boolean;
 	imageId?: string;
 	audioId?: string;
 	videoId?: string;
@@ -195,6 +196,10 @@ const decodeElement = (value: unknown): CanvasElement => {
 		if (format === undefined || format === null) continue;
 		if (typeof format !== "boolean") return fail();
 		if (format) element[key] = true;
+	}
+	if (raw.textBox !== undefined && raw.textBox !== null) {
+		if (typeof raw.textBox !== "boolean") return fail();
+		if (raw.textBox) element.textBox = true;
 	}
 	if (raw.locked !== undefined && raw.locked !== null) {
 		if (typeof raw.locked !== "boolean") return fail();

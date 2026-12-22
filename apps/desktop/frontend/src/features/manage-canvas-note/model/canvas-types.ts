@@ -48,6 +48,9 @@ export type CanvasTextEditRequest = {
 	underline: boolean;
 	strike: boolean;
 	zoom: number;
+	textBox?: boolean;
+	width?: number;
+	height?: number;
 };
 
 export type CanvasEngineCallbacks = {
