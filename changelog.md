@@ -1,5 +1,18 @@
 # Histórico de atualizações
 
+## v0.8.11
+
+### Notas Canvas
+
+- Corrigida a persistência no app desktop da caixa fixa de texto e da formatação em negrito, itálico, sublinhado e riscado.
+- A ferramenta Texto agora permite selecionar, arrastar, redimensionar e editar textos existentes com duplo clique.
+- Enter quebra linha no texto em vez de confirmar a edição; o foco só é fechado ao clicar fora, o que também desmarca o texto selecionado.
+- A altura do texto cresce ao adicionar linhas com Enter e diminui ao removê-las; redimensionar a largura reflui o conteúdo e ajusta a altura.
+- Os controles de formatação e tamanho da fonte funcionam durante a edição mantendo o foco e atualizando a área de edição em tempo real.
+- A edição acompanha textos rotacionados e o zoom/câmera do Canvas.
+- O redimensionamento forçado de textos respeita os limites mínimos e não inverte, pula ou amplia a seleção.
+- Apagar todo o conteúdo e digitar novamente preserva o tamanho da caixa e a formatação do texto.
+
 ## v0.8.10
 
 ### Notas Canvas
