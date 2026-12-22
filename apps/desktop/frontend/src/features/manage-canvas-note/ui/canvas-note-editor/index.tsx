@@ -451,11 +451,15 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 
 	const openContextMenu = (elementId: string, clientX: number, clientY: number) => {
 		if (!editable() || !engine) return;
+		const target = props.document.elements.find((element) => element.id === elementId);
+		if (!target) return;
+		const locked = target.locked === true;
 		if (activeTool() !== "select") selectTool("select");
-		if (!engine.getSelectedIds().includes(elementId)) engine.selectElement(elementId, false);
+		if (!locked && !engine.getSelectedIds().includes(elementId)) engine.selectElement(elementId, false);
+		const targetIds = locked ? [elementId] : engine.getSelectedIds();
 		const x = Math.min(Math.max(8, clientX), Math.max(8, window.innerWidth - 204));
 		const y = Math.min(Math.max(8, clientY), Math.max(8, window.innerHeight - 164));
-		setContextMenu({ x, y, targetIds: engine.getSelectedIds() });
+		setContextMenu({ x, y, targetIds });
 	};
 
 	const hitMediaAtClientPoint = (clientX: number, clientY: number): string | null => {
@@ -491,13 +495,14 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 
 	const deleteContextTargets = () => {
 		if (!editable()) return;
-		engine?.deleteSelected();
+		engine?.deleteElements(contextMenu()?.targetIds ?? []);
 		closeContextMenu();
 	};
 
 	const toggleContextLock = () => {
 		if (!editable()) return;
-		engine?.setSelectedLocked(!contextMenuAllLocked());
+		const targetIds = contextMenu()?.targetIds ?? [];
+		if (targetIds.length > 0) engine?.setElementsLocked(targetIds, !contextMenuAllLocked());
 		closeContextMenu();
 	};
 
