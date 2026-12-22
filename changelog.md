@@ -1,5 +1,15 @@
 # Histórico de atualizações
 
+## v0.8.10
+
+### Notas Canvas
+
+- A seleção retangular agora usa coordenadas de mundo corretas com zoom e pan, selecionando textos e elementos corretamente mesmo em retângulos estreitos.
+- Gestos de ponteiro no Canvas finalizam a animação de zoom antes de calcular as coordenadas, evitando seleções incorretas ao iniciar uma seleção durante o zoom.
+- Redimensionar um texto agora altera apenas a caixa de texto: a fonte mantém o tamanho e o conteúdo se reorganiza para caber na caixa.
+- O tamanho da fonte pode ser ajustado pelo controle na barra inferior quando a ferramenta de texto ou um texto está selecionado.
+- A edição de texto em caixa agora acompanha a largura e a quebra de linha da caixa.
+
 ## v0.8.9
 
 ### Notas Canvas
