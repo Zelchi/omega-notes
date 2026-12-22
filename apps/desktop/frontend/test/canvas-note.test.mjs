@@ -66,7 +66,7 @@ test('canvas document defaults and decoder validate shapes, text, and media', ()
 		version: 1,
 		elements: [
 			{ id: uuid(1), type: 'rectangle', x: 0, y: 0, width: 10, height: 20 },
-			{ id: uuid(2), type: 'text', x: 5, y: 5, text: 'Hello', fontSize: 22, bold: true, italic: true, underline: true, strike: true },
+			{ id: uuid(2), type: 'text', x: 5, y: 5, text: 'Hello', fontSize: 22, bold: true, italic: true, underline: true, strike: true, textBox: true },
 			{ id: uuid(3), type: 'image', x: 0, y: 0, width: 120, height: 80, imageId: uuid(9), locked: true },
 			{ id: uuid(4), type: 'audio', x: 0, y: 0, width: 340, height: 54, audioId: uuid(8), extension: 'mp3' },
 			{ id: uuid(5), type: 'video', x: 0, y: 0, width: 360, height: 203, dataUrl: 'data:video/mp4;base64,AAAA', extension: 'mp4' },
@@ -79,6 +79,7 @@ test('canvas document defaults and decoder validate shapes, text, and media', ()
 	assert.equal(document.elements[1].italic, true);
 	assert.equal(document.elements[1].underline, true);
 	assert.equal(document.elements[1].strike, true);
+	assert.equal(document.elements[1].textBox, true);
 	assert.equal(document.elements[2].imageId, uuid(9));
 	assert.equal(document.elements[2].locked, true);
 	assert.equal(document.elements[3].volume, 0.5);
@@ -102,6 +103,7 @@ test('canvas document defaults and decoder validate shapes, text, and media', ()
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'text', text: 'Hello', italic: 1 })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'text', text: 'Hello', underline: 'yes' })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'text', text: 'Hello', strike: 0 })] },
+		{ format: 'omega-canvas', elements: [sampleElement({ type: 'text', text: 'Hello', textBox: 'yes' })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'image', width: 100, height: 100, imageId: 'bad' })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'image', width: 0, height: 100, imageId: uuid(9) })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'audio', width: 100, height: 30, audioId: uuid(8), extension: 'exe' })] },
@@ -296,7 +298,13 @@ test('canvas text formatting toolbar, schema, and engine rendering stay aligned'
 	assert.match(editor, /request\(\)\.italic \? "italic" : "normal"/);
 	assert.match(editor, /styles\.textFormatGroupOpen/);
 	assert.match(editor, /inert=\{!textControlsActive\(\)\}/);
-	assert.match(style, /const textFormatGroupWidth = 161/);
+	assert.match(editor, /textFontSize/);
+	assert.match(editor, /setTextFontSize/);
+	assert.match(editor, /stepTextFontSize/);
+	assert.match(editor, /type="number"/);
+	assert.match(editor, /canvasFontSize/);
+	assert.match(style, /const textFormatGroupWidth = 254/);
+	assert.match(style, /fontSizeInput/);
 	assert.match(style, /width 220ms \$\{textFormatEase\}/);
 	assert.match(style, /"\(prefers-reduced-motion: reduce\)": \{ transition: "none" \}/);
 	assert.match(icons, /BoldIcon/);
@@ -307,9 +315,15 @@ test('canvas text formatting toolbar, schema, and engine rendering stay aligned'
 	assert.match(engine, /fontStyle: textFontStyle\(element\)/);
 	assert.match(engine, /textDecoration: textDecoration\(element\)/);
 	assert.match(engine, /\.\.\.\(this\.style\.bold \? \{ bold: true \} : \{\}\)/);
+	assert.match(engine, /measureTextLayout/);
+	assert.match(engine, /layoutTextBox/);
+	assert.match(engine, /textBox: true/);
+	assert.doesNotMatch(engine, /scaledFont/);
 	assert.match(schema, /for \(const key of \["bold", "italic", "underline", "strike"\] as const\)/);
 	assert.equal(pt.underline, 'Sublinhado');
 	assert.equal(en.underline, 'Underline');
+	assert.equal(pt.canvasFontSize, 'Tamanho da fonte');
+	assert.equal(en.canvasFontSize, 'Font size');
 	assert.equal(Object.keys(pt).length, Object.keys(en).length);
 });
 
