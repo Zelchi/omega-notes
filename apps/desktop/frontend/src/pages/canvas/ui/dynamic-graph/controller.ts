@@ -4,6 +4,7 @@ import { ForceLayout } from "../../lib/force-layout";
 import { graphEdges } from "../../lib/graph";
 import type { Point, View } from "../../model/graph";
 import type { ContextMenu, GraphCanvasProps } from "../graph-canvas/types";
+import { createViewZoomController } from "../../model/smooth-view";
 
 type Gesture = { pointerId: number; target: HTMLElement; kind: "pan" | "node"; nodeId?: string;
 	start: Point; origin: Point; moved: boolean; beforePositions?: Record<string, Point> };
@@ -80,6 +81,13 @@ export const useDynamicGraph = (props: GraphCanvasProps, getBoard: () => HTMLEle
 		clearTimeout(saveTimer);
 		saveTimer = setTimeout(save, 200);
 	};
+	const viewZoom = createViewZoomController({
+		getView: view,
+		applyView: next => setView(next),
+		minScale: 0.15,
+		maxScale: 2.5,
+		onSettled: scheduleSave,
+	});
 	const animate = (time: number): void => {
 		frame = undefined;
 		if (!mounted || document.hidden || props.suspended) return;
@@ -113,6 +121,7 @@ export const useDynamicGraph = (props: GraphCanvasProps, getBoard: () => HTMLEle
 		const restore = props.restoration;
 		if (!restore || restore.layout !== "dynamic") return;
 		untrack(() => {
+			viewZoom.cancel();
 			finish();
 			setContextMenu(undefined);
 			simulation.restorePositions(restore.positions);
@@ -125,6 +134,7 @@ export const useDynamicGraph = (props: GraphCanvasProps, getBoard: () => HTMLEle
 
 	const fit = (): void => {
 		if (gesture) return;
+		viewZoom.cancel();
 		const rect = getBoard().getBoundingClientRect();
 		const points = Object.values(positions());
 		if (!points.length) { setView({ x: rect.width / 2, y: rect.height / 2, scale: 1 }); return; }
@@ -160,6 +170,7 @@ export const useDynamicGraph = (props: GraphCanvasProps, getBoard: () => HTMLEle
 			openMenu(event, nodeId);
 			return;
 		}
+		viewZoom.complete();
 		event.preventDefault(); event.stopPropagation();
 		setContextMenu(undefined);
 		const draggingNode = nodeId && event.button === 0;
@@ -203,22 +214,17 @@ export const useDynamicGraph = (props: GraphCanvasProps, getBoard: () => HTMLEle
 			});
 		}
 	};
-	const zoom = (scale: number, x: number, y: number): void => {
-		if (gesture) return;
-		const previous = view();
-		const next = Math.max(0.15, Math.min(2.5, scale));
-		setView({ x: x - (x - previous.x) / previous.scale * next, y: y - (y - previous.y) / previous.scale * next, scale: next });
-		scheduleSave();
-	};
 	const wheel = (event: WheelEvent): void => {
 		event.preventDefault();
+		if (gesture) return;
 		const rect = getBoard().getBoundingClientRect();
 		const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rect.height : 1);
-		zoom(view().scale * Math.exp(-delta * 0.001), event.clientX - rect.left, event.clientY - rect.top);
+		viewZoom.zoomByFactor(Math.exp(-delta * 0.001), event.clientX - rect.left, event.clientY - rect.top);
 	};
 	const zoomBy = (factor: number): void => {
+		if (gesture) return;
 		const rect = getBoard().getBoundingClientRect();
-		zoom(view().scale * factor, rect.width / 2, rect.height / 2);
+		viewZoom.zoomByFactor(factor, rect.width / 2, rect.height / 2);
 	};
 	const openMenu = (event: MouseEvent, noteId: string): void => {
 		event.preventDefault(); event.stopPropagation();
@@ -253,6 +259,7 @@ export const useDynamicGraph = (props: GraphCanvasProps, getBoard: () => HTMLEle
 		window.addEventListener("pointerdown", outside);
 		window.addEventListener("keydown", escape);
 		onCleanup(() => {
+			viewZoom.cancel();
 			finish();
 			mounted = false;
 			unregisterHistory();

@@ -28,6 +28,8 @@ import {
 
 const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 4;
+const ZOOM_STEP = 0.1;
+const ZOOM_ANIMATION_MS = 180;
 const GRID_SPACING = 28;
 
 const createElementId = (): string => {
@@ -40,6 +42,8 @@ const createElementId = (): string => {
 const createSeed = (): number => Math.floor(Math.random() * 2147483640) + 1;
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
+
+const snapZoom = (value: number): number => clamp(Math.round(value * 10) / 10, MIN_ZOOM, MAX_ZOOM);
 
 const TEXT_ONLY_PATCH_KEYS = ["fontSize", "bold", "italic", "underline", "strike"] as const;
 
@@ -90,6 +94,9 @@ export class CanvasEngine {
 	private tool: CanvasTool = "select";
 	private style: CanvasToolStyle = { ...DEFAULT_CANVAS_TOOL_STYLE };
 	private camera: CanvasCamera = { x: 0, y: 0, zoom: 1 };
+	private zoomTarget = 1;
+	private zoomFrame: number | null = null;
+	private zoomDestination: CanvasCamera | null = null;
 	private active = false;
 	private canEdit = true;
 	private callbacks: CanvasEngineCallbacks;
@@ -600,15 +607,20 @@ export class CanvasEngine {
 	}
 
 	resetCamera(): void {
-		this.camera = { x: 0, y: 0, zoom: 1 };
-		this.applyCamera();
-		this.callbacks.onCameraChange?.({ ...this.camera });
+		this.cancelZoomAnimation();
+		this.zoomTarget = 1;
+		this.applyCameraState({ x: 0, y: 0, zoom: 1 });
 	}
 
-	zoomBy(factor: number): void {
-		const centerX = this.stage.width() / 2;
-		const centerY = this.stage.height() / 2;
-		this.zoomAroundScreenPoint(centerX, centerY, this.camera.zoom * factor);
+	zoomByStep(direction: 1 | -1, screenX?: number, screenY?: number): void {
+		const nextTarget = snapZoom(this.zoomTarget + direction * ZOOM_STEP);
+		if (nextTarget === this.zoomTarget) return;
+		this.zoomTarget = nextTarget;
+		this.animateZoomTo(
+			nextTarget,
+			screenX ?? this.stage.width() / 2,
+			screenY ?? this.stage.height() / 2,
+		);
 	}
 
 	commitTextEdit(
@@ -691,6 +703,7 @@ export class CanvasEngine {
 	destroy(): void {
 		if (this.destroyed) return;
 		this.destroyed = true;
+		this.cancelZoomAnimation();
 		if (this.marqueeStart) {
 			this.marqueeStart = null;
 			this.callbacks.onMarqueeChange?.(false);
@@ -751,17 +764,72 @@ export class CanvasEngine {
 		this.overlayLayer.batchDraw();
 	}
 
-	private zoomAroundScreenPoint(screenX: number, screenY: number, targetZoom: number): void {
-		const nextZoom = clamp(targetZoom, MIN_ZOOM, MAX_ZOOM);
-		const worldPointX = (screenX - this.camera.x) / this.camera.zoom;
-		const worldPointY = (screenY - this.camera.y) / this.camera.zoom;
-		this.camera = {
+	private applyCameraState(camera: CanvasCamera): void {
+		this.camera = camera;
+		this.applyCamera();
+		this.callbacks.onCameraChange?.({ ...this.camera });
+	}
+
+	private cancelZoomAnimation(): void {
+		if (this.zoomFrame !== null) {
+			cancelAnimationFrame(this.zoomFrame);
+			this.zoomFrame = null;
+		}
+		this.zoomDestination = null;
+	}
+
+	private completeZoomAnimation(): void {
+		if (this.zoomFrame === null) return;
+		const destination = this.zoomDestination;
+		this.cancelZoomAnimation();
+		if (destination) {
+			this.zoomTarget = destination.zoom;
+			this.applyCameraState({ ...destination });
+		}
+	}
+
+	private animateZoomTo(targetZoom: number, screenX: number, screenY: number): void {
+		const from = { ...this.camera };
+		const nextZoom = snapZoom(targetZoom);
+		const worldPointX = (screenX - from.x) / from.zoom;
+		const worldPointY = (screenY - from.y) / from.zoom;
+		const destination: CanvasCamera = {
 			zoom: nextZoom,
 			x: screenX - worldPointX * nextZoom,
 			y: screenY - worldPointY * nextZoom,
 		};
-		this.applyCamera();
-		this.callbacks.onCameraChange?.({ ...this.camera });
+		this.cancelZoomAnimation();
+		const reduceMotion = typeof window !== "undefined"
+			&& window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+		if (reduceMotion || Math.abs(destination.zoom - from.zoom) < 0.0001) {
+			this.zoomTarget = destination.zoom;
+			this.applyCameraState(destination);
+			return;
+		}
+		this.zoomDestination = destination;
+		const startedAt = performance.now();
+		const tick = (now: number) => {
+			if (this.destroyed) {
+				this.zoomFrame = null;
+				this.zoomDestination = null;
+				return;
+			}
+			const progress = Math.min(1, Math.max(0, (now - startedAt) / ZOOM_ANIMATION_MS));
+			const eased = 1 - Math.pow(1 - progress, 3);
+			this.applyCameraState({
+				x: from.x + (destination.x - from.x) * eased,
+				y: from.y + (destination.y - from.y) * eased,
+				zoom: from.zoom + (destination.zoom - from.zoom) * eased,
+			});
+			if (progress < 1) {
+				this.zoomFrame = requestAnimationFrame(tick);
+			} else {
+				this.zoomFrame = null;
+				this.zoomDestination = null;
+				this.zoomTarget = destination.zoom;
+			}
+		};
+		this.zoomFrame = requestAnimationFrame(tick);
 	}
 
 	private pointerToWorld(screenX: number, screenY: number): CanvasPoint {
@@ -1153,11 +1221,9 @@ export class CanvasEngine {
 		this.stage.on("wheel", (event) => {
 			event.evt.preventDefault();
 			const pointer = this.stage.getPointerPosition();
-			if (!pointer) return;
-			const scaleBy = 1.09;
+			if (!pointer || event.evt.deltaY === 0) return;
 			const direction = event.evt.deltaY > 0 ? -1 : 1;
-			const nextZoom = direction > 0 ? this.camera.zoom * scaleBy : this.camera.zoom / scaleBy;
-			this.zoomAroundScreenPoint(pointer.x, pointer.y, nextZoom);
+			this.zoomByStep(direction, pointer.x, pointer.y);
 		});
 
 		this.stage.on("mousedown touchstart", (event) => {
@@ -1167,6 +1233,7 @@ export class CanvasEngine {
 			const mouseButton = "button" in event.evt ? event.evt.button : 0;
 			if (mouseButton === 2) return;
 			if (mouseButton === 1 || this.spacePressed || !this.canEdit) {
+				this.completeZoomAnimation();
 				this.isPanning = true;
 				this.panLastPointer = [pointer.x, pointer.y];
 				this.updateCursor();
@@ -1465,6 +1532,7 @@ export class CanvasEngine {
 	private startRightPan(pointerId: number, clientX: number, clientY: number, event: Event, button: 1 | 2): void {
 		if (!this.active || this.rightPanPointerId !== null) return;
 		if (!this.canStartRightPan(event.target)) return;
+		this.completeZoomAnimation();
 		event.preventDefault();
 		event.stopPropagation();
 		this.rightPanPointerId = pointerId;
