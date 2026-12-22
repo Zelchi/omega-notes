@@ -229,7 +229,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		setMarqueeActive(false);
 		const current = textEdit();
 		if (current && engine && !disposed && props.noteId === mountedNoteId) {
-			engine.commitTextEdit(current.elementId, current.worldX, current.worldY, textDraft(), current.fontSize, current.color, !textEditRecorded);
+			engine.commitTextEdit(current.elementId, current.worldX, current.worldY, textDraft(), current.fontSize, current.color, !textEditRecorded, current);
 		}
 		engine?.setEditingTextId(null);
 		textEditRecorded = false;
@@ -254,6 +254,19 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		if (selectedIds().length > 0) engine?.patchSelectedElements(patch);
 	};
 
+	const withTextElementDimensions = (request: CanvasTextEditRequest): CanvasTextEditRequest => {
+		const element = request.elementId
+			? engine?.getState().elements.find((item) => item.id === request.elementId)
+			: undefined;
+		if (element?.type !== "text") return request;
+		return {
+			...request,
+			textBox: element.textBox === true,
+			width: element.width,
+			height: element.height,
+		};
+	};
+
 	const toggleTextFormat = (format: CanvasTextFormat) => {
 		if (!editable() || !textControlsActive()) return;
 		const next = !textFormatActive(format);
@@ -264,7 +277,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		if (current) {
 			const request: CanvasTextEditRequest = { ...current };
 			request[format] = next;
-			setTextEdit(request);
+			setTextEdit(withTextElementDimensions(request));
 		}
 	};
 
@@ -275,7 +288,9 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		const next = normalizeFontSize(parsed);
 		updateStyle({ fontSize: next });
 		const current = textEdit();
-		if (current) setTextEdit({ ...current, fontSize: next });
+		if (current) {
+			setTextEdit(withTextElementDimensions({ ...current, fontSize: next }));
+		}
 		return next;
 	};
 
@@ -300,9 +315,18 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 			current.fontSize,
 			current.color,
 			!textEditRecorded,
+			current,
 		);
 		if (nextId !== null || current.elementId) textEditRecorded = true;
-		if (nextId !== current.elementId) setTextEdit({ ...current, elementId: nextId });
+		const nextRequest = withTextElementDimensions({ ...current, elementId: nextId });
+		if (
+			nextId !== current.elementId
+			|| nextRequest.width !== current.width
+			|| nextRequest.height !== current.height
+			|| nextRequest.textBox !== current.textBox
+		) {
+			setTextEdit(nextRequest);
+		}
 		if (nextId) {
 			engine.setEditingTextId(nextId);
 			engine.selectElement(nextId, false);
@@ -325,6 +349,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 			current.fontSize,
 			current.color,
 			!textEditRecorded,
+			current,
 		);
 		engine?.setEditingTextId(null);
 		textEditRecorded = false;
@@ -661,6 +686,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 				return;
 			}
 			if (event.target instanceof Node && textareaRef?.contains(event.target)) return;
+			if (event.target instanceof Element && event.target.closest("[data-omega-text-format]")) return;
 			suppressNextTextOpen = true;
 			commitTextEditor();
 		};
@@ -842,6 +868,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 							class={cx(styles.textFormatGroup, textControlsActive() && styles.textFormatGroupOpen)}
 							aria-hidden={!textControlsActive() || undefined}
 							inert={!textControlsActive()}
+							data-omega-text-format=""
 						>
 							<span class={styles.divider} aria-hidden="true" />
 							<span class={styles.fontSizeControl}>
@@ -850,6 +877,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 									class={styles.fontSizeButton}
 									aria-label={props.t("canvasFontSizeDecrease")}
 									title={props.t("canvasFontSizeDecrease")}
+									onMouseDown={(event) => event.preventDefault()}
 									onClick={() => stepTextFontSize(-1)}
 								>
 									−
@@ -870,9 +898,11 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 											event.preventDefault();
 											commitFontSizeInput(event.currentTarget);
 											event.currentTarget.blur();
+											textareaRef?.focus();
 										} else if (event.key === "Escape") {
 											event.currentTarget.value = String(textFontSize());
 											event.currentTarget.blur();
+											textareaRef?.focus();
 										}
 									}}
 									onChange={(event) => commitFontSizeInput(event.currentTarget)}
@@ -882,6 +912,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 									class={styles.fontSizeButton}
 									aria-label={props.t("canvasFontSizeIncrease")}
 									title={props.t("canvasFontSizeIncrease")}
+									onMouseDown={(event) => event.preventDefault()}
 									onClick={() => stepTextFontSize(1)}
 								>
 									+
@@ -899,6 +930,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 											aria-label={label()}
 											aria-pressed={textFormatActive(item.format)}
 											title={item.shortcut ? `${label()} (${item.shortcut})` : label()}
+											onMouseDown={(event) => event.preventDefault()}
 											onClick={() => toggleTextFormat(item.format)}
 										>
 											<FormatIcon />
@@ -955,29 +987,36 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 							value={textDraft()}
 							spellcheck={false}
 							style={{
-								left: `${request().screenX}px`,
-								top: `${request().screenY}px`,
+								left: `${request().worldX * camera().zoom + camera().x}px`,
+								top: `${request().worldY * camera().zoom + camera().y}px`,
 								"caret-color": request().color,
-								"font-size": `${Math.max(10, request().fontSize * request().zoom)}px`,
+								"font-size": `${Math.max(10, request().fontSize * camera().zoom)}px`,
 								"font-weight": request().bold ? 700 : 400,
 								"font-style": request().italic ? "italic" : "normal",
 								"text-decoration": [
 									request().underline ? "underline" : "",
 									request().strike ? "line-through" : "",
 								].filter(Boolean).join(" ") || "none",
-								padding: `${4 * request().zoom}px`,
+								padding: `${4 * camera().zoom}px`,
 								"white-space": request().textBox ? "pre-wrap" : "pre",
+								"overflow-wrap": request().textBox ? "break-word" : undefined,
 								width: request().textBox && request().width !== undefined
-									? `${Math.max(24, request().width ?? 0) * request().zoom}px`
+									? `${Math.max(24, request().width ?? 0) * camera().zoom}px`
 									: undefined,
 								height: request().textBox && request().height !== undefined
-									? `${Math.max(20, request().height ?? 0) * request().zoom}px`
+									? `${Math.max(20, request().height ?? 0) * camera().zoom}px`
 									: undefined,
+								transform: request().rotation ? `rotate(${request().rotation}deg)` : undefined,
+								"transform-origin": "0 0",
 							}}
 							onPointerDown={(event) => event.stopPropagation()}
 							onMouseDown={(event) => event.stopPropagation()}
 							onInput={(event) => updateTextDraft(event.currentTarget.value)}
-							onBlur={commitTextEditor}
+							onBlur={(event) => {
+								const next = event.relatedTarget;
+								if (next instanceof Element && next.closest("[data-omega-text-format]")) return;
+								commitTextEditor();
+							}}
 							onKeyDown={(event) => {
 								if ((event.ctrlKey || event.metaKey) && !event.altKey) {
 									const key = event.key.toLowerCase();
@@ -989,15 +1028,13 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 										return;
 									}
 								}
+								if (event.key === "Enter") {
+									event.stopPropagation();
+									return;
+								}
 								if (event.key === "Escape") {
 									event.preventDefault();
 									event.stopPropagation();
-									textEditRecorded = false;
-									engine?.setEditingTextId(null);
-									setTextEdit(null);
-								} else if (event.key === "Enter" && (event.ctrlKey || event.metaKey || !event.shiftKey)) {
-									event.preventDefault();
-									commitTextEditor();
 								}
 							}}
 						/>

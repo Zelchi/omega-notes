@@ -51,6 +51,7 @@ export type CanvasTextEditRequest = {
 	textBox?: boolean;
 	width?: number;
 	height?: number;
+	rotation?: number;
 };
 
 export type CanvasEngineCallbacks = {

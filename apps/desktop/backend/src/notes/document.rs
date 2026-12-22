@@ -557,6 +557,26 @@ mod tests {
     }
 
     #[test]
+    fn canvas_document_preserves_text_box_and_formatting_flags() {
+        let mut raw = canvas_json();
+        for key in ["bold", "italic", "underline", "strike", "textBox"] {
+            raw["elements"][0][key] = true.into();
+        }
+        let document: NoteDocument = serde_json::from_value(raw).unwrap();
+        validate_document(&document).unwrap();
+        let encoded = serde_json::to_value(&document).unwrap();
+        for key in ["bold", "italic", "underline", "strike", "textBox"] {
+            assert_eq!(encoded["elements"][0][key], true, "missing {key}");
+        }
+
+        let default_document: NoteDocument = serde_json::from_value(canvas_json()).unwrap();
+        let encoded_default = serde_json::to_value(&default_document).unwrap();
+        for key in ["bold", "italic", "underline", "strike", "textBox"] {
+            assert!(encoded_default["elements"][0].get(key).is_none(), "unexpected {key}");
+        }
+    }
+
+    #[test]
     fn text_and_canvas_documents_keep_their_serde_formats() {
         assert_eq!(
             serde_json::to_value(empty_document()).unwrap()["format"],

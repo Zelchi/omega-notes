@@ -226,6 +226,16 @@ pub(crate) struct CanvasElement {
     pub(crate) text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) font_size: Option<f64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) bold: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) italic: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) underline: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) strike: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) text_box: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) image_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

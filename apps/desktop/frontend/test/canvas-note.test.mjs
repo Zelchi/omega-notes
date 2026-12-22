@@ -298,6 +298,9 @@ test('canvas text formatting toolbar, schema, and engine rendering stay aligned'
 	assert.match(editor, /request\(\)\.italic \? "italic" : "normal"/);
 	assert.match(editor, /styles\.textFormatGroupOpen/);
 	assert.match(editor, /inert=\{!textControlsActive\(\)\}/);
+	assert.doesNotMatch(editor, /event\.key === "Enter"[\s\S]{0,100}commitTextEditor/);
+	assert.doesNotMatch(editor, /event\.key === "Escape"[\s\S]{0,160}setTextEdit\(null\)/);
+	assert.match(editor, /if \(event\.key === "Enter"\) \{\s*event\.stopPropagation\(\);/);
 	assert.match(editor, /textFontSize/);
 	assert.match(editor, /setTextFontSize/);
 	assert.match(editor, /stepTextFontSize/);
@@ -314,9 +317,10 @@ test('canvas text formatting toolbar, schema, and engine rendering stay aligned'
 	assert.match(engine, /const TEXT_ONLY_PATCH_KEYS = \["fontSize", "bold", "italic", "underline", "strike"\]/);
 	assert.match(engine, /fontStyle: textFontStyle\(element\)/);
 	assert.match(engine, /textDecoration: textDecoration\(element\)/);
-	assert.match(engine, /\.\.\.\(this\.style\.bold \? \{ bold: true \} : \{\}\)/);
+	assert.match(engine, /\.\.\.\(bold \? \{ bold: true \} : \{\}\)/);
 	assert.match(engine, /measureTextLayout/);
 	assert.match(engine, /layoutTextBox/);
+	assert.match(engine, /const flowHeight = widthChanged && !heightScaled/);
 	assert.match(engine, /textBox: true/);
 	assert.doesNotMatch(engine, /scaledFont/);
 	assert.match(schema, /for \(const key of \["bold", "italic", "underline", "strike"\] as const\)/);
@@ -325,6 +329,82 @@ test('canvas text formatting toolbar, schema, and engine rendering stay aligned'
 	assert.equal(pt.canvasFontSize, 'Tamanho da fonte');
 	assert.equal(en.canvasFontSize, 'Font size');
 	assert.equal(Object.keys(pt).length, Object.keys(en).length);
+});
+
+test('the text tool can select, drag, resize, and double-click edit existing texts', async () => {
+	const engine = await source('../src/features/manage-canvas-note/model/canvas-engine.ts');
+	assert.match(engine, /const textToolText = this\.tool === "text" && currentElement\?\.type === "text"/);
+	assert.match(engine, /this\.tool === "text" && element\?\.type === "text"/);
+	assert.match(engine, /this\.tool === "text" && element\.type === "text"/);
+	assert.match(engine, /if \(tool === "text"\) \{\s*let changed = false;/);
+	assert.match(engine, /registerTransformerTextClick\(event\.target\)/);
+	assert.match(engine, /finishPendingTextClick\(\)/);
+	assert.match(engine, /private requestTextEdit\(element: CanvasElement\): void/);
+	assert.match(engine, /node\.on\("dragstart", \(\) => \{\s*this\.pendingTextClick = null;/);
+	assert.match(engine, /if \(this\.tool === "text"\) \{\s*if \(this\.isTransformerTarget\(event\.target\)\) \{/);
+});
+
+test('canvas text editing keeps trailing line breaks and grows the box height', async () => {
+	const [editor, engine] = await Promise.all([
+		source('../src/features/manage-canvas-note/ui/canvas-note-editor/index.tsx'),
+		source('../src/features/manage-canvas-note/model/canvas-engine.ts'),
+	]);
+	assert.match(engine, /const text = rawText;/);
+	assert.doesNotMatch(engine, /rawText\.trimEnd\(\)/);
+	assert.match(engine, /previousContentHeight/);
+	assert.match(engine, /existing\.height \+ \(nextContentHeight - previousContentHeight\)/);
+	assert.match(editor, /const nextRequest = withTextElementDimensions/);
+	assert.match(editor, /nextRequest\.height !== current\.height/);
+	assert.match(engine, /rotation: element\.rotation \?\? 0/);
+	assert.match(editor, /transform: request\(\)\.rotation \? `rotate\(\$\{request\(\)\.rotation\}deg\)` : undefined/);
+	assert.match(editor, /request\(\)\.worldX \* camera\(\)\.zoom \+ camera\(\)\.x/);
+	assert.match(editor, /"overflow-wrap": request\(\)\.textBox \? "break-word" : undefined/);
+});
+
+test('text formatting while editing refreshes box dimensions and textarea size', async () => {
+	const [editor, engine] = await Promise.all([
+		source('../src/features/manage-canvas-note/ui/canvas-note-editor/index.tsx'),
+		source('../src/features/manage-canvas-note/model/canvas-engine.ts'),
+	]);
+	assert.match(editor, /withTextElementDimensions/);
+	assert.match(editor, /setTextEdit\(withTextElementDimensions\(request\)\)/);
+	assert.match(editor, /setTextEdit\(withTextElementDimensions\(\{ \.\.\.current, fontSize: next \}\)\)/);
+	assert.match(engine, /previousContentHeight/);
+	assert.match(engine, /element\.height \+ \(nextContentHeight - previousContentHeight\)/);
+});
+
+test('text formatting controls keep the text editor open while editing', async () => {
+	const editor = await source('../src/features/manage-canvas-note/ui/canvas-note-editor/index.tsx');
+	assert.match(editor, /data-omega-text-format=""/);
+	assert.match(editor, /event\.target\.closest\("\[data-omega-text-format\]"\s*\)\) return;/);
+	assert.match(editor, /if \(next instanceof Element && next\.closest\("\[data-omega-text-format\]"\s*\)\) return;/);
+	assert.match(editor, /onMouseDown=\{\(event\) => event\.preventDefault\(\)\}/);
+});
+
+test('retyping after clearing a text keeps its box size and formatting', async () => {
+	const [editor, engine] = await Promise.all([
+		source('../src/features/manage-canvas-note/ui/canvas-note-editor/index.tsx'),
+		source('../src/features/manage-canvas-note/model/canvas-engine.ts'),
+	]);
+	assert.match(engine, /textStyle\?: \{/);
+	assert.match(engine, /const bold = textStyle\?\.bold \?\? this\.style\.bold/);
+	assert.match(engine, /\.\.\.\(boxed \? \{ textBox: true \} : \{\}\)/);
+	assert.match(editor, /!textEditRecorded,\s*current,/);
+});
+
+test('clicking away with the text tool clears the previous text selection', async () => {
+	const engine = await source('../src/features/manage-canvas-note/model/canvas-engine.ts');
+	assert.match(engine, /private isTransformerTarget\(target: unknown\): boolean/);
+	assert.match(engine, /if \(this\.isTransformerTarget\(event\.target\)\) \{\s*this\.textPointerDown = null;/);
+	assert.match(engine, /if \(!event\.evt\.shiftKey\) this\.clearSelection\(\);/);
+	assert.match(engine, /if \(existing\?\.type === "text" && !existing\.locked\)/);
+});
+
+test('text box resizing is clamped and never flips through negative dimensions', async () => {
+	const engine = await source('../src/features/manage-canvas-note/model/canvas-engine.ts');
+	assert.match(engine, /private hasSelectedTextNode\(\): boolean/);
+	assert.match(engine, /if \(this\.hasSelectedTextNode\(\)\) \{\s*if \(newBox\.width < MIN_TEXT_BOX_WIDTH \|\| newBox\.height < MIN_TEXT_BOX_HEIGHT\) return oldBox;/);
+	assert.match(engine, /if \(rawScaleX <= 0 \|\| rawScaleY <= 0\) continue;/);
 });
 
 test('locked media ignores pointer selection while context menu still targets it', async () => {
