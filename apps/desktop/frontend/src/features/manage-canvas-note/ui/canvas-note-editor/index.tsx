@@ -669,7 +669,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 							class={styles.leftButton}
 							aria-label={props.t("canvasZoomOut")}
 							title={props.t("canvasZoomOut")}
-							onClick={() => engine?.zoomBy(1 / 1.15)}
+							onClick={() => engine?.zoomByStep(-1)}
 						>
 							−
 						</Button>
@@ -680,14 +680,14 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 							title={props.t("canvasZoomReset")}
 							onClick={() => engine?.resetCamera()}
 						>
-							{Math.round(zoom() * 100)}%
+							{Math.round(zoom() * 10) * 10}%
 						</Button>
 						<Button
 							type="button"
 							class={styles.leftButton}
 							aria-label={props.t("canvasZoomIn")}
 							title={props.t("canvasZoomIn")}
-							onClick={() => engine?.zoomBy(1.15)}
+							onClick={() => engine?.zoomByStep(1)}
 						>
 							+
 						</Button>

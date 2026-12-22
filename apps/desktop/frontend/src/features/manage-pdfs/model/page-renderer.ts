@@ -30,6 +30,7 @@ type RenderPdfPagesOptions = {
 	scaleFactor: number;
 	expectedSignatures: Map<number, string>;
 	previews: Map<number, CachedPdfPreview | undefined>;
+	onPageResized?: (page: number) => void;
 	onTextLayerReady: (page: number) => void;
 	onTextLayerError: () => void;
 };
@@ -68,6 +69,7 @@ export const createPdfPageRenderer = (environment: PdfPageRendererEnvironment) =
 			const cachedPreview = options.previews.get(pageNumber)?.signature === options.expectedSignatures.get(pageNumber)
 				? options.previews.get(pageNumber)
 				: undefined;
+			options.onPageResized?.(pageNumber);
 			if (cachedPreview) {
 				canvas.width = cachedPreview.bitmap.width;
 				canvas.height = cachedPreview.bitmap.height;

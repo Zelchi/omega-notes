@@ -9,7 +9,8 @@ import { readGraphState, saveGraphState as persistGraphState } from "../../api/g
 import type { GraphCanvasProps } from "./types";
 import { getCanvasStartupView } from "../../model/startup-view";
 import { getZipTieStrokeOutcome, isZipTieModifierGesture } from "../../model/zip-tie-gesture";
-import { zoomCameraView } from "./camera-zoom";
+import { maxCameraScale, minCameraScale } from "./camera-zoom";
+import { createViewZoomController } from "../../model/smooth-view";
 import { selectionBoxRect, selectionHitIds, selectionScreenRect, selectionWorldRect } from "./selection-hit-test";
 
 export const noteLockTargets = (noteId: string, selection: ReadonlySet<string>): string[] =>
@@ -93,6 +94,12 @@ export const useGraphCanvas = (props: GraphCanvasProps, getBoard: () => HTMLDivE
 			saveGraphState();
 		}, 180);
 	};
+	const viewZoom = createViewZoomController({
+		getView: view,
+		applyView: next => setView(next),
+		minScale: minCameraScale,
+		maxScale: maxCameraScale,
+	});
 
 	createEffect(() => {
 		positions();
@@ -155,6 +162,7 @@ export const useGraphCanvas = (props: GraphCanvasProps, getBoard: () => HTMLDivE
 		const restore = props.restoration;
 		if (!restore || restore.layout !== "static") return;
 		untrack(() => {
+			viewZoom.cancel();
 			gesture = undefined;
 			pendingMove = undefined;
 			setSelectionBox(undefined);
@@ -192,6 +200,7 @@ export const useGraphCanvas = (props: GraphCanvasProps, getBoard: () => HTMLDivE
 
 	onCleanup(() => {
 		disposed = true;
+		viewZoom.cancel();
 		if (gesture) flushPendingMove(gesture.pointerId);
 		recordMove(gesture);
 		setZipTieStroke(undefined);
@@ -306,6 +315,7 @@ export const useGraphCanvas = (props: GraphCanvasProps, getBoard: () => HTMLDivE
 	};
 	const beginZipTieStroke = (event: PointerEvent, noteId?: string): void => {
 		if (props.mode !== "edit" || props.busy || event.button !== 0 || gesture || zipTieDrag || zipTieStroke()) return;
+		viewZoom.complete();
 		event.preventDefault();
 		event.stopPropagation();
 		setContextMenu(undefined);
@@ -316,6 +326,7 @@ export const useGraphCanvas = (props: GraphCanvasProps, getBoard: () => HTMLDivE
 
 	const beginPan = (event: PointerEvent & { currentTarget: HTMLElement }): void => {
 		if (props.busy || gesture || (event.button !== 0 && event.button !== 1 && event.button !== 2)) return;
+		viewZoom.complete();
 		if (props.mode === "edit" && event.button === 0 && isZipTieModifierGesture(event)) { beginZipTieStroke(event); return; }
 		event.preventDefault();
 		setContextMenu(undefined);
@@ -379,6 +390,7 @@ export const useGraphCanvas = (props: GraphCanvasProps, getBoard: () => HTMLDivE
 		event.stopPropagation();
 		setContextMenu(undefined);
 		if (props.mode === "view") return;
+		viewZoom.complete();
 		if (isZipTieModifierGesture(event)) {
 			beginZipTieStroke(event, note.id);
 			return;
@@ -626,18 +638,15 @@ export const useGraphCanvas = (props: GraphCanvasProps, getBoard: () => HTMLDivE
 		setSelectionBox(undefined);
 	};
 
-	const zoomTo = (scale: number, anchorX: number, anchorY: number): void => {
-		if (gesture) return;
-		setView(zoomCameraView(view(), scale, anchorX, anchorY));
-	};
-
 	const zoomBy = (amount: number): void => {
+		if (gesture) return;
 		const rect = getBoard().getBoundingClientRect();
-		zoomTo(view().scale + amount, rect.width / 2, rect.height / 2);
+		viewZoom.zoomBy(amount, rect.width / 2, rect.height / 2);
 	};
 
 	const zoomWithWheel = (event: WheelEvent): void => {
 		event.preventDefault();
+		if (gesture) return;
 		const rect = getBoard().getBoundingClientRect();
 		const delta =
 			event.deltaY *
@@ -646,7 +655,7 @@ export const useGraphCanvas = (props: GraphCanvasProps, getBoard: () => HTMLDivE
 				: event.deltaMode === WheelEvent.DOM_DELTA_PAGE
 					? rect.height
 					: 1);
-		zoomTo(view().scale * Math.exp(-delta * 0.001), event.clientX - rect.left, event.clientY - rect.top);
+		viewZoom.zoomByFactor(Math.exp(-delta * 0.001), event.clientX - rect.left, event.clientY - rect.top);
 	};
 
 	const removeZipTie = (id: string): void => {

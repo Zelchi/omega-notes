@@ -20,8 +20,8 @@ import { createPdfHighlightActions } from "../model/highlight-actions";
 import { createPdfHighlightMenu, type PdfHighlightTextMenu } from "../model/highlight-menu";
 import { observePdfHighlightMenuDismissal } from "../model/highlight-menu-dismissal";
 import {
-	createPdfReaderNavigationController, handlePdfReaderWheelPageNavigation, handlePdfReaderWheelZoom,
-	maxPdfZoom, minPdfZoom, pdfZoomStep,
+	createPdfReaderNavigationController, getPdfZoomTarget, handlePdfReaderWheelPageNavigation, handlePdfReaderWheelZoom,
+	maxPdfZoom, minPdfZoom, pdfZoomStep, type PdfPageBounds,
 } from "../model/reader-controls";
 import { createPdfPageJumpInputHandlers } from "../model/page-jump-input";
 import { createPdfReaderZoomController, findPdfReaderZoomAnchor } from "../model/zoom-position";
@@ -43,6 +43,13 @@ type Props = {
 	onOpenNote: (note: NoteSummary) => void | Promise<void>;
 	onProgress: (documentId: string, page: number, pageCount: number) => void;
 };
+
+const PDF_ZOOM_ANIMATION_MS = 160;
+
+const prefersReducedMotion = (): boolean =>
+	typeof window !== "undefined"
+	&& typeof window.matchMedia === "function"
+	&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const highlightColors: Record<PdfHighlightColor, { swatch: string; background: string; selected: string }> = {
 	yellow: { swatch: "#facc15", background: "rgb(250 204 21 / 38%)", selected: "rgb(234 179 8 / 54%)" },
@@ -95,6 +102,13 @@ const PdfReader: Component<Props> = props => {
 		isOverContextMenu: target => target instanceof Element && Boolean(target.closest(`.${styles.contextMenu}`)),
 	});
 	const pageElements = new Map<number, PdfPageNodes>();
+	const pageFrames = new Map<number, HTMLDivElement>();
+	let pageSpread: HTMLDivElement | undefined;
+	let zoomTarget = 1;
+	let zoomPreviewFrame: number | null = null;
+	let zoomPreviewScale = 1;
+	let zoomApplyPending = false;
+	let zoomPreviewRects = new Map<number, PdfPageBounds>();
 	const zoomController = createPdfReaderZoomController({
 		getZoom: zoom,
 		setZoom: value => setZoom(value),
@@ -181,6 +195,13 @@ const PdfReader: Component<Props> = props => {
 		setTextLayerReadyPages(new Set<number>());
 		setHighlightError(undefined);
 		setHighlightSaving(false);
+		if (zoomPreviewFrame !== null) {
+			cancelAnimationFrame(zoomPreviewFrame);
+			zoomPreviewFrame = null;
+		}
+		clearPageZoomPreview();
+		zoomApplyPending = false;
+		zoomTarget = zoom();
 		zoomController.resetDocument();
 		if (vaultId && documentId) {
 			void (async () => {
@@ -236,6 +257,11 @@ const PdfReader: Component<Props> = props => {
 
 	onMount(() => {
 		onCleanup(observePdfReaderResize(host, value => setSize(value)));
+		onCleanup(() => {
+			if (zoomPreviewFrame !== null) cancelAnimationFrame(zoomPreviewFrame);
+			zoomPreviewFrame = null;
+			clearPageZoomPreview();
+		});
 	});
 
 	createEffect(on(() => [
@@ -276,18 +302,26 @@ const PdfReader: Component<Props> = props => {
 				scaleFactor,
 				expectedSignatures,
 				previews: visiblePreviews,
+				onPageResized: clearPageZoomPreview,
 				onTextLayerReady: page => setTextLayerReadyPages(current => new Set(current).add(page)),
 				onTextLayerError: () => setHighlightError("pdfTextLayerFailed"),
 			});
 			if (cancelled || result.status === "cancelled") return;
 			if (result.status === "failed") {
 				if (!(result.error instanceof Error && result.error.name === "RenderingCancelledException")) {
+					clearPageZoomPreview();
+					zoomApplyPending = false;
+					zoomPreviewRects.clear();
+					zoomTarget = zoom();
 					setBusy(false);
 					setRenderFailed(true);
 				}
 				return;
 			}
 			restoreZoomPosition();
+			zoomApplyPending = false;
+			zoomPreviewRects.clear();
+			zoomPreviewScale = 1;
 			setBusy(false);
 			props.onProgress(props.document.id, progressPage(), document.numPages);
 			void preloadAdjacentPages(document, pages, document.numPages, width, height, scaleFactor, spread);
@@ -390,9 +424,112 @@ const PdfReader: Component<Props> = props => {
 		elements => elements.canvas?.getBoundingClientRect(),
 		event,
 	);
-	const changeZoom = (delta: number, anchor?: ReturnType<typeof getPdfZoomAnchor>) =>
-		zoomController.change(delta, anchor);
-	const resetZoom = zoomController.reset;
+
+	function clearPageZoomPreview(page?: number) {
+		if (page === undefined) {
+			for (const frame of pageFrames.values()) {
+				frame.style.transform = "";
+				frame.style.transformOrigin = "";
+			}
+			zoomPreviewRects.clear();
+			zoomPreviewScale = 1;
+			return;
+		}
+		const frame = pageFrames.get(page);
+		if (frame) {
+			frame.style.transform = "";
+			frame.style.transformOrigin = "";
+		}
+		zoomPreviewRects.delete(page);
+		if (zoomPreviewRects.size === 0) zoomPreviewScale = 1;
+	}
+
+	const captureZoomPreviewRects = (): void => {
+		if (zoomPreviewRects.size > 0) return;
+		for (const [page, frame] of pageFrames) {
+			const rect = frame.getBoundingClientRect();
+			zoomPreviewRects.set(page, { left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+		}
+	};
+
+	const defaultZoomAnchor = (): { x: number; y: number } => {
+		if (zoomPreviewRects.size > 0) {
+			let left = Infinity, right = -Infinity, top = Infinity;
+			for (const rect of zoomPreviewRects.values()) {
+				left = Math.min(left, rect.left);
+				right = Math.max(right, rect.left + rect.width);
+				top = Math.min(top, rect.top);
+			}
+			return { x: (left + right) / 2, y: top };
+		}
+		if (pageSpread) {
+			const rect = pageSpread.getBoundingClientRect();
+			return { x: rect.left + rect.width / 2, y: rect.top };
+		}
+		return { x: 0, y: 0 };
+	};
+
+	const applyZoomPreview = (ratio: number, anchor: { x: number; y: number }): void => {
+		zoomPreviewScale = ratio;
+		for (const [page, bounds] of zoomPreviewRects) {
+			const frame = pageFrames.get(page);
+			if (!frame) continue;
+			frame.style.transformOrigin = `${anchor.x - bounds.left}px ${anchor.y - bounds.top}px`;
+			frame.style.transform = `scale(${ratio})`;
+		}
+	};
+
+	const changeZoomImmediately = (delta: number, anchor?: ReturnType<typeof getPdfZoomAnchor>): boolean => {
+		if (zoomPreviewFrame !== null) {
+			cancelAnimationFrame(zoomPreviewFrame);
+			zoomPreviewFrame = null;
+		}
+		clearPageZoomPreview();
+		zoomApplyPending = false;
+		zoomTarget = zoom();
+		const changed = zoomController.change(delta, anchor);
+		if (changed) zoomTarget = zoom();
+		return changed;
+	};
+
+	const changeZoom = (delta: number, anchor?: ReturnType<typeof getPdfZoomAnchor>): boolean => {
+		if (busy() || zoomApplyPending || prefersReducedMotion()) return changeZoomImmediately(delta, anchor);
+		const nextTarget = getPdfZoomTarget(zoomTarget, delta);
+		if (nextTarget === zoomTarget) return false;
+		captureZoomPreviewRects();
+		const anchorPoint = anchor ? { x: anchor.clientX, y: anchor.clientY } : defaultZoomAnchor();
+		const fromRatio = zoomPreviewFrame !== null ? zoomPreviewScale : 1;
+		const toRatio = nextTarget / zoom();
+		if (zoomPreviewFrame !== null) {
+			cancelAnimationFrame(zoomPreviewFrame);
+			zoomPreviewFrame = null;
+		}
+		zoomTarget = nextTarget;
+		applyZoomPreview(fromRatio, anchorPoint);
+		const startedAt = performance.now();
+		const tick = (now: number) => {
+			const progress = Math.min(1, Math.max(0, (now - startedAt) / PDF_ZOOM_ANIMATION_MS));
+			const eased = 1 - Math.pow(1 - progress, 3);
+			applyZoomPreview(fromRatio + (toRatio - fromRatio) * eased, anchorPoint);
+			if (progress < 1) {
+				zoomPreviewFrame = requestAnimationFrame(tick);
+				return;
+			}
+			zoomPreviewFrame = null;
+			applyZoomPreview(toRatio, anchorPoint);
+			zoomApplyPending = true;
+			const changed = zoomController.change(nextTarget - zoom(), anchor);
+			if (!changed) {
+				clearPageZoomPreview();
+				zoomApplyPending = false;
+				zoomTarget = zoom();
+			}
+		};
+		zoomPreviewFrame = requestAnimationFrame(tick);
+		return true;
+	};
+
+	const resetZoom = () => changeZoom(minPdfZoom - zoomTarget);
 	const handlePdfWheel = (event: WheelEvent) => {
 		if (event.ctrlKey) {
 			handlePdfReaderWheelZoom(event, pageCount(), () => getPdfZoomAnchor(event), changeZoom);
@@ -470,11 +607,15 @@ const PdfReader: Component<Props> = props => {
 					onPointerLeave={finishPan}
 					onPointerCancel={finishPan}
 				>
-				<div class={styles.pageSpread} ref={scroll.setContent}>
+				<div class={styles.pageSpread} ref={element => { pageSpread = element; scroll.setContent(element); }}>
 					<For each={visiblePages()}>{page => {
-						onCleanup(() => pageElements.delete(page));
+						onCleanup(() => {
+							pageElements.delete(page);
+							pageFrames.delete(page);
+							zoomPreviewRects.delete(page);
+						});
 						return (
-							<div class={styles.pageFrame}>
+							<div class={styles.pageFrame} ref={element => { pageFrames.set(page, element); }}>
 								<canvas class={styles.canvas} ref={element => registerPageElement(page, "canvas", element)} />
 								<div class={styles.highlightLayer}>
 									<For each={highlights().filter(highlight => highlight.page === page)}>{highlight =>
