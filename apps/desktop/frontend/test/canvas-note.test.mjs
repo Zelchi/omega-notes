@@ -261,6 +261,7 @@ test('canvas media identities stay stable while editing and canvas editor remoun
 	assert.match(canvasIndex, /<Index each=\{mediaElements\(\)\}>/);
 	assert.match(canvasIndex, /updateElements\(new Map\(\[\[id, \{ height \}\]\]\), false\)/);
 	assert.match(canvasIndex, /updateElements\(new Map\(\[\[id, \{ volume \}\]\]\), false\)/);
+	assert.match(engine, /shouldOverdrawWholeArea: true/);
 	assert.match(mediaNode, /const elementType = createMemo\(\(\) => props\.element\.type\)/);
 	assert.match(mediaNode, /const sourceKey = createMemo\(\(\) => \{/);
 	assert.match(engine, /updateElements\(patches: ReadonlyMap<string, Partial<CanvasElement>>, recordHistory = true\)/);
