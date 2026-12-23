@@ -1,5 +1,16 @@
 # Histórico de atualizações
 
+## v0.8.13
+
+### Notas Canvas
+
+- A ferramenta Lock/Unlock agora dá feedback visual durante o arrasto: os elementos que serão afetados ficam temporariamente semitransparentes, como na borracha.
+- As setas podem ser grudadas também nas bordas de textos, acompanhando movimento, redimensionamento e rotação do texto.
+- A ponta da seta não fica mais presa apenas às extremidades dos shapes: perto da borda continua grudando, mas também é possível posicioná-la livremente, por exemplo próxima ao centro de um quadrado.
+- Seleção inteligente por camadas: clicar repetidamente em elementos sobrepostos alterna entre eles de cima para baixo e volta ao topo, respeitando a categoria da ferramenta ativa; a ferramenta Selecionar inclui mídias.
+- O ciclo de seleção não tem limite de tempo e é reiniciado ao clicar em outro ponto, arrastar, usar marquee, trocar de ferramenta, desfazer/refazer ou alterar a seleção.
+- Shift+clique continua selecionando de forma aditiva e o duplo clique em texto continua abrindo a edição em vez de ciclar.
+
 ## v0.8.12
 
 ### Notas Canvas
