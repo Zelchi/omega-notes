@@ -585,12 +585,14 @@ test('opening the canvas context menu keeps the active drawing tool and ignores 
 		source('../src/features/manage-canvas-note/ui/canvas-note-editor/index.tsx'),
 		source('../src/features/manage-canvas-note/model/canvas-engine.ts'),
 	]);
-	assert.match(editor, /const openContextMenu = \(elementId: string, clientX: number, clientY: number\) => \{/);
+	assert.match(editor, /const openContextMenu = \(elementId: string \| null, clientX: number, clientY: number\) => \{/);
 	assert.doesNotMatch(editor, /if \(activeTool\(\) !== "select"\) selectTool\("select"\);/);
 	assert.match(engine, /hitElementAtClientPoint\(clientX: number, clientY: number, includeSelectedBounds = false\): string \| null \{[\s\S]*?const hit = this\.sceneLayer\.getIntersection\(point\);/);
-	assert.match(editor, /engine\?\.hitElementAtClientPoint\(event\.clientX, event\.clientY, true\)/);
+	assert.match(editor, /const sceneId = engine\?\.hitElementAtClientPoint\(clientX, clientY, true\) \?\? null;/);
 	assert.match(editor, /engine\?\.deleteElements\(contextMenu\(\)\?\.targetIds \?\? \[\], true\);/);
 	assert.match(editor, /engine\?\.moveSelectedLayer\(direction, contextMenu\(\)\?\.targetIds \?\? \[\], true\);/);
+	assert.match(editor, /const resolveContextTargetId = \(fallbackId: string \| null, clientX: number, clientY: number\): string \| null => \{[\s\S]*?const sceneId = engine\?\.hitElementAtClientPoint\(clientX, clientY, true\) \?\? null;\s*return sceneId \?\? hitMediaAtClientPoint\(clientX, clientY\) \?\? fallbackId;/);
+	assert.match(editor, /const resolvedId = resolveContextTargetId\(elementId, clientX, clientY\);/);
 	assert.match(engine, /deleteElements\(ids: readonly string\[\], allowLocked = false\): void/);
 	assert.match(engine, /moveSelectedLayer\(direction: 1 \| -1, ids\?: readonly string\[\], allowLocked = false\): void/);
 	assert.doesNotMatch(editor, /disabled=\{!editable\(\) \|\| contextMenuAllLocked\(\)\}/);
@@ -667,7 +669,7 @@ test('locked media ignores pointer selection while context menu still targets it
 	assert.match(engine, /if \(!element \|\| element\.locked\) \{[\s\S]*?this\.selectedIds\.delete\(id\)/);
 	assert.match(engine, /setElementsLocked\(ids: readonly string\[\], locked: boolean\)/);
 	assert.match(engine, /deleteElements\(ids: readonly string\[\], allowLocked = false\): void/);
-	assert.match(editor, /const targetIds = locked \? \[elementId\] : engine\.getSelectedIds\(\)/);
+	assert.match(editor, /const targetIds = locked \? \[resolvedId\] : engine\.getSelectedIds\(\)/);
 	assert.match(editor, /engine\?\.setElementsLocked\(targetIds, !contextMenuAllLocked\(\)\)/);
 	assert.match(editor, /engine\?\.deleteElements\(contextMenu\(\)\?\.targetIds \?\? \[\], true\)/);
 });

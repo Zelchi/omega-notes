@@ -600,18 +600,6 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		engine?.updateElements(new Map([[id, { height }]]), false);
 	};
 
-	const openContextMenu = (elementId: string, clientX: number, clientY: number) => {
-		if (!editable() || !engine) return;
-		const target = props.document.elements.find((element) => element.id === elementId);
-		if (!target) return;
-		const locked = target.locked === true;
-		if (!locked && !engine.getSelectedIds().includes(elementId)) engine.selectElement(elementId, false);
-		const targetIds = locked ? [elementId] : engine.getSelectedIds();
-		const x = Math.min(Math.max(8, clientX), Math.max(8, window.innerWidth - 204));
-		const y = Math.min(Math.max(8, clientY), Math.max(8, window.innerHeight - 164));
-		setContextMenu({ x, y, targetIds });
-	};
-
 	const hitMediaAtClientPoint = (clientX: number, clientY: number): string | null => {
 		const point = screenToWorld(clientX, clientY);
 		const media = mediaElements();
@@ -627,13 +615,33 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		return null;
 	};
 
+	const resolveContextTargetId = (fallbackId: string | null, clientX: number, clientY: number): string | null => {
+		// Canvas elements are drawn above the media layer, so a shape/line/text under
+		// the pointer must win over a media element that happens to sit beneath it.
+		const sceneId = engine?.hitElementAtClientPoint(clientX, clientY, true) ?? null;
+		return sceneId ?? hitMediaAtClientPoint(clientX, clientY) ?? fallbackId;
+	};
+
+	const openContextMenu = (elementId: string | null, clientX: number, clientY: number) => {
+		if (!editable() || !engine) return;
+		const resolvedId = resolveContextTargetId(elementId, clientX, clientY);
+		if (!resolvedId) return;
+		const target = props.document.elements.find((element) => element.id === resolvedId);
+		if (!target) return;
+		const locked = target.locked === true;
+		if (!locked && !engine.getSelectedIds().includes(resolvedId)) engine.selectElement(resolvedId, false);
+		const targetIds = locked ? [resolvedId] : engine.getSelectedIds();
+		const x = Math.min(Math.max(8, clientX), Math.max(8, window.innerWidth - 204));
+		const y = Math.min(Math.max(8, clientY), Math.max(8, window.innerHeight - 164));
+		setContextMenu({ x, y, targetIds });
+	};
+
 	const handleCanvasContextMenu = (event: MouseEvent) => {
 		event.preventDefault();
 		if (!editable()) return;
 		const target = event.target;
 		if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) return;
-		const mediaId = hitMediaAtClientPoint(event.clientX, event.clientY);
-		const id = mediaId ?? engine?.hitElementAtClientPoint(event.clientX, event.clientY, true) ?? null;
+		const id = resolveContextTargetId(null, event.clientX, event.clientY);
 		if (!id) {
 			setContextMenu(null);
 			return;
