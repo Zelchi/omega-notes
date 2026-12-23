@@ -1,5 +1,11 @@
 # Histórico de atualizações
 
+## v0.8.14
+
+### Notas Canvas
+
+- Corrigido o menu de contexto sobre mídias: quando há uma linha, seta, shape ou texto desenhado por cima de uma imagem, o clique direito agora atua no elemento do canvas em vez da mídia abaixo, evitando apagar a imagem errada.
+
 ## v0.8.13
 
 ### Notas Canvas
