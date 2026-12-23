@@ -1,5 +1,18 @@
 # Histórico de atualizações
 
+## v0.8.12
+
+### Notas Canvas
+
+- Todas as ferramentas de desenho agora permitem selecionar, arrastar, redimensionar e rotacionar elementos existentes do mesmo tipo, mantendo a criação em área vazia.
+- As ferramentas de forma (retângulo, elipse e losango) foram unificadas em um único botão com submenu acima dele; clicar já ativa a última forma usada e o submenu fecha ao arrastar o canvas ou usar o botão direito.
+- Setas agora podem ser curvas, com controles de início, meio e fim, e a caixa de seleção acompanha o desenho em tempo real durante a edição.
+- As pontas das setas podem ser grudadas nas bordas de retângulos, elipses e losangos, acompanhando o movimento e o redimensionamento da forma e sendo persistidas no documento.
+- O tamanho da fonte passou a ser escolhido por um menu suspenso para cima com tamanhos predefinidos, usando 16 como padrão.
+- Nova ferramenta Lock/Unlock ao lado da borracha: arrastar pelo canvas bloqueia ou desbloqueia todos os elementos atingidos, com submenu para escolher o modo e atalhos K/U.
+- O menu de contexto agora mantém a ferramenta ativa, funciona em itens já selecionados e mantém apagar, subir e descer disponíveis mesmo para itens bloqueados.
+- Borda de seleção e seleção retangular atualizadas com as cores do app, com contorno visível em fundos claros e escuros.
+
 ## v0.8.11
 
 ### Notas Canvas
