@@ -395,7 +395,7 @@ test('retyping after clearing a text keeps its box size and formatting', async (
 test('clicking away with the text tool clears the previous text selection', async () => {
 	const engine = await source('../src/features/manage-canvas-note/model/canvas-engine.ts');
 	assert.match(engine, /private isTransformerTarget\(target: unknown\): boolean/);
-	assert.match(engine, /if \(this\.isTransformerTarget\(event\.target\)\) \{\s*this\.textPointerDown = null;/);
+	assert.match(engine, /if \(this\.isTransformerTarget\(event\.target\)\) \{\s*if \(this\.isTransformerBack\(event\.target\) && !event\.evt\.shiftKey\) \{[\s\S]*?this\.textPointerDown = null;/);
 	assert.match(engine, /if \(!event\.evt\.shiftKey\) this\.clearSelection\(\);/);
 	assert.match(engine, /if \(existing\?\.type === "text" && !existing\.locked\)/);
 });
@@ -538,7 +538,7 @@ test('the arrow tool can select, drag, resize, and curve existing arrows', async
 	const engine = await source('../src/features/manage-canvas-note/model/canvas-engine.ts');
 	assert.match(engine, /if \(activeToolType && element\?\.type !== activeToolType && id !== this\.editingTextId\) continue;/);
 	assert.match(engine, /this\.toolElementType\(this\.tool\) !== "arrow"/);
-	assert.match(engine, /if \(this\.isTransformerTarget\(event\.target\)\) return;/);
+	assert.match(engine, /if \(this\.isTransformerTarget\(event\.target\)\) \{\s*if \(this\.isTransformerBack\(event\.target\) && !event\.evt\.shiftKey\)/);
 	assert.match(engine, /rectangle: "rectangle",\s*ellipse: "ellipse",\s*diamond: "diamond",\s*line: "line",\s*freedraw: "freedraw"/);
 });
 
@@ -624,6 +624,34 @@ test('shape tools share one toolbar subbar following the existing note toolbar s
 	assert.equal(pt.canvasToolShapes, 'Formas');
 	assert.equal(en.canvasToolShapes, 'Shapes');
 	assert.equal(Object.keys(pt).length, Object.keys(en).length);
+});
+
+test('overlapping elements cycle on repeated clicks within the active tool category', async () => {
+	const [engine, editor, mediaNode] = await Promise.all([
+		source('../src/features/manage-canvas-note/model/canvas-engine.ts'),
+		source('../src/features/manage-canvas-note/ui/canvas-note-editor/index.tsx'),
+		source('../src/features/manage-canvas-note/ui/canvas-note-editor/canvas-media-node.tsx'),
+	]);
+	assert.match(engine, /const SELECTION_CYCLE_DISTANCE_PX = 6;/);
+	assert.match(engine, /private selectionCycle: \{/);
+	assert.match(engine, /private selectionCandidatesAtClientPoint\(clientX: number, clientY: number\): string\[\]/);
+	assert.match(engine, /return \[\.\.\.canvasCandidates, \.\.\.mediaCandidates\];/);
+	assert.match(engine, /if \(this\.tool === "select"\) return true;/);
+	assert.match(engine, /const activeToolType = this\.toolElementType\(this\.tool\);\s*return activeToolType !== undefined && element\.type === activeToolType;/);
+	assert.match(engine, /private advanceSelectionCycle\(clientX: number, clientY: number\): void/);
+	assert.match(engine, /const nextId = index >= 0 \? candidates\[\(index \+ 1\) % candidates\.length\] : candidates\[0\];/);
+	assert.match(engine, /private scheduleSelectionClickFromTransformer\(clientX: number, clientY: number\): void/);
+	assert.match(engine, /mode: samePoint && cycle\?\.selectedId === selectedId \? "advance" : "base"/);
+	assert.match(engine, /const isTextDoubleClick = currentElement\?\.type === "text"/);
+	assert.match(engine, /this\.finishPendingSelectionAdvance\(\);/);
+	assert.match(engine, /selectAtClientPoint\(id: string, additive: boolean, clientX: number, clientY: number\): string \| null/);
+	assert.match(engine, /if \(element\.type === "line" \|\| element\.type === "arrow" \|\| element\.type === "freedraw"\)/);
+	assert.match(engine, /if \(element\.type === "image" \|\| element\.type === "audio" \|\| element\.type === "video"\)/);
+	assert.match(engine, /Math\.hypot\(clientX - cycle\.clientX, clientY - cycle\.clientY\) > SELECTION_CYCLE_DISTANCE_PX/);
+	assert.match(editor, /engine\?\.selectAtClientPoint\(id, additive, clientX, clientY\)/);
+	assert.match(mediaNode, /onSelect: \(id: string, additive: boolean, clientX\?: number, clientY\?: number\) => string \| null \| void;/);
+	assert.match(mediaNode, /beginInteraction\(event, "move", undefined, true\)/);
+	assert.doesNotMatch(mediaNode, /wasSingleSelected/);
 });
 
 test('locked media ignores pointer selection while context menu still targets it', async () => {

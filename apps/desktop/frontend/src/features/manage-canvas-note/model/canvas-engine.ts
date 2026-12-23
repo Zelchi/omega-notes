@@ -41,6 +41,8 @@ const TEXT_FONT_FAMILY = "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe U
 const SELECTION_COLOR = "#e7e7e8";
 const SELECTION_ANCHOR_SIZE = 8;
 const ARROW_BINDING_SNAP_PX = 16;
+const SELECTION_CYCLE_DISTANCE_PX = 6;
+const SELECTION_HIT_TOLERANCE_PX = 10;
 
 const BINDABLE_ELEMENT_TYPES: ReadonlySet<CanvasElement["type"]> = new Set([
 	"rectangle",
@@ -49,7 +51,9 @@ const BINDABLE_ELEMENT_TYPES: ReadonlySet<CanvasElement["type"]> = new Set([
 	"text",
 ]);
 
-const isBindableElement = (element: CanvasElement | undefined): element is CanvasElement =>
+type BindableCanvasElement = CanvasElement & { type: "rectangle" | "ellipse" | "diamond" | "text" };
+
+const isBindableElement = (element: CanvasElement | undefined): element is BindableCanvasElement =>
 	Boolean(element && BINDABLE_ELEMENT_TYPES.has(element.type));
 
 type ElementSnap = {
@@ -347,6 +351,19 @@ export class CanvasEngine {
 	private lockLastPointer: CanvasPoint | null = null;
 	private lockSweepMode: "lock" | "unlock" | null = null;
 	private pendingLockIds = new Set<string>();
+	private selectionCycle: {
+		clientX: number;
+		clientY: number;
+		tool: CanvasTool;
+		candidates: string[];
+		selectedId: string;
+	} | null = null;
+	private pendingSelectionAdvance: {
+		clientX: number;
+		clientY: number;
+		tool: CanvasTool;
+		mode: "advance" | "base";
+	} | null = null;
 	private textPointerDown: CanvasPoint | null = null;
 	private pendingTextClick: { id: string; startX: number; startY: number; time: number } | null = null;
 	private lastTextClick: { id: string; time: number } | null = null;
@@ -547,6 +564,7 @@ export class CanvasEngine {
 	setTool(tool: CanvasTool): void {
 		if (!this.canEdit || this.tool === tool) return;
 		this.tool = tool;
+		this.resetSelectionCycle();
 		const targetType = this.toolElementType(tool);
 		if (targetType) {
 			let changed = false;
@@ -647,6 +665,7 @@ export class CanvasEngine {
 
 	undo(): void {
 		if (!this.canEdit) return;
+		this.resetSelectionCycle();
 		const previous = this.history.undo();
 		if (!previous) return;
 		this.state = { ...this.state, elements: previous };
@@ -658,6 +677,7 @@ export class CanvasEngine {
 
 	redo(): void {
 		if (!this.canEdit) return;
+		this.resetSelectionCycle();
 		const next = this.history.redo();
 		if (!next) return;
 		this.state = { ...this.state, elements: next };
@@ -723,6 +743,7 @@ export class CanvasEngine {
 	}
 
 	selectElement(id: string, additive = false): void {
+		this.resetSelectionCycle();
 		const element = this.elementMap.get(id);
 		if (!this.canEdit || !element || element.locked) return;
 		if (additive) {
@@ -831,6 +852,224 @@ export class CanvasEngine {
 			}
 		}
 		return null;
+	}
+
+	private resetSelectionCycle(): void {
+		this.selectionCycle = null;
+		this.pendingSelectionAdvance = null;
+	}
+
+	private clientPointFromStagePointer(pointer: CanvasPoint): CanvasPoint {
+		const bounds = this.container.getBoundingClientRect();
+		return [bounds.left + pointer[0], bounds.top + pointer[1]];
+	}
+
+	private isSelectionTool(): boolean {
+		return this.tool === "select" || this.toolElementType(this.tool) !== undefined;
+	}
+
+	private selectionAllowsElement(element: CanvasElement): boolean {
+		if (element.locked) return false;
+		if (this.tool === "select") return true;
+		const activeToolType = this.toolElementType(this.tool);
+		return activeToolType !== undefined && element.type === activeToolType;
+	}
+
+	private elementHitAtWorldPoint(element: CanvasElement, worldPoint: CanvasPoint): boolean {
+		const tolerance = SELECTION_HIT_TOLERANCE_PX / Math.max(0.01, this.camera.zoom);
+		if (element.type === "image" || element.type === "audio" || element.type === "video") {
+			const width = Math.max(1, Math.abs(element.width));
+			const height = Math.max(1, Math.abs(element.height));
+			return worldPoint[0] >= element.x && worldPoint[0] <= element.x + width
+				&& worldPoint[1] >= element.y && worldPoint[1] <= element.y + height;
+		}
+		if (isBindableElement(element)) {
+			const nearest = nearestPointOnBindableBoundary(element, worldPoint);
+			if (element.type === "text") return nearest.inside || nearest.distance <= tolerance;
+			if (element.fill !== "transparent") return nearest.inside || nearest.distance <= tolerance;
+			return nearest.distance <= tolerance;
+		}
+		if (element.type === "line" || element.type === "arrow" || element.type === "freedraw") {
+			const points = element.points?.length
+				? element.points
+				: element.type === "line"
+					? ([[0, 0], [Math.max(1, Math.abs(element.width)), Math.max(1, Math.abs(element.height))]] as CanvasPoint[])
+					: [];
+			if (points.length === 0) return false;
+			const [lx, ly] = shapeWorldToLocal(element, worldPoint);
+			const localPoint: CanvasPoint = [lx, ly];
+			const threshold = Math.max(tolerance, element.strokeWidth / 2 + tolerance * 0.5);
+			const closerToPolyline = (samples: readonly CanvasPoint[]): boolean => {
+				if (samples.length === 1) return Math.hypot(lx - samples[0][0], ly - samples[0][1]) <= threshold;
+				for (let index = 1; index < samples.length; index += 1) {
+					const point = closestPointOnSegment(localPoint, samples[index - 1], samples[index]);
+					if (Math.hypot(point[0] - lx, point[1] - ly) <= threshold) return true;
+				}
+				return false;
+			};
+			if (element.type === "arrow" && points.length === 3) {
+				const sampled: CanvasPoint[] = [];
+				const steps = 32;
+				for (let index = 0; index <= steps; index += 1) {
+					const t = index / steps;
+					const inverse = 1 - t;
+					sampled.push([
+						inverse * inverse * points[0][0] + 2 * inverse * t * points[1][0] + t * t * points[2][0],
+						inverse * inverse * points[0][1] + 2 * inverse * t * points[1][1] + t * t * points[2][1],
+					]);
+				}
+				return closerToPolyline(sampled);
+			}
+			return closerToPolyline(points);
+		}
+		return false;
+	}
+
+	private selectionCandidatesAtClientPoint(clientX: number, clientY: number): string[] {
+		const bounds = this.container.getBoundingClientRect();
+		const [worldX, worldY] = this.pointerToWorld(clientX - bounds.left, clientY - bounds.top);
+		const worldPoint: CanvasPoint = [worldX, worldY];
+		const canvasCandidates: string[] = [];
+		const mediaCandidates: string[] = [];
+		for (let index = this.state.elements.length - 1; index >= 0; index -= 1) {
+			const element = this.state.elements[index];
+			if (!this.selectionAllowsElement(element)) continue;
+			if (!this.elementHitAtWorldPoint(element, worldPoint)) continue;
+			if (element.type === "image" || element.type === "audio" || element.type === "video") {
+				mediaCandidates.push(element.id);
+			} else {
+				canvasCandidates.push(element.id);
+			}
+		}
+		return [...canvasCandidates, ...mediaCandidates];
+	}
+
+	private startSelectionCycle(clientX: number, clientY: number, selectedId: string, candidates?: string[]): void {
+		const nextCandidates = candidates ? [...candidates] : this.selectionCandidatesAtClientPoint(clientX, clientY);
+		if (!nextCandidates.includes(selectedId)) nextCandidates.unshift(selectedId);
+		this.selectionCycle = {
+			clientX,
+			clientY,
+			tool: this.tool,
+			candidates: nextCandidates,
+			selectedId,
+		};
+	}
+
+	private advanceSelectionCycle(clientX: number, clientY: number): void {
+		const cycle = this.selectionCycle;
+		if (!cycle || cycle.tool !== this.tool) return;
+		if (Math.hypot(clientX - cycle.clientX, clientY - cycle.clientY) > SELECTION_CYCLE_DISTANCE_PX) return;
+		if (this.selectedIds.size !== 1 || !this.selectedIds.has(cycle.selectedId)) return;
+		const candidates = cycle.candidates.filter((id) => {
+			const element = this.elementMap.get(id);
+			return Boolean(element && this.selectionAllowsElement(element));
+		});
+		if (candidates.length === 0) return;
+		const index = candidates.indexOf(cycle.selectedId);
+		const nextId = index >= 0 ? candidates[(index + 1) % candidates.length] : candidates[0];
+		cycle.candidates = candidates;
+		cycle.selectedId = nextId;
+		cycle.clientX = clientX;
+		cycle.clientY = clientY;
+		if (nextId === [...this.selectedIds][0]) return;
+		this.selectedIds = new Set([nextId]);
+		this.syncTransformer();
+		this.callbacks.onSelectionChange?.([...this.selectedIds]);
+	}
+
+	private finishPendingSelectionAdvance(): void {
+		const pending = this.pendingSelectionAdvance;
+		this.pendingSelectionAdvance = null;
+		if (!pending || pending.tool !== this.tool) return;
+		if (this.selectedIds.size !== 1) return;
+		const pointer = this.stage.getPointerPosition();
+		if (!pointer) return;
+		const [clientX, clientY] = this.clientPointFromStagePointer([pointer.x, pointer.y]);
+		if (Math.hypot(clientX - pending.clientX, clientY - pending.clientY) > SELECTION_CYCLE_DISTANCE_PX) return;
+		const selectedId = [...this.selectedIds][0];
+		if (!selectedId) return;
+		if (pending.mode === "advance") {
+			const cycle = this.selectionCycle;
+			if (!cycle || cycle.tool !== this.tool || cycle.selectedId !== selectedId) return;
+			this.advanceSelectionCycle(clientX, clientY);
+			return;
+		}
+		const element = this.elementMap.get(selectedId);
+		if (element && this.selectionAllowsElement(element)) this.startSelectionCycle(clientX, clientY, selectedId);
+	}
+
+	private isTransformerBack(target: unknown): boolean {
+		const node = target as Konva.Node | null;
+		return Boolean(
+			node
+			&& typeof node.name === "function"
+			&& node.name() === "back"
+			&& node.getParent() === this.transformer,
+		);
+	}
+
+	private scheduleSelectionClickFromTransformer(clientX: number, clientY: number): void {
+		if (!this.isSelectionTool() || this.selectedIds.size !== 1) {
+			this.pendingSelectionAdvance = null;
+			return;
+		}
+		const [selectedId] = [...this.selectedIds];
+		const selected = selectedId ? this.elementMap.get(selectedId) : undefined;
+		if (!selected || !this.selectionAllowsElement(selected)) {
+			this.pendingSelectionAdvance = null;
+			return;
+		}
+		if (selected.type === "text") {
+			const last = this.lastTextClick;
+			if (last && last.id === selectedId && performance.now() - last.time <= 450) {
+				this.pendingSelectionAdvance = null;
+				this.selectionCycle = null;
+				return;
+			}
+		}
+		const cycle = this.selectionCycle;
+		const samePoint = Boolean(
+			cycle
+			&& cycle.tool === this.tool
+			&& Math.hypot(clientX - cycle.clientX, clientY - cycle.clientY) <= SELECTION_CYCLE_DISTANCE_PX,
+		);
+		this.pendingSelectionAdvance = {
+			clientX,
+			clientY,
+			tool: this.tool,
+			mode: samePoint && cycle?.selectedId === selectedId ? "advance" : "base",
+		};
+	}
+
+	selectAtClientPoint(id: string, additive: boolean, clientX: number, clientY: number): string | null {
+		const element = this.elementMap.get(id);
+		if (!this.canEdit || !element || element.locked) return null;
+		if (this.tool !== "select" && this.toolElementType(this.tool) !== element.type) return null;
+		if (additive) {
+			this.resetSelectionCycle();
+			if (this.selectedIds.has(id)) this.selectedIds.delete(id);
+			else this.selectedIds.add(id);
+			this.syncTransformer();
+			this.callbacks.onSelectionChange?.([...this.selectedIds]);
+			return id;
+		}
+		const cycle = this.selectionCycle;
+		const samePoint = Boolean(
+			cycle
+			&& cycle.tool === this.tool
+			&& Math.hypot(clientX - cycle.clientX, clientY - cycle.clientY) <= SELECTION_CYCLE_DISTANCE_PX,
+		);
+		if (samePoint && this.selectedIds.size === 1 && cycle && this.selectedIds.has(cycle.selectedId)) {
+			this.advanceSelectionCycle(clientX, clientY);
+			return this.selectionCycle?.selectedId ?? id;
+		}
+		this.selectedIds = new Set([id]);
+		const candidates = this.selectionCandidatesAtClientPoint(clientX, clientY).filter((candidateId) => candidateId !== id);
+		this.startSelectionCycle(clientX, clientY, id, [id, ...candidates]);
+		this.syncTransformer();
+		this.callbacks.onSelectionChange?.([...this.selectedIds]);
+		return id;
 	}
 
 	previewElementTransform(
@@ -1162,6 +1401,7 @@ export class CanvasEngine {
 	}
 
 	private applyCamera(): void {
+		this.resetSelectionCycle();
 		this.sceneLayer.position({ x: this.camera.x, y: this.camera.y });
 		this.sceneLayer.scale({ x: this.camera.zoom, y: this.camera.zoom });
 		this.overlayLayer.position({ x: this.camera.x, y: this.camera.y });
@@ -1249,6 +1489,7 @@ export class CanvasEngine {
 	}
 
 	private commitElements(elements: CanvasElement[]): void {
+		this.resetSelectionCycle();
 		this.applyElements(elements, true);
 	}
 
@@ -1271,6 +1512,7 @@ export class CanvasEngine {
 	}
 
 	clearSelection(): void {
+		this.resetSelectionCycle();
 		if (this.selectedIds.size === 0) return;
 		this.selectedIds.clear();
 		this.syncTransformer();
@@ -1284,6 +1526,7 @@ export class CanvasEngine {
 	}
 
 	private pruneSelection(): void {
+		this.resetSelectionCycle();
 		let changed = false;
 		for (const id of [...this.selectedIds]) {
 			const element = this.elementMap.get(id);
@@ -1940,15 +2183,68 @@ export class CanvasEngine {
 			if (this.tool !== "select" && activeToolType !== currentElement?.type) return;
 			event.cancelBubble = true;
 			const shift = Boolean((event.evt as { shiftKey?: boolean }).shiftKey);
+			const pointer = this.stage.getPointerPosition();
+			const clientPoint = pointer ? this.clientPointFromStagePointer([pointer.x, pointer.y]) : null;
 			if (shift) {
+				this.resetSelectionCycle();
 				if (this.selectedIds.has(id)) this.selectedIds.delete(id);
 				else this.selectedIds.add(id);
-			} else if (!this.selectedIds.has(id)) {
-				this.selectedIds = new Set([id]);
+				this.syncTransformer();
+				this.callbacks.onSelectionChange?.([...this.selectedIds]);
+				return;
 			}
-			this.syncTransformer();
-			this.callbacks.onSelectionChange?.([...this.selectedIds]);
-			if (currentElement?.type === "text" && !shift) this.registerTextClick(id);
+			const isTextDoubleClick = currentElement?.type === "text"
+				&& this.lastTextClick?.id === id
+				&& performance.now() - this.lastTextClick.time <= 450;
+			if (isTextDoubleClick) {
+				this.pendingSelectionAdvance = null;
+				this.selectionCycle = null;
+				if (!this.selectedIds.has(id) || this.selectedIds.size !== 1) {
+					this.selectedIds = new Set([id]);
+					this.syncTransformer();
+					this.callbacks.onSelectionChange?.([...this.selectedIds]);
+				}
+				this.registerTextClick(id);
+				return;
+			}
+			const cycle = this.selectionCycle;
+			const sameCyclePoint = Boolean(
+				cycle
+				&& cycle.tool === this.tool
+				&& clientPoint
+				&& Math.hypot(clientPoint[0] - cycle.clientX, clientPoint[1] - cycle.clientY) <= SELECTION_CYCLE_DISTANCE_PX,
+			);
+			if (sameCyclePoint && cycle && this.selectedIds.size === 1 && this.selectedIds.has(cycle.selectedId)) {
+				if (clientPoint) {
+					this.pendingSelectionAdvance = {
+						clientX: clientPoint[0],
+						clientY: clientPoint[1],
+						tool: this.tool,
+						mode: "advance",
+					};
+				}
+				if (id !== cycle.selectedId) {
+					node.draggable(false);
+					this.syncDraggability();
+				} else if (currentElement?.type === "text") {
+					this.registerTextClick(id);
+				}
+				return;
+			}
+			if (this.selectedIds.has(id) && this.selectedIds.size > 1) {
+				this.pendingSelectionAdvance = null;
+				this.selectionCycle = null;
+				return;
+			}
+			const selectionChanged = !this.selectedIds.has(id) || this.selectedIds.size !== 1;
+			if (selectionChanged) {
+				this.selectedIds = new Set([id]);
+				this.syncTransformer();
+				this.callbacks.onSelectionChange?.([...this.selectedIds]);
+			}
+			this.pendingSelectionAdvance = null;
+			if (clientPoint) this.startSelectionCycle(clientPoint[0], clientPoint[1], id);
+			if (currentElement?.type === "text") this.registerTextClick(id);
 		});
 
 		node.on("dblclick dbltap", () => {
@@ -1961,6 +2257,7 @@ export class CanvasEngine {
 		node.on("dragstart", () => {
 			this.pendingTextClick = null;
 			this.lastTextClick = null;
+			this.resetSelectionCycle();
 		});
 
 		node.on("dragmove", () => {
@@ -2002,8 +2299,7 @@ export class CanvasEngine {
 	}
 
 	private registerTransformerTextClick(target: unknown): void {
-		const node = target as Konva.Node | null;
-		if (!node || typeof node.name !== "function" || node.name() !== "back") return;
+		if (!this.isTransformerBack(target)) return;
 		if (this.transformer.getActiveAnchor() !== null || this.selectedIds.size !== 1) return;
 		const [id] = [...this.selectedIds];
 		if (id) this.registerTextClick(id);
@@ -2109,6 +2405,7 @@ export class CanvasEngine {
 		});
 
 		this.transformer.on("transformstart", () => {
+			this.resetSelectionCycle();
 			this.hideArrowHandles();
 		});
 
@@ -2204,6 +2501,7 @@ export class CanvasEngine {
 			if (mouseButton === 2) return;
 			this.completeZoomAnimation();
 			if (mouseButton === 1 || this.spacePressed || !this.canEdit) {
+				this.resetSelectionCycle();
 				this.isPanning = true;
 				this.panLastPointer = [pointer.x, pointer.y];
 				this.callbacks.onPanStart?.();
@@ -2228,10 +2526,17 @@ export class CanvasEngine {
 
 			if (this.tool === "text") {
 				if (this.isTransformerTarget(event.target)) {
+					if (this.isTransformerBack(event.target) && !event.evt.shiftKey) {
+						const clientPoint = this.clientPointFromStagePointer([pointer.x, pointer.y]);
+						this.scheduleSelectionClickFromTransformer(clientPoint[0], clientPoint[1]);
+					} else {
+						this.pendingSelectionAdvance = null;
+					}
 					this.textPointerDown = null;
 					this.registerTransformerTextClick(event.target);
 					return;
 				}
+				this.resetSelectionCycle();
 				if (!event.evt.shiftKey) this.clearSelection();
 				if (event.target === this.stage) event.evt.preventDefault();
 				this.pendingTextClick = null;
@@ -2242,6 +2547,7 @@ export class CanvasEngine {
 
 			if (this.tool === "select") {
 				if (event.target === this.stage) {
+					this.resetSelectionCycle();
 					this.pendingTextClick = null;
 					this.lastTextClick = null;
 					if (!event.evt.shiftKey) this.clearSelection();
@@ -2250,12 +2556,27 @@ export class CanvasEngine {
 					this.setMarqueeBox(worldX, worldY, 0, 0, true);
 					this.overlayLayer.batchDraw();
 				} else {
+					if (this.isTransformerBack(event.target) && !event.evt.shiftKey) {
+						const clientPoint = this.clientPointFromStagePointer([pointer.x, pointer.y]);
+						this.scheduleSelectionClickFromTransformer(clientPoint[0], clientPoint[1]);
+					} else {
+						this.pendingSelectionAdvance = null;
+					}
 					this.registerTransformerTextClick(event.target);
 				}
 				return;
 			}
 
-			if (this.isTransformerTarget(event.target)) return;
+			if (this.isTransformerTarget(event.target)) {
+				if (this.isTransformerBack(event.target) && !event.evt.shiftKey) {
+					const clientPoint = this.clientPointFromStagePointer([pointer.x, pointer.y]);
+					this.scheduleSelectionClickFromTransformer(clientPoint[0], clientPoint[1]);
+				} else {
+					this.pendingSelectionAdvance = null;
+				}
+				return;
+			}
+			this.resetSelectionCycle();
 			if (!event.evt.shiftKey) this.clearSelection();
 			this.startDrawing(worldX, worldY);
 		});
@@ -2263,6 +2584,14 @@ export class CanvasEngine {
 		this.stage.on("mousemove touchmove", (event) => {
 			const pointer = this.stage.getPointerPosition();
 			if (!pointer) return;
+
+			if (this.pendingSelectionAdvance) {
+				const [clientX, clientY] = this.clientPointFromStagePointer([pointer.x, pointer.y]);
+				if (
+					Math.hypot(clientX - this.pendingSelectionAdvance.clientX, clientY - this.pendingSelectionAdvance.clientY)
+					> SELECTION_CYCLE_DISTANCE_PX
+				) this.pendingSelectionAdvance = null;
+			}
 
 			if (this.isPanning) {
 				const dx = pointer.x - this.panLastPointer[0];
@@ -2313,12 +2642,14 @@ export class CanvasEngine {
 				}
 			}
 			this.finishPendingTextClick();
+			this.finishPendingSelectionAdvance();
 			this.finishActivePointerInteractions();
 		});
 
 		this.stage.on("mouseleave", () => {
 			this.textPointerDown = null;
 			this.pendingTextClick = null;
+			this.pendingSelectionAdvance = null;
 			this.finishActivePointerInteractions();
 		});
 	}
@@ -2509,6 +2840,7 @@ export class CanvasEngine {
 	private startRightPan(pointerId: number, clientX: number, clientY: number, event: Event, button: 1 | 2): void {
 		if (!this.active || this.rightPanPointerId !== null) return;
 		if (!this.canStartRightPan(event.target)) return;
+		this.resetSelectionCycle();
 		this.completeZoomAnimation();
 		event.preventDefault();
 		event.stopPropagation();
@@ -2874,6 +3206,7 @@ export class CanvasEngine {
 	}
 
 	private startDrawing(worldX: number, worldY: number): void {
+		this.resetSelectionCycle();
 		const type = this.tool;
 		if (
 			type !== "freedraw" &&
