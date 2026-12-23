@@ -315,6 +315,7 @@ fn validate_canvas_document(
                 CanvasElementType::Rectangle
                     | CanvasElementType::Ellipse
                     | CanvasElementType::Diamond
+                    | CanvasElementType::Text
             ) {
                 return Err("Ligação de seta aponta para elemento inválido.".into());
             }
@@ -617,6 +618,7 @@ mod tests {
     fn canvas_document_preserves_arrow_bindings_and_rejects_invalid_ones() {
         let shape_id = "00000000-0000-4000-8000-000000000010";
         let arrow_id = "00000000-0000-4000-8000-000000000011";
+        let text_id = "00000000-0000-4000-8000-000000000012";
         let mut raw = canvas_json();
         raw["elements"] = serde_json::json!([
             {
@@ -635,12 +637,26 @@ mod tests {
                 "width": 100.0,
                 "height": 100.0,
                 "points": [[0.0, 100.0], [100.0, 0.0]],
+                "startBinding": { "elementId": text_id, "anchor": [0.25, 0.5] },
                 "endBinding": { "elementId": shape_id, "anchor": [0.5, 1.0] }
+            },
+            {
+                "id": text_id,
+                "type": "text",
+                "x": 0.0,
+                "y": 0.0,
+                "width": 80.0,
+                "height": 24.0,
+                "text": "Label"
             }
         ]);
         let document: NoteDocument = serde_json::from_value(raw).unwrap();
         validate_document(&document).unwrap();
         let encoded = serde_json::to_value(&document).unwrap();
+        assert_eq!(
+            encoded["elements"][1]["startBinding"],
+            serde_json::json!({ "elementId": text_id, "anchor": [0.25, 0.5] })
+        );
         assert_eq!(
             encoded["elements"][1]["endBinding"],
             serde_json::json!({ "elementId": shape_id, "anchor": [0.5, 1.0] })
