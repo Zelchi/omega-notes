@@ -126,8 +126,8 @@ const decodePressures = (value: unknown): number[] => {
 };
 
 const isMediaType = (type: CanvasElementType): boolean => type === "image" || type === "audio" || type === "video";
-const isBindableShapeType = (type: CanvasElementType): boolean =>
-	type === "rectangle" || type === "ellipse" || type === "diamond";
+const isBindableTargetType = (type: CanvasElementType): boolean =>
+	type === "rectangle" || type === "ellipse" || type === "diamond" || type === "text";
 
 const decodeArrowBinding = (value: unknown): CanvasArrowBinding => {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return fail();
@@ -296,7 +296,7 @@ export function decodeCanvasNoteDocument(value: unknown): CanvasNoteDocument {
 		for (const binding of [element.startBinding, element.endBinding]) {
 			if (!binding) continue;
 			const target = byId.get(binding.elementId);
-			if (binding.elementId === element.id || !target || !isBindableShapeType(target.type)) return fail();
+			if (binding.elementId === element.id || !target || !isBindableTargetType(target.type)) return fail();
 		}
 	}
 	return { format: "omega-canvas", version: 1, background, grid, elements };

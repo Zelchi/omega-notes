@@ -42,16 +42,17 @@ const SELECTION_COLOR = "#e7e7e8";
 const SELECTION_ANCHOR_SIZE = 8;
 const ARROW_BINDING_SNAP_PX = 16;
 
-const BINDABLE_SHAPE_TYPES: ReadonlySet<CanvasElement["type"]> = new Set([
+const BINDABLE_ELEMENT_TYPES: ReadonlySet<CanvasElement["type"]> = new Set([
 	"rectangle",
 	"ellipse",
 	"diamond",
+	"text",
 ]);
 
-const isBindableShapeElement = (element: CanvasElement | undefined): element is CanvasElement =>
-	Boolean(element && BINDABLE_SHAPE_TYPES.has(element.type));
+const isBindableElement = (element: CanvasElement | undefined): element is CanvasElement =>
+	Boolean(element && BINDABLE_ELEMENT_TYPES.has(element.type));
 
-type ShapeSnap = {
+type ElementSnap = {
 	element: CanvasElement;
 	binding: CanvasArrowBinding;
 	point: CanvasPoint;
@@ -102,7 +103,7 @@ const closestPointOnSegment = (
 	return [start[0] + dx * t, start[1] + dy * t];
 };
 
-const nearestPointOnShapeBoundary = (
+const nearestPointOnBindableBoundary = (
 	element: CanvasElement,
 	worldPoint: CanvasPoint,
 ): { local: CanvasPoint; world: CanvasPoint; anchor: CanvasPoint; distance: number; inside: boolean } => {
@@ -112,7 +113,7 @@ const nearestPointOnShapeBoundary = (
 	let nearest: CanvasPoint = [0, 0];
 	let bestDistance = Number.POSITIVE_INFINITY;
 
-	if (element.type === "rectangle") {
+	if (element.type === "rectangle" || element.type === "text") {
 		inside = lx >= 0 && lx <= width && ly >= 0 && ly <= height;
 		if (inside) {
 			const distances = [lx, width - lx, ly, height - ly];
@@ -816,7 +817,7 @@ export class CanvasEngine {
 		for (let index = this.state.elements.length - 1; index >= 0; index -= 1) {
 			const element = this.state.elements[index];
 			if (!this.selectedIds.has(element.id) || element.locked) continue;
-			if (isBindableShapeElement(element) && nearestPointOnShapeBoundary(element, [worldX, worldY]).inside) {
+			if (isBindableElement(element) && nearestPointOnBindableBoundary(element, [worldX, worldY]).inside) {
 				return element.id;
 			}
 			if (element.type === "text") {
@@ -1370,7 +1371,7 @@ export class CanvasEngine {
 		const control = points.length >= 3 ? points[1] : undefined;
 		const snap = drag.kind === "control"
 			? null
-			: this.findShapeSnapAtPoint([handle.x(), handle.y()], element.id);
+			: this.findBindableSnapAtPoint([handle.x(), handle.y()], element.id);
 		const targetWorld: CanvasPoint = snap ? snap.point : [handle.x(), handle.y()];
 		const rad = ((element.rotation ?? 0) * Math.PI) / 180;
 		const cos = Math.cos(rad);
@@ -1463,13 +1464,13 @@ export class CanvasEngine {
 		return this.arrowPointWorld(element, local);
 	}
 
-	private findShapeSnapAtPoint(point: CanvasPoint, excludeId?: string): ShapeSnap | null {
+	private findBindableSnapAtPoint(point: CanvasPoint, excludeId?: string): ElementSnap | null {
 		const threshold = ARROW_BINDING_SNAP_PX / Math.max(0.01, this.camera.zoom);
-		let best: ShapeSnap | null = null;
+		let best: ElementSnap | null = null;
 		for (const element of this.state.elements) {
-			if (!isBindableShapeElement(element) || element.id === excludeId) continue;
-			const nearest = nearestPointOnShapeBoundary(element, point);
-			if (!nearest.inside && nearest.distance > threshold) continue;
+			if (!isBindableElement(element) || element.id === excludeId) continue;
+			const nearest = nearestPointOnBindableBoundary(element, point);
+			if (nearest.distance > threshold) continue;
 			if (best && nearest.distance >= best.distance) continue;
 			best = {
 				element,
@@ -1488,11 +1489,25 @@ export class CanvasEngine {
 		liveNodes: boolean,
 	): CanvasPoint | null {
 		const target = lookup.get(binding.elementId);
-		if (!isBindableShapeElement(target)) return null;
+		if (!isBindableElement(target)) return null;
 		const node = liveNodes ? this.nodeMap.get(target.id) : undefined;
-		if (node && !(node instanceof Group) && !(node instanceof KonvaText)) {
-			const width = Math.max(1, node.width());
-			const height = Math.max(1, node.height());
+		if (node) {
+			let width: number;
+			let height: number;
+			if (node instanceof Group) {
+				const background = node.findOne<Rect>(".text-background");
+				if (background) {
+					width = Math.max(1, background.width());
+					height = Math.max(1, background.height());
+				} else {
+					[width, height] = shapeDimensions(target);
+				}
+			} else if (node instanceof KonvaText) {
+				[width, height] = shapeDimensions(target);
+			} else {
+				width = Math.max(1, node.width());
+				height = Math.max(1, node.height());
+			}
 			const point = node.getTransform().point({
 				x: binding.anchor[0] * width,
 				y: binding.anchor[1] * height,
@@ -1949,7 +1964,7 @@ export class CanvasEngine {
 		});
 
 		node.on("dragmove", () => {
-			if (isBindableShapeElement(this.elementMap.get(id))) this.syncBoundArrowsLive(id);
+			if (isBindableElement(this.elementMap.get(id))) this.syncBoundArrowsLive(id);
 			if (this.curveEditableArrow()?.id === id) this.syncArrowHandles();
 		});
 
@@ -2088,7 +2103,7 @@ export class CanvasEngine {
 				node.scaleX(1);
 				node.scaleY(1);
 			}
-			if (this.transformer.nodes().some((node) => isBindableShapeElement(this.elementMap.get(node.id())))) {
+			if (this.transformer.nodes().some((node) => isBindableElement(this.elementMap.get(node.id())))) {
 				this.syncBoundArrowsLive();
 			}
 		});
@@ -2764,10 +2779,16 @@ export class CanvasEngine {
 
 	private markLockTarget(id: string): void {
 		const element = this.elementMap.get(id);
-		if (!element || !this.lockSweepMode) return;
+		if (!element || !this.lockSweepMode || this.pendingLockIds.has(id)) return;
 		const shouldLock = this.lockSweepMode === "lock";
 		if (shouldLock === (element.locked === true)) return;
 		this.pendingLockIds.add(id);
+		const node = this.nodeMap.get(id);
+		if (node) {
+			node.opacity((element.opacity / 100) * 0.35);
+			this.sceneLayer.batchDraw();
+		}
+		this.callbacks.onLockPreviewChange?.([...this.pendingLockIds]);
 	}
 
 	private sweepLockAt(screenX: number, screenY: number): void {
@@ -2805,6 +2826,7 @@ export class CanvasEngine {
 		this.lockLastPointer = null;
 		this.lockSweepMode = null;
 		this.pendingLockIds.clear();
+		if (ids.length > 0) this.callbacks.onLockPreviewChange?.([]);
 		if (!mode || ids.length === 0) return;
 		this.setElementsLocked(ids, mode === "lock");
 	}
@@ -2867,7 +2889,7 @@ export class CanvasEngine {
 		let originY = worldY;
 		let startBinding: CanvasArrowBinding | undefined;
 		if (type === "arrow") {
-			const startSnap = this.findShapeSnapAtPoint([worldX, worldY]);
+			const startSnap = this.findBindableSnapAtPoint([worldX, worldY]);
 			if (startSnap) {
 				originX = startSnap.point[0];
 				originY = startSnap.point[1];
@@ -2942,7 +2964,7 @@ export class CanvasEngine {
 				targetY = originY + length * Math.sin(snappedAngle);
 			}
 			const endSnap = this.draftElement.type === "arrow"
-				? this.findShapeSnapAtPoint([targetX, targetY], this.draftElement.id)
+				? this.findBindableSnapAtPoint([targetX, targetY], this.draftElement.id)
 				: null;
 			if (endSnap) {
 				targetX = endSnap.point[0];

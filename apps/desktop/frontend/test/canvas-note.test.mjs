@@ -485,6 +485,19 @@ test('arrow endpoints bind to shape edges and follow moved shapes', async () => 
 		],
 	});
 	assert.deepEqual(document.elements[1].endBinding, { elementId: uuid(1), anchor: [0.5, 1] });
+	const textDocument = decodeCanvasNoteDocument({
+		format: 'omega-canvas',
+		elements: [
+			sampleElement({ id: uuid(1), type: 'text', text: 'Hello', fontSize: 16 }),
+			sampleElement({
+				id: uuid(2),
+				type: 'arrow',
+				points: [[0, 0], [60, 0]],
+				startBinding: { elementId: uuid(1), anchor: [0, 1] },
+			}),
+		],
+	});
+	assert.deepEqual(textDocument.elements[1].startBinding, { elementId: uuid(1), anchor: [0, 1] });
 	const cloned = cloneCanvasNoteDocument(document);
 	cloned.elements[1].endBinding.anchor[0] = 0.9;
 	assert.deepEqual(document.elements[1].endBinding.anchor, [0.5, 1]);
@@ -499,11 +512,14 @@ test('arrow endpoints bind to shape edges and follow moved shapes', async () => 
 
 	const engine = await source('../src/features/manage-canvas-note/model/canvas-engine.ts');
 	assert.match(engine, /const ARROW_BINDING_SNAP_PX = 16;/);
-	assert.match(engine, /const BINDABLE_SHAPE_TYPES: ReadonlySet<CanvasElement\["type"\]> = new Set\(\[\s*"rectangle",\s*"ellipse",\s*"diamond",/);
-	assert.match(engine, /const nearestPointOnShapeBoundary = \(/);
-	assert.match(engine, /private findShapeSnapAtPoint\(point: CanvasPoint, excludeId\?: string\): ShapeSnap \| null/);
+	assert.match(engine, /const BINDABLE_ELEMENT_TYPES: ReadonlySet<CanvasElement\["type"\]> = new Set\(\[\s*"rectangle",\s*"ellipse",\s*"diamond",\s*"text",/);
+	assert.match(engine, /const nearestPointOnBindableBoundary = \(/);
+	assert.match(engine, /private findBindableSnapAtPoint\(point: CanvasPoint, excludeId\?: string\): ElementSnap \| null/);
 	assert.match(engine, /private bindingWorldPoint\(/);
 	assert.match(engine, /private resolveArrowBindings\(/);
+	assert.match(engine, /if \(nearest\.distance > threshold\) continue;/);
+	assert.match(engine, /if \(element\.type === "rectangle" \|\| element\.type === "text"\) \{/);
+	assert.match(engine, /if \(node instanceof Group\) \{\s*const background = node\.findOne<Rect>\("\.text-background"\);/);
 	assert.match(engine, /this\.syncBoundArrowsLive\(id\);/);
 	assert.match(engine, /if \(endSnap\) nextDraft\.endBinding = endSnap\.binding;/);
 	assert.match(engine, /const resolvedElements = this\.resolveArrowBindings\(elements\);/);
@@ -549,6 +565,13 @@ test('lock and unlock tool sits next to the eraser and sweeps objects like the e
 	assert.match(engine, /private isLockSweeping = false;/);
 	assert.match(engine, /private startLockSweep\(lock: boolean, pointer: CanvasPoint \| null\): void/);
 	assert.match(engine, /private sweepLockAt\(screenX: number, screenY: number\): void/);
+	assert.match(engine, /private markLockTarget\(id: string\): void \{[\s\S]*?node\.opacity\(\(element\.opacity \/ 100\) \* 0\.35\);/);
+	assert.match(engine, /this\.callbacks\.onLockPreviewChange\?\.\(\[\.\.\.this\.pendingLockIds\]\);/);
+	assert.match(engine, /if \(ids\.length > 0\) this\.callbacks\.onLockPreviewChange\?\.\(\[\]\);/);
+	assert.match(editor, /onLockPreviewChange: \(ids\) => setLockPreviewIds\(ids\)/);
+	assert.match(editor, /previewed=\{lockPreviewIds\(\)\.includes\(element\(\)\.id\)\}/);
+	const mediaNode = await source('../src/features/manage-canvas-note/ui/canvas-note-editor/canvas-media-node.tsx');
+	assert.match(mediaNode, /opacity: \(props\.element\.opacity \/ 100\) \* \(props\.previewed \? 0\.35 : 1\)/);
 	assert.match(engine, /private finishLockSweep\(\): void/);
 	assert.match(engine, /this\.setElementsLocked\(ids, mode === "lock"\);/);
 	assert.match(engine, /if \(this\.tool === "lock" \|\| this\.tool === "unlock"\)/);

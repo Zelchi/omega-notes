@@ -179,6 +179,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	const [lockSubbarLeft, setLockSubbarLeft] = createSignal(0);
 	const lockPanelId = createUniqueId();
 	const [marqueeActive, setMarqueeActive] = createSignal(false);
+	const [lockPreviewIds, setLockPreviewIds] = createSignal<string[]>([]);
 	let contextMenuRef: HTMLDivElement | undefined;
 	let shapeButtonRef: HTMLButtonElement | undefined;
 	let shapePanelRef: HTMLDivElement | undefined;
@@ -677,6 +678,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 				setShapePanelOpen(false);
 				setLockPanelOpen(false);
 			},
+			onLockPreviewChange: (ids) => setLockPreviewIds(ids),
 			onToolChange: (tool) => {
 				if (isShapeTool(tool)) setShapeTool(tool);
 				if (isLockTool(tool)) setLockTool(tool);
@@ -1181,6 +1183,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 								selected={selectedIds().includes(element().id)}
 								showActions={showMediaActions(element().id)}
 								locked={element().locked === true}
+								previewed={lockPreviewIds().includes(element().id)}
 								zoom={camera().zoom}
 								t={props.t}
 								onSelect={(id, additive) => engine?.selectElement(id, additive)}

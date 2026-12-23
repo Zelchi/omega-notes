@@ -61,6 +61,7 @@ export type CanvasEngineCallbacks = {
 	onSelectionChange?: (ids: string[]) => void;
 	onMarqueeChange?: (active: boolean) => void;
 	onPanStart?: () => void;
+	onLockPreviewChange?: (ids: string[]) => void;
 	onToolChange?: (tool: CanvasTool) => void;
 	onCameraChange?: (camera: CanvasCamera) => void;
 	onHistoryChange?: (status: { canUndo: boolean; canRedo: boolean }) => void;

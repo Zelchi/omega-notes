@@ -34,6 +34,7 @@ type Props = {
 	selected: boolean;
 	showActions: boolean;
 	locked: boolean;
+	previewed?: boolean;
 	zoom: number;
 	t: (key: TranslationKey) => string;
 	onSelect: (id: string, additive: boolean) => void;
@@ -283,7 +284,7 @@ const CanvasMediaNode: Component<Props> = (props) => {
 				width: `${currentPoint().width}px`,
 				height: `${currentPoint().height}px`,
 				transform: `rotate(${currentPoint().rotation}deg)`,
-				opacity: props.element.opacity / 100,
+				opacity: (props.element.opacity / 100) * (props.previewed ? 0.35 : 1),
 				"pointer-events": pointerEnabled() ? "auto" : "none",
 			}}
 			onPointerDown={handlePointerDown}
