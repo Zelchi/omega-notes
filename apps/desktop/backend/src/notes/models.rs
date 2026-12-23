@@ -190,6 +190,13 @@ fn is_false(value: &bool) -> bool {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct CanvasArrowBinding {
+    pub(crate) element_id: String,
+    pub(crate) anchor: [f64; 2],
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct CanvasElement {
     pub(crate) id: String,
     #[serde(rename = "type")]
@@ -250,6 +257,10 @@ pub(crate) struct CanvasElement {
     pub(crate) data_url: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) locked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) start_binding: Option<CanvasArrowBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) end_binding: Option<CanvasArrowBinding>,
 }
 
 #[derive(Debug, Clone, Serialize)]

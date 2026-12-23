@@ -64,6 +64,20 @@ export const ToolIcon = (props: { tool: CanvasTool }) => {
 					<path d="m5 11 9 9" />
 				</svg>
 			);
+		case "lock":
+			return (
+				<svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+					<rect x="5" y="11" width="14" height="9" rx="2" />
+					<path d="M8 11V8a4 4 0 0 1 8 0v3" />
+				</svg>
+			);
+		case "unlock":
+			return (
+				<svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+					<rect x="5" y="11" width="14" height="9" rx="2" />
+					<path d="M8 11V8a4 4 0 0 1 7.4-2" />
+				</svg>
+			);
 	}
 };
 

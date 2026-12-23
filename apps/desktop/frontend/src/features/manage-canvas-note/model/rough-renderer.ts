@@ -47,6 +47,24 @@ const buildRoughOptions = (element: CanvasElement, seedOffset = 0): RoughOptions
 	curveFitting: 0.95,
 });
 
+const sampleQuadraticCurve = (
+	start: CanvasPoint,
+	control: CanvasPoint,
+	end: CanvasPoint,
+	steps = 24,
+): CanvasPoint[] => {
+	const points: CanvasPoint[] = [];
+	for (let index = 0; index <= steps; index += 1) {
+		const t = index / steps;
+		const inverse = 1 - t;
+		points.push([
+			inverse * inverse * start[0] + 2 * inverse * t * control[0] + t * t * end[0],
+			inverse * inverse * start[1] + 2 * inverse * t * control[1] + t * t * end[1],
+		]);
+	}
+	return points;
+};
+
 const buildArrowHeadDrawables = (element: CanvasElement, points: readonly CanvasPoint[]): Drawable[] => {
 	if (points.length < 2) return [];
 	const end = points[points.length - 1];
@@ -122,7 +140,14 @@ const resolveDrawables = (element: CanvasElement): Drawable[] => {
 					[width, height],
 				] as CanvasPoint[]);
 		const lineOpts = { ...opts, fill: undefined };
-		if (pts.length === 2) {
+		if (element.type === "arrow" && pts.length === 3) {
+			drawables.push(
+				roughGenerator.curve(
+					sampleQuadraticCurve(pts[0], pts[1], pts[2]),
+					lineOpts,
+				),
+			);
+		} else if (pts.length === 2) {
 			drawables.push(roughGenerator.line(pts[0][0], pts[0][1], pts[1][0], pts[1][1], lineOpts));
 		} else {
 			drawables.push(
@@ -242,7 +267,10 @@ export const renderCanvasElementHit = (ctx: Konva.Context, shape: Konva.Shape, e
 	ctx.beginPath();
 	if (element.type === "freedraw" || element.type === "line" || element.type === "arrow") {
 		const pts = element.points ?? [];
-		if (pts.length >= 2) {
+		if (element.type === "arrow" && pts.length === 3) {
+			ctx.moveTo(pts[0][0], pts[0][1]);
+			ctx.quadraticCurveTo(pts[1][0], pts[1][1], pts[2][0], pts[2][1]);
+		} else if (pts.length >= 2) {
 			ctx.moveTo(pts[0][0], pts[0][1]);
 			for (let index = 1; index < pts.length; index += 1) {
 				ctx.lineTo(pts[index][0], pts[index][1]);

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use uuid::Uuid;
 
@@ -234,6 +234,21 @@ fn validate_canvas_element(
             return Err("Tamanho de texto de canvas inválido.".into());
         }
     }
+    for binding in [&element.start_binding, &element.end_binding]
+        .into_iter()
+        .flatten()
+    {
+        if !valid_canonical_uuid(&binding.element_id)
+            || binding.element_id == element.id
+            || !in_range(binding.anchor[0], 0.0, 1.0)
+            || !in_range(binding.anchor[1], 0.0, 1.0)
+        {
+            return Err("Ligação de seta de canvas inválida.".into());
+        }
+        if element.element_type != CanvasElementType::Arrow {
+            return Err("Ligação de seta em elemento inválido.".into());
+        }
+    }
     let image_id = valid_media_id(&element.image_id)?;
     let audio_id = valid_media_id(&element.audio_id)?;
     let video_id = valid_media_id(&element.video_id)?;
@@ -282,6 +297,28 @@ fn validate_canvas_document(
     let mut ids = HashSet::with_capacity(elements.len());
     for element in elements {
         validate_canvas_element(element, &mut ids)?;
+    }
+    let by_id: HashMap<&str, &CanvasElement> = elements
+        .iter()
+        .map(|element| (element.id.as_str(), element))
+        .collect();
+    for element in elements {
+        for binding in [&element.start_binding, &element.end_binding]
+            .into_iter()
+            .flatten()
+        {
+            let Some(target) = by_id.get(binding.element_id.as_str()) else {
+                return Err("Ligação de seta aponta para elemento inexistente.".into());
+            };
+            if !matches!(
+                target.element_type,
+                CanvasElementType::Rectangle
+                    | CanvasElementType::Ellipse
+                    | CanvasElementType::Diamond
+            ) {
+                return Err("Ligação de seta aponta para elemento inválido.".into());
+            }
+        }
     }
     Ok(())
 }
@@ -574,6 +611,58 @@ mod tests {
         for key in ["bold", "italic", "underline", "strike", "textBox"] {
             assert!(encoded_default["elements"][0].get(key).is_none(), "unexpected {key}");
         }
+    }
+
+    #[test]
+    fn canvas_document_preserves_arrow_bindings_and_rejects_invalid_ones() {
+        let shape_id = "00000000-0000-4000-8000-000000000010";
+        let arrow_id = "00000000-0000-4000-8000-000000000011";
+        let mut raw = canvas_json();
+        raw["elements"] = serde_json::json!([
+            {
+                "id": shape_id,
+                "type": "rectangle",
+                "x": 100.0,
+                "y": 100.0,
+                "width": 200.0,
+                "height": 120.0
+            },
+            {
+                "id": arrow_id,
+                "type": "arrow",
+                "x": 0.0,
+                "y": 0.0,
+                "width": 100.0,
+                "height": 100.0,
+                "points": [[0.0, 100.0], [100.0, 0.0]],
+                "endBinding": { "elementId": shape_id, "anchor": [0.5, 1.0] }
+            }
+        ]);
+        let document: NoteDocument = serde_json::from_value(raw).unwrap();
+        validate_document(&document).unwrap();
+        let encoded = serde_json::to_value(&document).unwrap();
+        assert_eq!(
+            encoded["elements"][1]["endBinding"],
+            serde_json::json!({ "elementId": shape_id, "anchor": [0.5, 1.0] })
+        );
+
+        let mut missing_target = serde_json::to_value(&document).unwrap();
+        missing_target["elements"][1]["endBinding"]["elementId"] =
+            serde_json::json!("00000000-0000-4000-8000-000000000099");
+        let missing_target: NoteDocument = serde_json::from_value(missing_target).unwrap();
+        assert!(validate_document(&missing_target).is_err());
+
+        let mut invalid_anchor = serde_json::to_value(&document).unwrap();
+        invalid_anchor["elements"][1]["endBinding"]["anchor"] = serde_json::json!([1.5, 1.0]);
+        let invalid_anchor: NoteDocument = serde_json::from_value(invalid_anchor).unwrap();
+        assert!(validate_document(&invalid_anchor).is_err());
+
+        let mut non_arrow_binding = serde_json::to_value(&document).unwrap();
+        non_arrow_binding["elements"][0]["startBinding"] =
+            serde_json::json!({ "elementId": arrow_id, "anchor": [0.0, 0.0] });
+        let non_arrow_binding: NoteDocument =
+            serde_json::from_value(non_arrow_binding).unwrap();
+        assert!(validate_document(&non_arrow_binding).is_err());
     }
 
     #[test]

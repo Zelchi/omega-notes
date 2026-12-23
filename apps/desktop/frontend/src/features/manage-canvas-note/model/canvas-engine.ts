@@ -1,6 +1,7 @@
 import {
 	CANVAS_MAX_ELEMENTS,
 	CANVAS_MAX_POINTS,
+	type CanvasArrowBinding,
 	type CanvasElement,
 	type CanvasNoteDocument,
 	type CanvasPoint,
@@ -8,6 +9,7 @@ import {
 	createEmptyCanvasDocument,
 } from "@/entities/note";
 import Konva from "konva/lib/Core";
+import { Circle } from "konva/lib/shapes/Circle";
 import { Rect } from "konva/lib/shapes/Rect";
 import { Text as KonvaText } from "konva/lib/shapes/Text";
 import { Transformer } from "konva/lib/shapes/Transformer";
@@ -24,6 +26,7 @@ import {
 	type CanvasTool,
 	type CanvasToolStyle,
 	DEFAULT_CANVAS_TOOL_STYLE,
+	CANVAS_DEFAULT_FONT_SIZE,
 } from "./canvas-types";
 
 const MIN_ZOOM = 0.2;
@@ -35,6 +38,154 @@ const TEXT_PADDING = 4;
 const MIN_TEXT_BOX_WIDTH = 24;
 const MIN_TEXT_BOX_HEIGHT = 20;
 const TEXT_FONT_FAMILY = "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+const SELECTION_COLOR = "#e7e7e8";
+const SELECTION_ANCHOR_SIZE = 8;
+const ARROW_BINDING_SNAP_PX = 16;
+
+const BINDABLE_SHAPE_TYPES: ReadonlySet<CanvasElement["type"]> = new Set([
+	"rectangle",
+	"ellipse",
+	"diamond",
+]);
+
+const isBindableShapeElement = (element: CanvasElement | undefined): element is CanvasElement =>
+	Boolean(element && BINDABLE_SHAPE_TYPES.has(element.type));
+
+type ShapeSnap = {
+	element: CanvasElement;
+	binding: CanvasArrowBinding;
+	point: CanvasPoint;
+	distance: number;
+	inside: boolean;
+};
+
+const shapeDimensions = (element: CanvasElement): [number, number] => [
+	Math.max(1, Math.abs(element.width)),
+	Math.max(1, Math.abs(element.height)),
+];
+
+const shapeLocalToWorld = (element: CanvasElement, local: CanvasPoint): CanvasPoint => {
+	const rad = ((element.rotation ?? 0) * Math.PI) / 180;
+	const cos = Math.cos(rad);
+	const sin = Math.sin(rad);
+	return [
+		element.x + local[0] * cos - local[1] * sin,
+		element.y + local[0] * sin + local[1] * cos,
+	];
+};
+
+const shapeWorldToLocal = (element: CanvasElement, world: CanvasPoint): CanvasPoint => {
+	const rad = ((element.rotation ?? 0) * Math.PI) / 180;
+	const cos = Math.cos(rad);
+	const sin = Math.sin(rad);
+	const dx = world[0] - element.x;
+	const dy = world[1] - element.y;
+	return [dx * cos + dy * sin, -dx * sin + dy * cos];
+};
+
+const arrowLocalToWorld = (element: CanvasElement, local: CanvasPoint): CanvasPoint =>
+	shapeLocalToWorld(element, local);
+
+const arrowWorldToLocal = (element: CanvasElement, world: CanvasPoint): CanvasPoint =>
+	shapeWorldToLocal(element, world);
+
+const closestPointOnSegment = (
+	point: CanvasPoint,
+	start: CanvasPoint,
+	end: CanvasPoint,
+): CanvasPoint => {
+	const dx = end[0] - start[0];
+	const dy = end[1] - start[1];
+	const lengthSquared = dx * dx + dy * dy;
+	if (lengthSquared < 0.000001) return [start[0], start[1]];
+	const t = clamp(((point[0] - start[0]) * dx + (point[1] - start[1]) * dy) / lengthSquared, 0, 1);
+	return [start[0] + dx * t, start[1] + dy * t];
+};
+
+const nearestPointOnShapeBoundary = (
+	element: CanvasElement,
+	worldPoint: CanvasPoint,
+): { local: CanvasPoint; world: CanvasPoint; anchor: CanvasPoint; distance: number; inside: boolean } => {
+	const [width, height] = shapeDimensions(element);
+	const [lx, ly] = shapeWorldToLocal(element, worldPoint);
+	let inside = false;
+	let nearest: CanvasPoint = [0, 0];
+	let bestDistance = Number.POSITIVE_INFINITY;
+
+	if (element.type === "rectangle") {
+		inside = lx >= 0 && lx <= width && ly >= 0 && ly <= height;
+		if (inside) {
+			const distances = [lx, width - lx, ly, height - ly];
+			const closest = Math.min(...distances);
+			if (closest === distances[0]) nearest = [0, ly];
+			else if (closest === distances[1]) nearest = [width, ly];
+			else if (closest === distances[2]) nearest = [lx, 0];
+			else nearest = [lx, height];
+		} else {
+			nearest = [clamp(lx, 0, width), clamp(ly, 0, height)];
+		}
+	} else if (element.type === "diamond") {
+		const centerX = width / 2;
+		const centerY = height / 2;
+		inside = Math.abs(lx - centerX) / Math.max(1, centerX)
+			+ Math.abs(ly - centerY) / Math.max(1, centerY) <= 1;
+		const vertices: CanvasPoint[] = [
+			[centerX, 0],
+			[width, centerY],
+			[centerX, height],
+			[0, centerY],
+		];
+		for (let index = 0; index < vertices.length; index += 1) {
+			const point = closestPointOnSegment(
+				[lx, ly],
+				vertices[index],
+				vertices[(index + 1) % vertices.length],
+			);
+			const distance = Math.hypot(point[0] - lx, point[1] - ly);
+			if (distance < bestDistance) {
+				bestDistance = distance;
+				nearest = point;
+			}
+		}
+	} else {
+		const centerX = width / 2;
+		const centerY = height / 2;
+		const radiusX = Math.max(1, width / 2);
+		const radiusY = Math.max(1, height / 2);
+		inside = ((lx - centerX) / radiusX) ** 2 + ((ly - centerY) / radiusY) ** 2 <= 1;
+		const samples = 128;
+		for (let index = 0; index < samples; index += 1) {
+			const angle = (index / samples) * Math.PI * 2;
+			const point: CanvasPoint = [
+				centerX + radiusX * Math.cos(angle),
+				centerY + radiusY * Math.sin(angle),
+			];
+			const distance = Math.hypot(point[0] - lx, point[1] - ly);
+			if (distance < bestDistance) {
+				bestDistance = distance;
+				nearest = point;
+			}
+		}
+	}
+
+	const world = shapeLocalToWorld(element, nearest);
+	const distance = Math.hypot(world[0] - worldPoint[0], world[1] - worldPoint[1]);
+	const anchor: CanvasPoint = [
+		Math.round(clamp(nearest[0] / width, 0, 1) * 10000) / 10000,
+		Math.round(clamp(nearest[1] / height, 0, 1) * 10000) / 10000,
+	];
+	return { local: nearest, world, anchor, distance, inside };
+};
+
+const TOOL_ELEMENT_TYPE: Partial<Record<CanvasTool, CanvasElement["type"]>> = {
+	text: "text",
+	arrow: "arrow",
+	rectangle: "rectangle",
+	ellipse: "ellipse",
+	diamond: "diamond",
+	line: "line",
+	freedraw: "freedraw",
+};
 
 const createElementId = (): string => {
 	if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -66,6 +217,36 @@ const textDecoration = (value: { underline?: boolean; strike?: boolean }): strin
 };
 
 const roundTenth = (value: number): number => Math.round(value * 10) / 10;
+
+const curveAxisBounds = (start: number, control: number, end: number): [number, number] => {
+	let min = Math.min(start, end);
+	let max = Math.max(start, end);
+	const denominator = start - 2 * control + end;
+	if (Math.abs(denominator) > 0.0001) {
+		const t = (start - control) / denominator;
+		if (t > 0 && t < 1) {
+			const inverse = 1 - t;
+			const value = inverse * inverse * start + 2 * inverse * t * control + t * t * end;
+			min = Math.min(min, value);
+			max = Math.max(max, value);
+		}
+	}
+	return [min, max];
+};
+
+const computeArrowPointsBounds = (points: readonly CanvasPoint[]) => {
+	if (points.length !== 3) return computeCanvasPointsBounds(points);
+	const [minX, maxX] = curveAxisBounds(points[0][0], points[1][0], points[2][0]);
+	const [minY, maxY] = curveAxisBounds(points[0][1], points[1][1], points[2][1]);
+	return {
+		minX,
+		minY,
+		maxX,
+		maxY,
+		width: Math.max(1, maxX - minX),
+		height: Math.max(1, maxY - minY),
+	};
+};
 
 const measureTextLayout = (
 	text: string,
@@ -101,7 +282,7 @@ const cursorValue = (tool: CanvasTool, panning: boolean, spacePressed: boolean):
 	if (spacePressed) return "grab";
 	if (tool === "select") return "default";
 	if (tool === "text") return "text";
-	if (tool === "eraser") return "cell";
+	if (tool === "eraser" || tool === "lock" || tool === "unlock") return "cell";
 	return "crosshair";
 };
 
@@ -112,7 +293,12 @@ export class CanvasEngine {
 	private sceneLayer: Konva.Layer;
 	private overlayLayer: Konva.Layer;
 	private transformer: Transformer;
+	private marqueeBackdrop: Rect;
 	private marqueeRect: Rect;
+	private curveHandle: Circle;
+	private arrowStartHandle: Circle;
+	private arrowEndHandle: Circle;
+	private arrowDrag: { id: string; kind: "start" | "control" | "end" } | null = null;
 	private previewShape: Konva.Shape;
 	private resizeObserver: ResizeObserver;
 
@@ -151,10 +337,15 @@ export class CanvasEngine {
 	private previewMediaId: string | null = null;
 	private previewBaseElements: CanvasElement[] | null = null;
 	private previewAttachedIds = new Set<string>();
+	private resizeFrame: number | null = null;
 	private editingTextId: string | null = null;
 	private isErasing = false;
 	private eraseLastPointer: CanvasPoint | null = null;
 	private pendingEraseIds = new Set<string>();
+	private isLockSweeping = false;
+	private lockLastPointer: CanvasPoint | null = null;
+	private lockSweepMode: "lock" | "unlock" | null = null;
+	private pendingLockIds = new Set<string>();
 	private textPointerDown: CanvasPoint | null = null;
 	private pendingTextClick: { id: string; startX: number; startY: number; time: number } | null = null;
 	private lastTextClick: { id: string; time: number } | null = null;
@@ -212,25 +403,45 @@ export class CanvasEngine {
 			},
 		});
 
+		this.marqueeBackdrop = new Rect({
+			visible: false,
+			listening: false,
+			fill: "rgba(128, 128, 128, 0.16)",
+			stroke: "#0b0b0c",
+			strokeWidth: 1.5,
+			dash: [5, 5],
+			dashOffset: 0,
+		});
+
 		this.marqueeRect = new Rect({
 			visible: false,
 			listening: false,
-			fill: "rgba(240, 240, 241, 0.08)",
-			stroke: "#f0f0f1",
-			strokeWidth: 1,
-			dash: [4, 4],
+			stroke: "#f5f5f5",
+			strokeWidth: 1.5,
+			dash: [5, 5],
+			dashOffset: 5,
 		});
 
 		this.transformer = new Transformer({
 			anchorCornerRadius: 0,
-			anchorSize: 8,
-			anchorStroke: "#f0f0f1",
-			anchorFill: "#171719",
-			anchorStrokeWidth: 1,
-			borderStroke: "#f0f0f1",
-			borderStrokeWidth: 1,
-			borderDash: [4, 4],
+			anchorSize: SELECTION_ANCHOR_SIZE,
+			anchorStroke: SELECTION_COLOR,
+			anchorFill: "#18181a",
+			anchorStrokeWidth: 1.5,
+			borderStroke: SELECTION_COLOR,
+			borderStrokeWidth: 1.5,
+			borderDash: [],
 			rotateAnchorOffset: 24,
+			rotateLineVisible: false,
+			anchorStyleFunc: (anchor) => {
+				if (anchor.hasName("rotater")) {
+					anchor.setAttrs({
+						fill: "#18181a",
+						stroke: SELECTION_COLOR,
+						cornerRadius: SELECTION_ANCHOR_SIZE / 2,
+					});
+				}
+			},
 			ignoreStroke: true,
 			keepRatio: false,
 			shouldOverdrawWholeArea: true,
@@ -245,15 +456,32 @@ export class CanvasEngine {
 			},
 		});
 
-		this.overlayLayer.add(this.previewShape, this.marqueeRect, this.transformer);
+		this.arrowStartHandle = this.createArrowHandle("arrow-start-handle");
+		this.curveHandle = this.createArrowHandle("arrow-curve-handle");
+		this.arrowEndHandle = this.createArrowHandle("arrow-end-handle");
+		this.bindArrowHandleEvents();
+
+		this.overlayLayer.add(
+			this.previewShape,
+			this.marqueeBackdrop,
+			this.marqueeRect,
+			this.transformer,
+			this.arrowStartHandle,
+			this.curveHandle,
+			this.arrowEndHandle,
+		);
 		this.stage.add(this.gridLayer, this.sceneLayer, this.overlayLayer);
 
 		this.bindStageEvents();
 		this.bindWindowEvents();
 		this.bindForwardedStageEvents();
 
-		this.resizeObserver = new ResizeObserver(() => this.handleResize());
+		this.resizeObserver = new ResizeObserver(() => this.scheduleResize());
 		this.resizeObserver.observe(this.container);
+		if (this.container.parentElement) this.resizeObserver.observe(this.container.parentElement);
+		window.addEventListener("resize", this.onWindowResize);
+		window.visualViewport?.addEventListener("resize", this.onWindowResize);
+		this.scheduleResize();
 		this.updateCursor();
 		this.emitHistoryStatus();
 	}
@@ -264,6 +492,8 @@ export class CanvasEngine {
 		if (!active) {
 			this.finishActivePointerInteractions();
 			this.clearSelection();
+		} else {
+			this.scheduleResize();
 		}
 	}
 
@@ -309,13 +539,18 @@ export class CanvasEngine {
 		return this.state;
 	}
 
+	private toolElementType(tool: CanvasTool): CanvasElement["type"] | undefined {
+		return TOOL_ELEMENT_TYPE[tool];
+	}
+
 	setTool(tool: CanvasTool): void {
 		if (!this.canEdit || this.tool === tool) return;
 		this.tool = tool;
-		if (tool === "text") {
+		const targetType = this.toolElementType(tool);
+		if (targetType) {
 			let changed = false;
 			for (const id of [...this.selectedIds]) {
-				if (this.elementMap.get(id)?.type !== "text") {
+				if (this.elementMap.get(id)?.type !== targetType) {
 					this.selectedIds.delete(id);
 					changed = true;
 				}
@@ -374,14 +609,14 @@ export class CanvasEngine {
 				element.type === "text" &&
 				(nextPatch.fontSize !== undefined || nextPatch.bold !== undefined || nextPatch.italic !== undefined)
 			) {
-				const nextFontSize = nextPatch.fontSize ?? element.fontSize ?? 22;
+				const nextFontSize = nextPatch.fontSize ?? element.fontSize ?? CANVAS_DEFAULT_FONT_SIZE;
 				const nextBold = nextPatch.bold ?? element.bold;
 				const nextItalic = nextPatch.italic ?? element.italic;
 				if (element.textBox) {
 					const width = Math.max(MIN_TEXT_BOX_WIDTH, element.width);
 					const previousContentHeight = measureTextLayout(
 						element.text ?? "",
-						element.fontSize ?? 22,
+						element.fontSize ?? CANVAS_DEFAULT_FONT_SIZE,
 						element,
 						width,
 					).height;
@@ -435,12 +670,12 @@ export class CanvasEngine {
 		this.deleteElements([...this.selectedIds]);
 	}
 
-	deleteElements(ids: readonly string[]): void {
+	deleteElements(ids: readonly string[], allowLocked = false): void {
 		if (!this.canEdit || ids.length === 0) return;
 		const requested = new Set(ids);
 		const removable = new Set([...requested].filter((id) => {
 			const element = this.elementMap.get(id);
-			return Boolean(element && !element.locked);
+			return Boolean(element && (allowLocked || !element.locked));
 		}));
 		if (removable.size === 0) return;
 		const remaining = this.state.elements.filter((element) => !removable.has(element.id));
@@ -536,16 +771,17 @@ export class CanvasEngine {
 		if (selectionChanged) this.callbacks.onSelectionChange?.([...this.selectedIds]);
 	}
 
-	moveSelectedLayer(direction: 1 | -1): void {
-		if (!this.canEdit || this.selectedIds.size === 0) return;
+	moveSelectedLayer(direction: 1 | -1, ids?: readonly string[], allowLocked = false): void {
+		if (!this.canEdit) return;
+		const selected = ids ? new Set(ids) : this.selectedIds;
+		if (selected.size === 0) return;
 		const next = [...this.state.elements];
-		const selected = this.selectedIds;
 		let changed = false;
 		if (direction > 0) {
 			for (let index = next.length - 2; index >= 0; index -= 1) {
 				const element = next[index];
 				const following = next[index + 1];
-				if (selected.has(element.id) && !element.locked && !selected.has(following.id)) {
+				if (selected.has(element.id) && (allowLocked || !element.locked) && !selected.has(following.id)) {
 					next[index] = following;
 					next[index + 1] = element;
 					changed = true;
@@ -555,7 +791,7 @@ export class CanvasEngine {
 			for (let index = 1; index < next.length; index += 1) {
 				const element = next[index];
 				const previous = next[index - 1];
-				if (selected.has(element.id) && !element.locked && !selected.has(previous.id)) {
+				if (selected.has(element.id) && (allowLocked || !element.locked) && !selected.has(previous.id)) {
 					next[index] = previous;
 					next[index - 1] = element;
 					changed = true;
@@ -565,13 +801,35 @@ export class CanvasEngine {
 		if (changed) this.commitElements(next);
 	}
 
-	hitElementAtClientPoint(clientX: number, clientY: number): string | null {
+	hitElementAtClientPoint(clientX: number, clientY: number, includeSelectedBounds = false): string | null {
 		const bounds = this.container.getBoundingClientRect();
-		const hit = this.stage.getIntersection({
+		const point = {
 			x: clientX - bounds.left,
 			y: clientY - bounds.top,
-		});
-		return this.elementIdFromNode(hit);
+		};
+		// Hit only scene elements so the transformer overlay and arrow handles
+		// never hide the item underneath (for example on right-click).
+		const hit = this.sceneLayer.getIntersection(point);
+		const hitId = this.elementIdFromNode(hit);
+		if (hitId || !includeSelectedBounds || this.selectedIds.size === 0) return hitId;
+		const [worldX, worldY] = this.pointerToWorld(point.x, point.y);
+		for (let index = this.state.elements.length - 1; index >= 0; index -= 1) {
+			const element = this.state.elements[index];
+			if (!this.selectedIds.has(element.id) || element.locked) continue;
+			if (isBindableShapeElement(element) && nearestPointOnShapeBoundary(element, [worldX, worldY]).inside) {
+				return element.id;
+			}
+			if (element.type === "text") {
+				const node = this.nodeMap.get(element.id);
+				if (!node) continue;
+				const rect = node.getClientRect({ relativeTo: this.sceneLayer });
+				if (
+					worldX >= rect.x && worldX <= rect.x + rect.width
+					&& worldY >= rect.y && worldY <= rect.y + rect.height
+				) return element.id;
+			}
+		}
+		return null;
 	}
 
 	previewElementTransform(
@@ -664,8 +922,9 @@ export class CanvasEngine {
 			this.commitElements(nextElements);
 			return;
 		}
-		this.state = { ...this.state, elements: nextElements };
-		this.history.syncExternal(nextElements);
+		const resolvedElements = this.resolveArrowBindings(nextElements);
+		this.state = { ...this.state, elements: resolvedElements };
+		this.history.syncExternal(resolvedElements);
 		this.syncNodes();
 		this.emitHistoryStatus();
 		this.callbacks.onStateChange?.(this.state);
@@ -834,6 +1093,12 @@ export class CanvasEngine {
 			this.callbacks.onMarqueeChange?.(false);
 		}
 		this.resizeObserver.disconnect();
+		if (this.resizeFrame !== null) {
+			cancelAnimationFrame(this.resizeFrame);
+			this.resizeFrame = null;
+		}
+		window.removeEventListener("resize", this.onWindowResize);
+		window.visualViewport?.removeEventListener("resize", this.onWindowResize);
 		window.removeEventListener("keydown", this.onKeyDown);
 		window.removeEventListener("keyup", this.onKeyUp);
 		window.removeEventListener("blur", this.onWindowBlur);
@@ -865,12 +1130,28 @@ export class CanvasEngine {
 		this.elementMap.clear();
 	}
 
+	private onWindowResize = (): void => {
+		this.scheduleResize();
+	};
+
+	private scheduleResize(): void {
+		if (this.destroyed || this.resizeFrame !== null) return;
+		this.resizeFrame = requestAnimationFrame(() => {
+			this.resizeFrame = null;
+			this.handleResize();
+		});
+	}
+
 	private handleResize(): void {
 		if (this.destroyed) return;
-		const width = Math.max(1, this.container.clientWidth);
-		const height = Math.max(1, this.container.clientHeight);
-		this.stage.size({ width, height });
+		const width = Math.max(1, Math.round(this.container.clientWidth));
+		const height = Math.max(1, Math.round(this.container.clientHeight));
+		if (width !== this.stage.width() || height !== this.stage.height()) {
+			this.stage.size({ width, height });
+		}
 		this.gridLayer.batchDraw();
+		this.sceneLayer.batchDraw();
+		this.overlayLayer.batchDraw();
 	}
 
 	private applyBackgroundStyle(): void {
@@ -886,6 +1167,7 @@ export class CanvasEngine {
 		this.overlayLayer.scale({ x: this.camera.zoom, y: this.camera.zoom });
 		this.gridLayer.batchDraw();
 		this.sceneLayer.batchDraw();
+		this.syncArrowHandles();
 		this.overlayLayer.batchDraw();
 	}
 
@@ -970,9 +1252,10 @@ export class CanvasEngine {
 	}
 
 	private applyElements(elements: CanvasElement[], recordHistory: boolean): void {
-		this.state = { ...this.state, elements };
-		if (recordHistory) this.history.push(elements);
-		else this.history.syncExternal(elements);
+		const resolvedElements = this.resolveArrowBindings(elements);
+		this.state = { ...this.state, elements: resolvedElements };
+		if (recordHistory) this.history.push(resolvedElements);
+		else this.history.syncExternal(resolvedElements);
 		this.syncNodes();
 		this.syncTransformer();
 		this.emitHistoryStatus();
@@ -1016,11 +1299,385 @@ export class CanvasEngine {
 		return this.transformer?.nodes().some((node) => this.elementMap.get(node.id())?.type === "text") ?? false;
 	}
 
+	private createArrowHandle(name: string): Circle {
+		return new Circle({
+			name,
+			x: 0,
+			y: 0,
+			radius: 5,
+			visible: false,
+			listening: true,
+			draggable: true,
+			fill: "#18181a",
+			stroke: SELECTION_COLOR,
+			strokeWidth: 1.5,
+		});
+	}
+
+	private bindArrowHandleEvents(): void {
+		const bind = (handle: Circle, kind: "start" | "control" | "end") => {
+			handle.on("mousedown touchstart", (event) => {
+				event.cancelBubble = true;
+				this.completeZoomAnimation();
+			});
+			handle.on("dragstart", (event) => {
+				event.cancelBubble = true;
+				if (!this.canEdit) {
+					handle.visible(false);
+					return;
+				}
+				const arrow = this.curveEditableArrow();
+				if (!arrow) {
+					this.syncArrowHandles();
+					return;
+				}
+				this.arrowDrag = { id: arrow.id, kind };
+			});
+			handle.on("dragmove", (event) => {
+				event.cancelBubble = true;
+				if (!this.canEdit || !this.arrowDrag) return;
+				this.updateArrowDrag(handle);
+			});
+			handle.on("dragend", (event) => {
+				event.cancelBubble = true;
+				const drag = this.arrowDrag;
+				this.arrowDrag = null;
+				if (!drag) return;
+				const element = this.elementMap.get(drag.id);
+				if (!element || element.type !== "arrow" || !element.points || element.points.length < 2) {
+					this.syncTransformer();
+					return;
+				}
+				const normalized = this.normalizeArrowPoints(element);
+				const nextElements = this.state.elements.map((item) => item.id === drag.id ? normalized : item);
+				this.commitElements(nextElements);
+				this.syncTransformer();
+			});
+		};
+		bind(this.arrowStartHandle, "start");
+		bind(this.curveHandle, "control");
+		bind(this.arrowEndHandle, "end");
+	}
+
+	private updateArrowDrag(handle: Circle): void {
+		const drag = this.arrowDrag;
+		if (!drag) return;
+		const element = this.elementMap.get(drag.id);
+		if (!element || element.type !== "arrow" || !element.points || element.points.length < 2) return;
+		const points = element.points;
+		const start = points[0];
+		const end = points[points.length - 1];
+		const control = points.length >= 3 ? points[1] : undefined;
+		const snap = drag.kind === "control"
+			? null
+			: this.findShapeSnapAtPoint([handle.x(), handle.y()], element.id);
+		const targetWorld: CanvasPoint = snap ? snap.point : [handle.x(), handle.y()];
+		const rad = ((element.rotation ?? 0) * Math.PI) / 180;
+		const cos = Math.cos(rad);
+		const sin = Math.sin(rad);
+		const dx = targetWorld[0] - element.x;
+		const dy = targetWorld[1] - element.y;
+		const localX = roundTenth(dx * cos + dy * sin);
+		const localY = roundTenth(-dx * sin + dy * cos);
+		let nextPoints: CanvasPoint[];
+		if (drag.kind === "control") {
+			nextPoints = [
+				[start[0], start[1]],
+				[
+					roundTenth(2 * localX - (start[0] + end[0]) / 2),
+					roundTenth(2 * localY - (start[1] + end[1]) / 2),
+				],
+				[end[0], end[1]],
+			];
+		} else if (drag.kind === "start") {
+			nextPoints = control
+				? [[localX, localY], [control[0], control[1]], [end[0], end[1]]]
+				: [[localX, localY], [end[0], end[1]]];
+		} else {
+			nextPoints = control
+				? [[start[0], start[1]], [control[0], control[1]], [localX, localY]]
+				: [[start[0], start[1]], [localX, localY]];
+		}
+		const nextArrow: CanvasElement = { ...element, points: nextPoints };
+		if (drag.kind === "start") {
+			if (snap) nextArrow.startBinding = snap.binding;
+			else delete nextArrow.startBinding;
+		} else if (drag.kind === "end") {
+			if (snap) nextArrow.endBinding = snap.binding;
+			else delete nextArrow.endBinding;
+		}
+		const nextElement = this.normalizeArrowPoints(nextArrow);
+		this.elementMap.set(element.id, nextElement);
+		this.state = {
+			...this.state,
+			elements: this.state.elements.map((item) => item.id === element.id ? nextElement : item),
+		};
+		const node = this.nodeMap.get(element.id);
+		if (node) {
+			node.setAttrs({
+				x: nextElement.x,
+				y: nextElement.y,
+				width: Math.max(1, Math.abs(nextElement.width)),
+				height: Math.max(1, Math.abs(nextElement.height)),
+			});
+		}
+		this.sceneLayer.batchDraw();
+		this.transformer.forceUpdate();
+		this.syncArrowHandles();
+	}
+
+	private curveEditableArrow(): CanvasElement | undefined {
+		if ((this.tool !== "select" && this.toolElementType(this.tool) !== "arrow")
+			|| this.editingTextId !== null || this.selectedIds.size !== 1) return undefined;
+		const [id] = [...this.selectedIds];
+		const element = id ? this.elementMap.get(id) : undefined;
+		if (!element || element.locked || element.type !== "arrow" || !element.points) return undefined;
+		if (element.points.length !== 2 && element.points.length !== 3) return undefined;
+		return element;
+	}
+
+	private arrowPointWorld(element: CanvasElement, point: CanvasPoint): CanvasPoint {
+		const node = this.nodeMap.get(element.id);
+		const baseX = node ? node.x() : element.x;
+		const baseY = node ? node.y() : element.y;
+		const rad = (((node ? node.rotation() : element.rotation) ?? 0) * Math.PI) / 180;
+		const cos = Math.cos(rad);
+		const sin = Math.sin(rad);
+		return [
+			baseX + point[0] * cos - point[1] * sin,
+			baseY + point[0] * sin + point[1] * cos,
+		];
+	}
+
+	private arrowCurveHandleWorld(element: CanvasElement): CanvasPoint | null {
+		const points = element.points ?? [];
+		if (points.length < 2) return null;
+		const start = points[0];
+		const end = points[points.length - 1];
+		const local: CanvasPoint = points.length >= 3
+			? [
+					roundTenth(0.25 * start[0] + 0.5 * points[1][0] + 0.25 * end[0]),
+					roundTenth(0.25 * start[1] + 0.5 * points[1][1] + 0.25 * end[1]),
+				]
+			: [roundTenth((start[0] + end[0]) / 2), roundTenth((start[1] + end[1]) / 2)];
+		return this.arrowPointWorld(element, local);
+	}
+
+	private findShapeSnapAtPoint(point: CanvasPoint, excludeId?: string): ShapeSnap | null {
+		const threshold = ARROW_BINDING_SNAP_PX / Math.max(0.01, this.camera.zoom);
+		let best: ShapeSnap | null = null;
+		for (const element of this.state.elements) {
+			if (!isBindableShapeElement(element) || element.id === excludeId) continue;
+			const nearest = nearestPointOnShapeBoundary(element, point);
+			if (!nearest.inside && nearest.distance > threshold) continue;
+			if (best && nearest.distance >= best.distance) continue;
+			best = {
+				element,
+				binding: { elementId: element.id, anchor: nearest.anchor },
+				point: nearest.world,
+				distance: nearest.distance,
+				inside: nearest.inside,
+			};
+		}
+		return best;
+	}
+
+	private bindingWorldPoint(
+		binding: CanvasArrowBinding,
+		lookup: ReadonlyMap<string, CanvasElement>,
+		liveNodes: boolean,
+	): CanvasPoint | null {
+		const target = lookup.get(binding.elementId);
+		if (!isBindableShapeElement(target)) return null;
+		const node = liveNodes ? this.nodeMap.get(target.id) : undefined;
+		if (node && !(node instanceof Group) && !(node instanceof KonvaText)) {
+			const width = Math.max(1, node.width());
+			const height = Math.max(1, node.height());
+			const point = node.getTransform().point({
+				x: binding.anchor[0] * width,
+				y: binding.anchor[1] * height,
+			});
+			return [point.x, point.y];
+		}
+		const [width, height] = shapeDimensions(target);
+		return shapeLocalToWorld(target, [binding.anchor[0] * width, binding.anchor[1] * height]);
+	}
+
+	private resolveBoundArrow(
+		element: CanvasElement,
+		lookup: ReadonlyMap<string, CanvasElement>,
+		liveNodes: boolean,
+	): CanvasElement {
+		const points = element.points;
+		if (element.type !== "arrow" || !points || points.length < 2) return element;
+		if (!element.startBinding && !element.endBinding) return element;
+		const nextStartWorld = element.startBinding
+			? this.bindingWorldPoint(element.startBinding, lookup, liveNodes)
+			: null;
+		const nextEndWorld = element.endBinding
+			? this.bindingWorldPoint(element.endBinding, lookup, liveNodes)
+			: null;
+		let changed = false;
+		if (element.startBinding && !nextStartWorld) changed = true;
+		if (element.endBinding && !nextEndWorld) changed = true;
+		if (!nextStartWorld && !nextEndWorld) {
+			if (!changed) return element;
+			const cleaned: CanvasElement = { ...element };
+			delete cleaned.startBinding;
+			delete cleaned.endBinding;
+			return cleaned;
+		}
+		const oldStartWorld = arrowLocalToWorld(element, points[0]);
+		const oldEndWorld = arrowLocalToWorld(element, points[points.length - 1]);
+		const startWorld = nextStartWorld ?? oldStartWorld;
+		const endWorld = nextEndWorld ?? oldEndWorld;
+		const moved = Math.hypot(startWorld[0] - oldStartWorld[0], startWorld[1] - oldStartWorld[1]) > 0.05
+			|| Math.hypot(endWorld[0] - oldEndWorld[0], endWorld[1] - oldEndWorld[1]) > 0.05;
+		if (!moved && !changed) return element;
+		let nextPoints: CanvasPoint[];
+		if (points.length === 3) {
+			const oldControlWorld = arrowLocalToWorld(element, points[1]);
+			const shiftX = (startWorld[0] - oldStartWorld[0] + endWorld[0] - oldEndWorld[0]) / 2;
+			const shiftY = (startWorld[1] - oldStartWorld[1] + endWorld[1] - oldEndWorld[1]) / 2;
+			const controlWorld: CanvasPoint = [oldControlWorld[0] + shiftX, oldControlWorld[1] + shiftY];
+			nextPoints = [
+				arrowWorldToLocal(element, startWorld),
+				arrowWorldToLocal(element, controlWorld),
+				arrowWorldToLocal(element, endWorld),
+			];
+		} else {
+			nextPoints = [
+				arrowWorldToLocal(element, startWorld),
+				arrowWorldToLocal(element, endWorld),
+			];
+		}
+		const next: CanvasElement = { ...element, points: nextPoints };
+		if (element.startBinding && nextStartWorld) next.startBinding = element.startBinding;
+		else delete next.startBinding;
+		if (element.endBinding && nextEndWorld) next.endBinding = element.endBinding;
+		else delete next.endBinding;
+		return this.normalizeArrowPoints(next);
+	}
+
+	private resolveArrowBindings(elements: readonly CanvasElement[], liveNodes = false): CanvasElement[] {
+		const lookup = new Map(elements.map((element) => [element.id, element]));
+		let changed = false;
+		const next = elements.map((element) => {
+			if (element.type !== "arrow" || !element.points || element.points.length < 2) return element;
+			if (!element.startBinding && !element.endBinding) return element;
+			const resolved = this.resolveBoundArrow(element, lookup, liveNodes);
+			if (resolved !== element) changed = true;
+			return resolved;
+		});
+		return changed ? next : (elements as CanvasElement[]);
+	}
+
+	private syncBoundArrowsLive(targetId?: string): void {
+		const lookup = new Map(this.state.elements.map((element) => [element.id, element]));
+		const changed = new Map<string, CanvasElement>();
+		const nextElements = this.state.elements.map((element) => {
+			if (element.type !== "arrow" || !element.points || element.points.length < 2) return element;
+			if (!element.startBinding && !element.endBinding) return element;
+			if (targetId && element.startBinding?.elementId !== targetId && element.endBinding?.elementId !== targetId) {
+				return element;
+			}
+			const resolved = this.resolveBoundArrow(element, lookup, true);
+			if (resolved !== element) changed.set(element.id, resolved);
+			return resolved;
+		});
+		if (changed.size === 0) return;
+		this.state = { ...this.state, elements: nextElements };
+		for (const [id, element] of changed) {
+			this.elementMap.set(id, element);
+			const node = this.nodeMap.get(id);
+			if (node && !(node instanceof Group) && !(node instanceof KonvaText)) {
+				node.setAttrs({
+					x: element.x,
+					y: element.y,
+					width: Math.max(1, Math.abs(element.width)),
+					height: Math.max(1, Math.abs(element.height)),
+				});
+			}
+		}
+		this.sceneLayer.batchDraw();
+		if ([...changed.keys()].some((id) => this.selectedIds.has(id))) {
+			this.syncTransformer();
+		} else {
+			this.syncArrowHandles();
+		}
+	}
+
+	private normalizeArrowPoints(element: CanvasElement): CanvasElement {
+		const points = element.points ?? [];
+		if (element.type !== "arrow" || points.length < 2) return element;
+		const bounds = computeArrowPointsBounds(points);
+		const normalized: CanvasPoint[] = points.map(([px, py]) => [
+			roundTenth(px - bounds.minX),
+			roundTenth(py - bounds.minY),
+		]);
+		const rad = ((element.rotation ?? 0) * Math.PI) / 180;
+		const cos = Math.cos(rad);
+		const sin = Math.sin(rad);
+		return {
+			...element,
+			x: roundTenth(element.x + bounds.minX * cos - bounds.minY * sin),
+			y: roundTenth(element.y + bounds.minX * sin + bounds.minY * cos),
+			width: Math.max(1, roundTenth(bounds.width)),
+			height: Math.max(1, roundTenth(bounds.height)),
+			points: normalized,
+		};
+	}
+
+	private hideArrowHandles(): void {
+		let changed = false;
+		for (const handle of [this.arrowStartHandle, this.curveHandle, this.arrowEndHandle]) {
+			if (!handle.visible()) continue;
+			handle.visible(false);
+			changed = true;
+		}
+		if (changed) this.overlayLayer.batchDraw();
+	}
+
+	private syncArrowHandles(): void {
+		const arrow = this.curveEditableArrow();
+		const points = arrow?.points ?? [];
+		if (!arrow || points.length < 2) {
+			this.hideArrowHandles();
+			return;
+		}
+		const startWorld = this.arrowPointWorld(arrow, points[0]);
+		const endWorld = this.arrowPointWorld(arrow, points[points.length - 1]);
+		const midWorld = this.arrowCurveHandleWorld(arrow);
+		if (!midWorld) {
+			this.hideArrowHandles();
+			return;
+		}
+		const zoom = Math.max(0.01, this.camera.zoom);
+		const radius = 5 / zoom;
+		const strokeWidth = 1.5 / zoom;
+		const place = (handle: Circle, world: CanvasPoint) => {
+			handle.setAttrs({
+				x: world[0],
+				y: world[1],
+				radius,
+				strokeWidth,
+				visible: true,
+			});
+			handle.moveToTop();
+		};
+		place(this.arrowStartHandle, startWorld);
+		place(this.curveHandle, midWorld);
+		place(this.arrowEndHandle, endWorld);
+		this.overlayLayer.batchDraw();
+	}
+
 	private syncTransformer(): void {
 		const editing = this.editingTextId !== null && this.selectedIds.has(this.editingTextId);
-		const toolAllowsSelection = this.tool === "select" || this.tool === "text";
+		const activeToolType = this.toolElementType(this.tool);
+		const toolAllowsSelection = this.tool === "select" || activeToolType !== undefined;
 		if ((!toolAllowsSelection && !editing) || this.selectedIds.size === 0) {
 			this.transformer.nodes([]);
+			this.syncArrowHandles();
 			this.overlayLayer.batchDraw();
 			return;
 		}
@@ -1028,21 +1685,25 @@ export class CanvasEngine {
 		for (const id of this.selectedIds) {
 			const element = this.elementMap.get(id);
 			if (element?.locked) continue;
-			if (this.tool === "text" && element?.type !== "text" && id !== this.editingTextId) continue;
+			if (activeToolType && element?.type !== activeToolType && id !== this.editingTextId) continue;
 			if (!toolAllowsSelection && id !== this.editingTextId) continue;
 			const node = this.nodeMap.get(id);
 			if (node) nodes.push(node);
 		}
 		this.transformer.nodes(nodes);
 		this.transformer.forceUpdate();
+		this.syncArrowHandles();
 		this.overlayLayer.batchDraw();
 	}
 
 	private syncDraggability(): void {
+		const activeToolType = this.toolElementType(this.tool);
 		for (const node of this.nodeMap.values()) {
 			const element = this.elementMap.get(node.id());
-			const draggable = this.canEdit && !element?.locked
-				&& (this.tool === "select" || (this.tool === "text" && element?.type === "text"));
+			const draggable = this.canEdit && !element?.locked && (
+				this.tool === "select"
+				|| (activeToolType !== undefined && element?.type === activeToolType)
+			);
 			node.draggable(draggable);
 		}
 	}
@@ -1063,8 +1724,11 @@ export class CanvasEngine {
 			for (let index = 0; index < this.state.elements.length; index += 1) {
 				const element = this.state.elements[index];
 				this.elementMap.set(element.id, element);
-				const elementDraggable = this.canEdit && !element.locked
-					&& (this.tool === "select" || (this.tool === "text" && element.type === "text"));
+				const activeToolType = this.toolElementType(this.tool);
+				const elementDraggable = this.canEdit && !element.locked && (
+					this.tool === "select"
+					|| (activeToolType !== undefined && element.type === activeToolType)
+				);
 				if (element.type === "image" || element.type === "audio" || element.type === "video") {
 					const mediaNode = this.nodeMap.get(element.id);
 					if (mediaNode) {
@@ -1096,7 +1760,7 @@ export class CanvasEngine {
 							x: 0,
 							y: 0,
 							text: element.text ?? "",
-							fontSize: element.fontSize ?? 22,
+							fontSize: element.fontSize ?? CANVAS_DEFAULT_FONT_SIZE,
 							fill: element.stroke,
 							fontStyle: textFontStyle(element),
 							textDecoration: textDecoration(element),
@@ -1147,7 +1811,7 @@ export class CanvasEngine {
 							x: 0,
 							y: 0,
 							text: element.text ?? "",
-							fontSize: element.fontSize ?? 22,
+							fontSize: element.fontSize ?? CANVAS_DEFAULT_FONT_SIZE,
 							fontFamily: TEXT_FONT_FAMILY,
 							fill: element.stroke,
 							padding: TEXT_PADDING,
@@ -1242,6 +1906,12 @@ export class CanvasEngine {
 			const mouseButton = "button" in event.evt ? event.evt.button : 0;
 			if (mouseButton !== 0) return;
 			const currentElement = this.elementMap.get(id);
+			if (this.tool === "lock" || this.tool === "unlock") {
+				event.cancelBubble = true;
+				const pos = this.stage.getPointerPosition();
+				this.startLockSweep(this.tool === "lock", pos ? [pos.x, pos.y] : null);
+				return;
+			}
 			if (currentElement?.locked) return;
 			if (this.tool === "eraser") {
 				event.cancelBubble = true;
@@ -1251,8 +1921,8 @@ export class CanvasEngine {
 				this.markEraseTarget(id);
 				return;
 			}
-			const textToolText = this.tool === "text" && currentElement?.type === "text";
-			if (this.tool !== "select" && !textToolText) return;
+			const activeToolType = this.toolElementType(this.tool);
+			if (this.tool !== "select" && activeToolType !== currentElement?.type) return;
 			event.cancelBubble = true;
 			const shift = Boolean((event.evt as { shiftKey?: boolean }).shiftKey);
 			if (shift) {
@@ -1276,6 +1946,11 @@ export class CanvasEngine {
 		node.on("dragstart", () => {
 			this.pendingTextClick = null;
 			this.lastTextClick = null;
+		});
+
+		node.on("dragmove", () => {
+			if (isBindableShapeElement(this.elementMap.get(id))) this.syncBoundArrowsLive(id);
+			if (this.curveEditableArrow()?.id === id) this.syncArrowHandles();
 		});
 
 		node.on("dragend", () => {
@@ -1346,7 +2021,7 @@ export class CanvasEngine {
 			? Math.max(
 					MIN_TEXT_BOX_HEIGHT,
 					element.height,
-					measureTextLayout(element.text ?? "", element.fontSize ?? 22, element, width).height,
+					measureTextLayout(element.text ?? "", element.fontSize ?? CANVAS_DEFAULT_FONT_SIZE, element, width).height,
 				)
 			: element.height;
 		this.callbacks.onTextEditRequest?.({
@@ -1356,7 +2031,7 @@ export class CanvasEngine {
 			screenX,
 			screenY,
 			initialText: element.text ?? "",
-			fontSize: element.fontSize ?? 22,
+			fontSize: element.fontSize ?? CANVAS_DEFAULT_FONT_SIZE,
 			color: element.stroke,
 			bold: element.bold === true,
 			italic: element.italic === true,
@@ -1413,6 +2088,13 @@ export class CanvasEngine {
 				node.scaleX(1);
 				node.scaleY(1);
 			}
+			if (this.transformer.nodes().some((node) => isBindableShapeElement(this.elementMap.get(node.id())))) {
+				this.syncBoundArrowsLive();
+			}
+		});
+
+		this.transformer.on("transformstart", () => {
+			this.hideArrowHandles();
 		});
 
 		this.transformer.on("transformend", () => {
@@ -1463,7 +2145,9 @@ export class CanvasEngine {
 						Math.round(px * scaleX * 10) / 10,
 						Math.round(py * scaleY * 10) / 10,
 					]);
-					const bounds = computeCanvasPointsBounds(scaledPoints);
+					const bounds = element.type === "arrow"
+						? computeArrowPointsBounds(scaledPoints)
+						: computeCanvasPointsBounds(scaledPoints);
 					return {
 						...element,
 						x: Math.round(node.x() * 10) / 10,
@@ -1507,6 +2191,7 @@ export class CanvasEngine {
 			if (mouseButton === 1 || this.spacePressed || !this.canEdit) {
 				this.isPanning = true;
 				this.panLastPointer = [pointer.x, pointer.y];
+				this.callbacks.onPanStart?.();
 				this.updateCursor();
 				return;
 			}
@@ -1518,6 +2203,11 @@ export class CanvasEngine {
 				this.isErasing = true;
 				this.eraseLastPointer = [pointer.x, pointer.y];
 				this.sweepEraserAt(pointer.x, pointer.y);
+				return;
+			}
+
+			if (this.tool === "lock" || this.tool === "unlock") {
+				this.startLockSweep(this.tool === "lock", [pointer.x, pointer.y]);
 				return;
 			}
 
@@ -1542,13 +2232,7 @@ export class CanvasEngine {
 					if (!event.evt.shiftKey) this.clearSelection();
 					this.marqueeStart = [worldX, worldY];
 					this.callbacks.onMarqueeChange?.(true);
-					this.marqueeRect.setAttrs({
-						x: worldX,
-						y: worldY,
-						width: 0,
-						height: 0,
-						visible: true,
-					});
+					this.setMarqueeBox(worldX, worldY, 0, 0, true);
 					this.overlayLayer.batchDraw();
 				} else {
 					this.registerTransformerTextClick(event.target);
@@ -1556,6 +2240,8 @@ export class CanvasEngine {
 				return;
 			}
 
+			if (this.isTransformerTarget(event.target)) return;
+			if (!event.evt.shiftKey) this.clearSelection();
 			this.startDrawing(worldX, worldY);
 		});
 
@@ -1582,6 +2268,11 @@ export class CanvasEngine {
 				return;
 			}
 
+			if (this.isLockSweeping) {
+				this.sweepLockAt(pointer.x, pointer.y);
+				return;
+			}
+
 			const [worldX, worldY] = this.pointerToWorld(pointer.x, pointer.y);
 
 			if (this.marqueeStart) {
@@ -1589,7 +2280,7 @@ export class CanvasEngine {
 				const minY = Math.min(this.marqueeStart[1], worldY);
 				const width = Math.abs(worldX - this.marqueeStart[0]);
 				const height = Math.abs(worldY - this.marqueeStart[1]);
-				this.marqueeRect.setAttrs({ x: minX, y: minY, width, height });
+				this.setMarqueeBox(minX, minY, width, height);
 				this.overlayLayer.batchDraw();
 				return;
 			}
@@ -1623,6 +2314,7 @@ export class CanvasEngine {
 			this.updateCursor();
 		}
 		if (this.isErasing) this.finishErasing();
+		if (this.isLockSweeping) this.finishLockSweep();
 		if (this.marqueeStart) this.finishMarqueeSelection();
 		if (this.draftElement) this.finishDrawing();
 	}
@@ -1805,6 +2497,7 @@ export class CanvasEngine {
 		this.completeZoomAnimation();
 		event.preventDefault();
 		event.stopPropagation();
+		this.callbacks.onPanStart?.();
 		this.rightPanPointerId = pointerId;
 		this.activePanButton = button;
 		this.rightPanLast = [clientX, clientY];
@@ -2007,6 +2700,8 @@ export class CanvasEngine {
 			a: "arrow",
 			t: "text",
 			e: "eraser",
+			k: "lock",
+			u: "unlock",
 		};
 		const mapped = shortcutMap[event.key.toLowerCase()];
 		if (mapped) this.setTool(mapped);
@@ -2059,6 +2754,67 @@ export class CanvasEngine {
 		this.callbacks.onSelectionChange?.([...this.selectedIds]);
 	}
 
+	private startLockSweep(lock: boolean, pointer: CanvasPoint | null): void {
+		this.isLockSweeping = true;
+		this.lockSweepMode = lock ? "lock" : "unlock";
+		this.lockLastPointer = pointer;
+		this.pendingLockIds.clear();
+		if (pointer) this.sweepLockAt(pointer[0], pointer[1]);
+	}
+
+	private markLockTarget(id: string): void {
+		const element = this.elementMap.get(id);
+		if (!element || !this.lockSweepMode) return;
+		const shouldLock = this.lockSweepMode === "lock";
+		if (shouldLock === (element.locked === true)) return;
+		this.pendingLockIds.add(id);
+	}
+
+	private sweepLockAt(screenX: number, screenY: number): void {
+		const previous = this.lockLastPointer ?? [screenX, screenY];
+		this.lockLastPointer = [screenX, screenY];
+		const distance = Math.hypot(screenX - previous[0], screenY - previous[1]);
+		const steps = Math.max(1, Math.ceil(distance / 10));
+
+		for (let step = 0; step <= steps; step += 1) {
+			const t = steps === 1 ? 1 : step / steps;
+			const sampleX = previous[0] + (screenX - previous[0]) * t;
+			const sampleY = previous[1] + (screenY - previous[1]) * t;
+			const hit = this.sceneLayer.getIntersection({ x: sampleX, y: sampleY });
+			const hitId = this.elementIdFromNode(hit);
+			if (hitId) this.markLockTarget(hitId);
+
+			const [worldX, worldY] = this.pointerToWorld(sampleX, sampleY);
+			for (let index = this.state.elements.length - 1; index >= 0; index -= 1) {
+				const element = this.state.elements[index];
+				if (element.type !== "image" && element.type !== "audio" && element.type !== "video") continue;
+				const width = Math.max(1, Math.abs(element.width));
+				const height = Math.max(1, Math.abs(element.height));
+				if (
+					worldX >= element.x && worldX <= element.x + width
+					&& worldY >= element.y && worldY <= element.y + height
+				) this.markLockTarget(element.id);
+			}
+		}
+	}
+
+	private finishLockSweep(): void {
+		const mode = this.lockSweepMode;
+		const ids = [...this.pendingLockIds];
+		this.isLockSweeping = false;
+		this.lockLastPointer = null;
+		this.lockSweepMode = null;
+		this.pendingLockIds.clear();
+		if (!mode || ids.length === 0) return;
+		this.setElementsLocked(ids, mode === "lock");
+	}
+
+	private setMarqueeBox(x: number, y: number, width: number, height: number, visible?: boolean): void {
+		const attrs = { x, y, width, height, ...(visible === undefined ? {} : { visible }) };
+		this.marqueeBackdrop.setAttrs(attrs);
+		this.marqueeRect.setAttrs(attrs);
+	}
+
 	private finishMarqueeSelection(): void {
 		const box = {
 			x: this.marqueeRect.x(),
@@ -2067,7 +2823,7 @@ export class CanvasEngine {
 			height: this.marqueeRect.height(),
 		};
 		this.marqueeStart = null;
-		this.marqueeRect.visible(false);
+		this.setMarqueeBox(box.x, box.y, box.width, box.height, false);
 		this.callbacks.onMarqueeChange?.(false);
 
 		if (box.width > 4 || box.height > 4) {
@@ -2107,12 +2863,23 @@ export class CanvasEngine {
 		) return;
 		if (this.state.elements.length >= CANVAS_MAX_ELEMENTS) return;
 
-		this.draftOrigin = [worldX, worldY];
+		let originX = worldX;
+		let originY = worldY;
+		let startBinding: CanvasArrowBinding | undefined;
+		if (type === "arrow") {
+			const startSnap = this.findShapeSnapAtPoint([worldX, worldY]);
+			if (startSnap) {
+				originX = startSnap.point[0];
+				originY = startSnap.point[1];
+				startBinding = startSnap.binding;
+			}
+		}
+		this.draftOrigin = [originX, originY];
 		this.draftElement = {
 			id: createElementId(),
 			type,
-			x: worldX,
-			y: worldY,
+			x: originX,
+			y: originY,
 			width: 1,
 			height: 1,
 			rotation: 0,
@@ -2128,11 +2895,12 @@ export class CanvasEngine {
 			...(type === "line" || type === "arrow"
 				? { points: [[0, 0] as CanvasPoint, [0, 0] as CanvasPoint] }
 				: {}),
+			...(startBinding ? { startBinding } : {}),
 		};
 
 		this.previewShape.setAttrs({
-			x: worldX,
-			y: worldY,
+			x: originX,
+			y: originY,
 			opacity: this.style.opacity / 100,
 			visible: true,
 		});
@@ -2163,25 +2931,37 @@ export class CanvasEngine {
 		}
 
 		if (this.draftElement.type === "line" || this.draftElement.type === "arrow") {
-			let dx = worldX - originX;
-			let dy = worldY - originY;
+			let targetX = worldX;
+			let targetY = worldY;
 			if (shiftKey) {
+				const dx = worldX - originX;
+				const dy = worldY - originY;
 				const length = Math.hypot(dx, dy);
 				const snappedAngle = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12);
-				dx = length * Math.cos(snappedAngle);
-				dy = length * Math.sin(snappedAngle);
+				targetX = originX + length * Math.cos(snappedAngle);
+				targetY = originY + length * Math.sin(snappedAngle);
+			}
+			const endSnap = this.draftElement.type === "arrow"
+				? this.findShapeSnapAtPoint([targetX, targetY], this.draftElement.id)
+				: null;
+			if (endSnap) {
+				targetX = endSnap.point[0];
+				targetY = endSnap.point[1];
 			}
 			const nextPoints: CanvasPoint[] = [
 				[0, 0],
-				[Math.round(dx * 10) / 10, Math.round(dy * 10) / 10],
+				[Math.round((targetX - originX) * 10) / 10, Math.round((targetY - originY) * 10) / 10],
 			];
 			const bounds = computeCanvasPointsBounds(nextPoints);
-			this.draftElement = {
+			const nextDraft: CanvasElement = {
 				...this.draftElement,
 				points: nextPoints,
 				width: bounds.width,
 				height: bounds.height,
 			};
+			if (endSnap) nextDraft.endBinding = endSnap.binding;
+			else delete nextDraft.endBinding;
+			this.draftElement = nextDraft;
 			this.overlayLayer.batchDraw();
 			return;
 		}

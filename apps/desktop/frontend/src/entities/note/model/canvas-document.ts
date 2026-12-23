@@ -20,6 +20,11 @@ export type CanvasStrokeStyle = (typeof CANVAS_STROKE_STYLES)[number];
 export type CanvasFillStyle = (typeof CANVAS_FILL_STYLES)[number];
 export type CanvasPoint = [number, number];
 
+export type CanvasArrowBinding = {
+	elementId: string;
+	anchor: CanvasPoint;
+};
+
 export type CanvasElement = {
 	id: string;
 	type: CanvasElementType;
@@ -52,6 +57,8 @@ export type CanvasElement = {
 	volume?: number;
 	dataUrl?: string;
 	locked?: boolean;
+	startBinding?: CanvasArrowBinding;
+	endBinding?: CanvasArrowBinding;
 };
 
 export type CanvasNoteDocument = {
@@ -119,6 +126,19 @@ const decodePressures = (value: unknown): number[] => {
 };
 
 const isMediaType = (type: CanvasElementType): boolean => type === "image" || type === "audio" || type === "video";
+const isBindableShapeType = (type: CanvasElementType): boolean =>
+	type === "rectangle" || type === "ellipse" || type === "diamond";
+
+const decodeArrowBinding = (value: unknown): CanvasArrowBinding => {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return fail();
+	const raw = value as Record<string, unknown>;
+	const elementId = typeof raw.elementId === "string" ? raw.elementId.trim() : "";
+	if (!UUID_PATTERN.test(elementId)) return fail();
+	if (!Array.isArray(raw.anchor) || raw.anchor.length !== 2) return fail();
+	const [anchorX, anchorY] = raw.anchor;
+	if (!isNumberInRange(anchorX, 0, 1) || !isNumberInRange(anchorY, 0, 1)) return fail();
+	return { elementId, anchor: [anchorX, anchorY] };
+};
 
 const decodeMediaExtension = (elementType: CanvasElementType, raw: unknown): string | undefined => {
 	if (elementType === "image") return undefined;
@@ -205,6 +225,12 @@ const decodeElement = (value: unknown): CanvasElement => {
 		if (typeof raw.locked !== "boolean") return fail();
 		if (raw.locked) element.locked = true;
 	}
+	for (const key of ["startBinding", "endBinding"] as const) {
+		const binding = raw[key];
+		if (binding === undefined || binding === null) continue;
+		if (type !== "arrow") return fail();
+		element[key] = decodeArrowBinding(binding);
+	}
 
 	if (isMediaType(type)) {
 		if (!(width > 0 && height > 0)) return fail();
@@ -265,6 +291,14 @@ export function decodeCanvasNoteDocument(value: unknown): CanvasNoteDocument {
 		ids.add(element.id);
 		return element;
 	});
+	const byId = new Map(elements.map((element) => [element.id, element]));
+	for (const element of elements) {
+		for (const binding of [element.startBinding, element.endBinding]) {
+			if (!binding) continue;
+			const target = byId.get(binding.elementId);
+			if (binding.elementId === element.id || !target || !isBindableShapeType(target.type)) return fail();
+		}
+	}
 	return { format: "omega-canvas", version: 1, background, grid, elements };
 }
 
@@ -273,6 +307,12 @@ export function cloneCanvasElements(elements: readonly CanvasElement[]): CanvasE
 		...element,
 		...(element.points ? { points: element.points.map(([x, y]) => [x, y] as CanvasPoint) } : {}),
 		...(element.pressures ? { pressures: [...element.pressures] } : {}),
+		...(element.startBinding
+			? { startBinding: { ...element.startBinding, anchor: [...element.startBinding.anchor] as CanvasPoint } }
+			: {}),
+		...(element.endBinding
+			? { endBinding: { ...element.endBinding, anchor: [...element.endBinding.anchor] as CanvasPoint } }
+			: {}),
 	}));
 }
 
