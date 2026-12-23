@@ -1186,7 +1186,13 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 								previewed={lockPreviewIds().includes(element().id)}
 								zoom={camera().zoom}
 								t={props.t}
-								onSelect={(id, additive) => engine?.selectElement(id, additive)}
+								onSelect={(id, additive, clientX, clientY) => {
+									if (typeof clientX === "number" && typeof clientY === "number") {
+										return engine?.selectAtClientPoint(id, additive, clientX, clientY);
+									}
+									engine?.selectElement(id, additive);
+									return undefined;
+								}}
 								onContextMenu={openContextMenu}
 								onTransform={handleMediaTransform}
 								onTransformPreview={(id, target) => engine?.previewElementTransform(id, target)}

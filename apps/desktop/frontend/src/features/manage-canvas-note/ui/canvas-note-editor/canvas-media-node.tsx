@@ -18,7 +18,6 @@ type Interaction = {
 	initial: Point;
 	aspect: number;
 	additive: boolean;
-	wasSingleSelected: boolean;
 	anchor?: ResizeAnchor;
 	startAngle?: number;
 	centerX?: number;
@@ -37,7 +36,7 @@ type Props = {
 	previewed?: boolean;
 	zoom: number;
 	t: (key: TranslationKey) => string;
-	onSelect: (id: string, additive: boolean) => void;
+	onSelect: (id: string, additive: boolean, clientX?: number, clientY?: number) => string | null | void;
 	onContextMenu: (id: string, clientX: number, clientY: number) => void;
 	onTransform: (id: string, patch: Partial<CanvasElement>) => void;
 	onTransformPreview: (id: string, target: Point) => void;
@@ -124,14 +123,19 @@ const CanvasMediaNode: Component<Props> = (props) => {
 	const pointerEnabled = () => props.interactive && !props.locked;
 	const canInteract = () => props.editable && props.tool === "select" && !props.locked;
 
-	const beginInteraction = (event: PointerEvent, kind: Interaction["kind"], anchor?: ResizeAnchor) => {
+	const beginInteraction = (event: PointerEvent, kind: Interaction["kind"], anchor?: ResizeAnchor, smartSelect = false) => {
 		if (!canInteract() || event.button !== 0) return;
 		const element = props.element;
 		const additive = event.shiftKey;
-		const wasSingleSelected = props.showActions;
 		event.preventDefault();
 		event.stopPropagation();
-		props.onSelect(element.id, additive);
+		const selectedId = props.onSelect(
+			element.id,
+			additive,
+			smartSelect ? event.clientX : undefined,
+			smartSelect ? event.clientY : undefined,
+		);
+		if (smartSelect && selectedId && selectedId !== element.id) return;
 		const initial: Point = {
 			x: element.x,
 			y: element.y,
@@ -147,7 +151,6 @@ const CanvasMediaNode: Component<Props> = (props) => {
 			initial,
 			aspect: element.height > 0 ? element.width / element.height : 1,
 			additive,
-			wasSingleSelected,
 			anchor,
 		};
 		if (kind === "rotate" && root) {
@@ -224,7 +227,6 @@ const CanvasMediaNode: Component<Props> = (props) => {
 	const finishInteraction = (event: PointerEvent) => {
 		if (!interaction || interaction.pointerId !== event.pointerId) return;
 		const current = preview();
-		const completed = interaction;
 		interaction = undefined;
 		try {
 			if (root?.hasPointerCapture(event.pointerId)) root.releasePointerCapture(event.pointerId);
@@ -246,16 +248,13 @@ const CanvasMediaNode: Component<Props> = (props) => {
 			return;
 		}
 		props.onTransformEnd();
-		if (completed.kind === "move" && completed.wasSingleSelected && !completed.additive) {
-			props.onSelect(element.id, true);
-		}
 	};
 
 	const handlePointerDown = (event: PointerEvent) => {
 		if (props.locked || !canInteract()) return;
 		if (props.element.type === "image") {
 			if (props.hasShapeAtPoint(event.clientX, event.clientY)) return;
-			beginInteraction(event, "move");
+			beginInteraction(event, "move", undefined, true);
 		}
 	};
 
