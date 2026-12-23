@@ -303,11 +303,11 @@ test('canvas text formatting toolbar, schema, and engine rendering stay aligned'
 	assert.match(editor, /if \(event\.key === "Enter"\) \{\s*event\.stopPropagation\(\);/);
 	assert.match(editor, /textFontSize/);
 	assert.match(editor, /setTextFontSize/);
-	assert.match(editor, /stepTextFontSize/);
-	assert.match(editor, /type="number"/);
+	assert.match(editor, /FontSizeMenu/);
+	assert.match(editor, /FONT_SIZE_OPTIONS/);
 	assert.match(editor, /canvasFontSize/);
-	assert.match(style, /const textFormatGroupWidth = 254/);
-	assert.match(style, /fontSizeInput/);
+	assert.match(style, /const textFormatGroupWidth = 220/);
+	assert.match(style, /fontSizePopover/);
 	assert.match(style, /width 220ms \$\{textFormatEase\}/);
 	assert.match(style, /"\(prefers-reduced-motion: reduce\)": \{ transition: "none" \}/);
 	assert.match(icons, /BoldIcon/);
@@ -333,10 +333,10 @@ test('canvas text formatting toolbar, schema, and engine rendering stay aligned'
 
 test('the text tool can select, drag, resize, and double-click edit existing texts', async () => {
 	const engine = await source('../src/features/manage-canvas-note/model/canvas-engine.ts');
-	assert.match(engine, /const textToolText = this\.tool === "text" && currentElement\?\.type === "text"/);
-	assert.match(engine, /this\.tool === "text" && element\?\.type === "text"/);
-	assert.match(engine, /this\.tool === "text" && element\.type === "text"/);
-	assert.match(engine, /if \(tool === "text"\) \{\s*let changed = false;/);
+	assert.match(engine, /const activeToolType = this\.toolElementType\(this\.tool\);/);
+	assert.match(engine, /if \(this\.tool !== "select" && activeToolType !== currentElement\?\.type\) return;/);
+	assert.match(engine, /const TOOL_ELEMENT_TYPE: Partial<Record<CanvasTool, CanvasElement\["type"\]>> = \{/);
+	assert.match(engine, /const targetType = this\.toolElementType\(tool\);/);
 	assert.match(engine, /registerTransformerTextClick\(event\.target\)/);
 	assert.match(engine, /finishPendingTextClick\(\)/);
 	assert.match(engine, /private requestTextEdit\(element: CanvasElement\): void/);
@@ -407,6 +407,202 @@ test('text box resizing is clamped and never flips through negative dimensions',
 	assert.match(engine, /if \(rawScaleX <= 0 \|\| rawScaleY <= 0\) continue;/);
 });
 
+test('marquee selection uses a two-tone dashed outline visible on light and dark backgrounds', async () => {
+	const engine = await source('../src/features/manage-canvas-note/model/canvas-engine.ts');
+	assert.match(engine, /private marqueeBackdrop: Rect;/);
+	assert.match(engine, /stroke: "#0b0b0c"/);
+	assert.match(engine, /stroke: "#f5f5f5"/);
+	assert.ok((engine.match(/dash: \[5, 5\]/g) ?? []).length >= 2);
+	assert.match(engine, /dashOffset: 5/);
+	assert.match(engine, /private setMarqueeBox\(x: number, y: number, width: number, height: number, visible\?: boolean\): void/);
+});
+
+test('selection transformer uses an Excalidraw-style lavender outline and circular rotation handle', async () => {
+	const engine = await source('../src/features/manage-canvas-note/model/canvas-engine.ts');
+	assert.match(engine, /const SELECTION_COLOR = "#e7e7e8"/);
+	assert.match(engine, /anchorStroke: SELECTION_COLOR/);
+	assert.match(engine, /borderStroke: SELECTION_COLOR/);
+	assert.match(engine, /borderDash: \[\]/);
+	assert.match(engine, /rotateLineVisible: false/);
+	assert.match(engine, /anchorStyleFunc: \(anchor\) => \{/);
+	assert.match(engine, /anchor\.hasName\("rotater"\)/);
+	assert.match(engine, /cornerRadius: SELECTION_ANCHOR_SIZE \/ 2/);
+});
+
+test('font size control is an upward preset dropdown with default 16', async () => {
+	const [menu, types, editor, style] = await Promise.all([
+		source('../src/features/manage-canvas-note/ui/canvas-note-editor/font-size-menu.tsx'),
+		source('../src/features/manage-canvas-note/model/canvas-types.ts'),
+		source('../src/features/manage-canvas-note/ui/canvas-note-editor/index.tsx'),
+		source('../src/features/manage-canvas-note/ui/canvas-note-editor/style.css.ts'),
+	]);
+	assert.match(types, /CANVAS_DEFAULT_FONT_SIZE = 16/);
+	assert.match(editor, /const FONT_SIZE_OPTIONS = \[12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 96\]/);
+	assert.match(menu, /const top = Math\.max\(8, rect\.top - popoverHeight\(\) - 6\)/);
+	assert.match(menu, /role="listbox"/);
+	assert.match(menu, /role="option"/);
+	assert.match(menu, /data-omega-text-format=""/);
+	assert.match(style, /fontSizeTrigger/);
+	assert.match(style, /fontSizePopover/);
+});
+
+test('arrows support editable quadratic curves persisted as three points', async () => {
+	const [engine, renderer] = await Promise.all([
+		source('../src/features/manage-canvas-note/model/canvas-engine.ts'),
+		source('../src/features/manage-canvas-note/model/rough-renderer.ts'),
+	]);
+	assert.match(engine, /private curveHandle: Circle;/);
+	assert.match(engine, /private arrowStartHandle: Circle;/);
+	assert.match(engine, /private arrowEndHandle: Circle;/);
+	assert.match(engine, /private curveEditableArrow\(\): CanvasElement \| undefined/);
+	assert.match(engine, /private normalizeArrowPoints\(element: CanvasElement\): CanvasElement/);
+	assert.match(engine, /bind\(this\.arrowStartHandle, "start"\)/);
+	assert.match(engine, /bind\(this\.curveHandle, "control"\)/);
+	assert.match(engine, /bind\(this\.arrowEndHandle, "end"\)/);
+	assert.match(engine, /if \(drag\.kind === "start"\)/);
+	assert.match(engine, /const nextArrow: CanvasElement = \{ \.\.\.element, points: nextPoints \};/);
+	assert.match(engine, /this\.transformer\.forceUpdate\(\);\s*this\.syncArrowHandles\(\);/);
+	assert.match(engine, /const computeArrowPointsBounds = \(points: readonly CanvasPoint\[\]\) =>/);
+	assert.match(engine, /const bounds = computeArrowPointsBounds\(points\);/);
+	assert.match(engine, /const \[minX, maxX\] = curveAxisBounds/);
+	assert.match(renderer, /sampleQuadraticCurve/);
+	assert.match(renderer, /element\.type === "arrow" && pts\.length === 3/);
+	assert.match(renderer, /roughGenerator\.curve/);
+	assert.match(renderer, /ctx\.quadraticCurveTo/);
+});
+
+test('arrow endpoints bind to shape edges and follow moved shapes', async () => {
+	const document = decodeCanvasNoteDocument({
+		format: 'omega-canvas',
+		elements: [
+			sampleElement({ id: uuid(1), type: 'rectangle' }),
+			sampleElement({
+				id: uuid(2),
+				type: 'arrow',
+				points: [[0, 60], [120, 0]],
+				endBinding: { elementId: uuid(1), anchor: [0.5, 1] },
+			}),
+		],
+	});
+	assert.deepEqual(document.elements[1].endBinding, { elementId: uuid(1), anchor: [0.5, 1] });
+	const cloned = cloneCanvasNoteDocument(document);
+	cloned.elements[1].endBinding.anchor[0] = 0.9;
+	assert.deepEqual(document.elements[1].endBinding.anchor, [0.5, 1]);
+	for (const invalid of [
+		{ ...document, elements: [document.elements[1]] },
+		{ ...document, elements: [document.elements[0], { ...document.elements[1], endBinding: { elementId: uuid(1), anchor: [1.2, 1] } }] },
+		{ ...document, elements: [document.elements[0], { ...document.elements[1], endBinding: { elementId: uuid(2), anchor: [0.5, 1] } }] },
+		{ ...document, elements: [{ ...document.elements[0], startBinding: { elementId: uuid(1), anchor: [0.5, 1] } }, document.elements[1]] },
+	]) {
+		assert.throws(() => decodeCanvasNoteDocument(invalid), /INVALID_CANVAS_DOCUMENT/);
+	}
+
+	const engine = await source('../src/features/manage-canvas-note/model/canvas-engine.ts');
+	assert.match(engine, /const ARROW_BINDING_SNAP_PX = 16;/);
+	assert.match(engine, /const BINDABLE_SHAPE_TYPES: ReadonlySet<CanvasElement\["type"\]> = new Set\(\[\s*"rectangle",\s*"ellipse",\s*"diamond",/);
+	assert.match(engine, /const nearestPointOnShapeBoundary = \(/);
+	assert.match(engine, /private findShapeSnapAtPoint\(point: CanvasPoint, excludeId\?: string\): ShapeSnap \| null/);
+	assert.match(engine, /private bindingWorldPoint\(/);
+	assert.match(engine, /private resolveArrowBindings\(/);
+	assert.match(engine, /this\.syncBoundArrowsLive\(id\);/);
+	assert.match(engine, /if \(endSnap\) nextDraft\.endBinding = endSnap\.binding;/);
+	assert.match(engine, /const resolvedElements = this\.resolveArrowBindings\(elements\);/);
+});
+
+test('canvas stage resizes and redraws all layers after window or container size changes', async () => {
+	const engine = await source('../src/features/manage-canvas-note/model/canvas-engine.ts');
+	assert.match(engine, /window\.addEventListener\("resize", this\.onWindowResize\)/);
+	assert.match(engine, /window\.visualViewport\?\.addEventListener\("resize", this\.onWindowResize\)/);
+	assert.match(engine, /this\.resizeObserver\.observe\(this\.container\.parentElement\)/);
+	assert.match(engine, /this\.stage\.size\(\{ width, height \}\);/);
+	assert.match(engine, /this\.gridLayer\.batchDraw\(\);\s*this\.sceneLayer\.batchDraw\(\);\s*this\.overlayLayer\.batchDraw\(\);/);
+});
+
+test('the arrow tool can select, drag, resize, and curve existing arrows', async () => {
+	const engine = await source('../src/features/manage-canvas-note/model/canvas-engine.ts');
+	assert.match(engine, /if \(activeToolType && element\?\.type !== activeToolType && id !== this\.editingTextId\) continue;/);
+	assert.match(engine, /this\.toolElementType\(this\.tool\) !== "arrow"/);
+	assert.match(engine, /if \(this\.isTransformerTarget\(event\.target\)\) return;/);
+	assert.match(engine, /rectangle: "rectangle",\s*ellipse: "ellipse",\s*diamond: "diamond",\s*line: "line",\s*freedraw: "freedraw"/);
+});
+
+test('lock and unlock tool sits next to the eraser and sweeps objects like the eraser', async () => {
+	const [editor, engine, icons, types, pt, en] = await Promise.all([
+		source('../src/features/manage-canvas-note/ui/canvas-note-editor/index.tsx'),
+		source('../src/features/manage-canvas-note/model/canvas-engine.ts'),
+		source('../src/features/manage-canvas-note/ui/canvas-note-editor/icons.tsx'),
+		source('../src/features/manage-canvas-note/model/canvas-types.ts'),
+		source('../lang/pt-br.json').then(JSON.parse),
+		source('../lang/en.json').then(JSON.parse),
+	]);
+	assert.match(types, /\| "eraser"\n\t\| "lock"\n\t\| "unlock";/);
+	assert.match(editor, /const LOCK_TOOLS: readonly \{ id: CanvasLockTool; labelKey: TranslationKey; key: string \}\[\] = \[/);
+	assert.match(editor, /\{ id: "lock", labelKey: "canvasContextLock", key: "K" \}/);
+	assert.match(editor, /\{ id: "unlock", labelKey: "canvasContextUnlock", key: "U" \}/);
+	assert.match(editor, /const \[lockPanelOpen, setLockPanelOpen\] = createSignal\(false\);/);
+	assert.match(editor, /class=\{styles\.subbar\}/);
+	assert.match(editor, /aria-label=\{props\.t\("canvasToolLock"\)\}/);
+	assert.match(editor, /onClick=\{\(\) => \{\s*if \(lockPanelOpen\(\)\) \{\s*setLockPanelOpen\(false\);\s*return;\s*\}\s*selectTool\(lockTool\(\)\);\s*setLockPanelOpen\(true\);/);
+	assert.match(editor, /!isLockTool\(activeTool\(\)\)/);
+	assert.match(icons, /case "lock":/);
+	assert.match(icons, /case "unlock":/);
+	assert.match(engine, /private isLockSweeping = false;/);
+	assert.match(engine, /private startLockSweep\(lock: boolean, pointer: CanvasPoint \| null\): void/);
+	assert.match(engine, /private sweepLockAt\(screenX: number, screenY: number\): void/);
+	assert.match(engine, /private finishLockSweep\(\): void/);
+	assert.match(engine, /this\.setElementsLocked\(ids, mode === "lock"\);/);
+	assert.match(engine, /if \(this\.tool === "lock" \|\| this\.tool === "unlock"\)/);
+	assert.match(engine, /k: "lock",\s*u: "unlock"/);
+	assert.equal(pt.canvasToolLock, 'Bloquear/Desbloquear');
+	assert.equal(en.canvasToolLock, 'Lock/Unlock');
+});
+
+test('opening the canvas context menu keeps the active drawing tool and ignores selection overlays', async () => {
+	const [editor, engine] = await Promise.all([
+		source('../src/features/manage-canvas-note/ui/canvas-note-editor/index.tsx'),
+		source('../src/features/manage-canvas-note/model/canvas-engine.ts'),
+	]);
+	assert.match(editor, /const openContextMenu = \(elementId: string, clientX: number, clientY: number\) => \{/);
+	assert.doesNotMatch(editor, /if \(activeTool\(\) !== "select"\) selectTool\("select"\);/);
+	assert.match(engine, /hitElementAtClientPoint\(clientX: number, clientY: number, includeSelectedBounds = false\): string \| null \{[\s\S]*?const hit = this\.sceneLayer\.getIntersection\(point\);/);
+	assert.match(editor, /engine\?\.hitElementAtClientPoint\(event\.clientX, event\.clientY, true\)/);
+	assert.match(editor, /engine\?\.deleteElements\(contextMenu\(\)\?\.targetIds \?\? \[\], true\);/);
+	assert.match(editor, /engine\?\.moveSelectedLayer\(direction, contextMenu\(\)\?\.targetIds \?\? \[\], true\);/);
+	assert.match(engine, /deleteElements\(ids: readonly string\[\], allowLocked = false\): void/);
+	assert.match(engine, /moveSelectedLayer\(direction: 1 \| -1, ids\?: readonly string\[\], allowLocked = false\): void/);
+	assert.doesNotMatch(editor, /disabled=\{!editable\(\) \|\| contextMenuAllLocked\(\)\}/);
+});
+
+test('shape tools share one toolbar subbar following the existing note toolbar subbar pattern', async () => {
+	const [editor, style, sharedToolbarStyle, noteToolbarStyle, pt, en] = await Promise.all([
+		source('../src/features/manage-canvas-note/ui/canvas-note-editor/index.tsx'),
+		source('../src/features/manage-canvas-note/ui/canvas-note-editor/style.css.ts'),
+		source('../src/shared/ui/toolbar/style.css.ts'),
+		source('../src/pages/notes/ui/note-editing-toolbar/style.css.ts'),
+		source('../lang/pt-br.json').then(JSON.parse),
+		source('../lang/en.json').then(JSON.parse),
+	]);
+	assert.match(editor, /SHAPE_TOOLS/);
+	assert.match(editor, /isShapeTool/);
+	assert.match(editor, /const \[shapePanelOpen, setShapePanelOpen\] = createSignal\(false\);/);
+	assert.match(editor, /const shapePanel = createPresence\(\(\) => shapePanelOpen\(\) && editable\(\), 220\);/);
+	assert.match(editor, /class=\{styles\.subbar\}/);
+	assert.match(editor, /style=\{\{ left: `\$\{shapeSubbarLeft\(\)\}px` \}\}/);
+	assert.match(editor, /const updateShapeSubbarLeft = \(\) => \{/);
+	assert.match(editor, /aria-label=\{props\.t\("canvasToolShapes"\)\}/);
+	assert.match(editor, /selectTool\(shapeTool\(\)\);\s*setShapePanelOpen\(true\);/);
+	assert.match(editor, /onPanStart: \(\) => \{\s*setShapePanelOpen\(false\);\s*setLockPanelOpen\(false\);\s*\}/);
+	assert.doesNotMatch(editor, /ShapeMenu|shape-menu/);
+	assert.match(style, /subbar: toolbarStyles\.subbar/);
+	assert.doesNotMatch(style, /shapePopover|shapeOption|shapeTrigger/);
+	assert.match(sharedToolbarStyle, /subbar: style\(\{[\s\S]*?bottom: "calc\(100% \+ 8px\)",[\s\S]*?backgroundColor: "var\(--surface-search\)",[\s\S]*?borderRadius: 6,/);
+	assert.match(noteToolbarStyle, /subbar: toolbarStyles\.subbar/);
+	assert.match(editor, /role="toolbar"[\s\S]*?aria-label=\{props\.t\("canvasToolShapes"\)\}/);
+	assert.equal(pt.canvasToolShapes, 'Formas');
+	assert.equal(en.canvasToolShapes, 'Shapes');
+	assert.equal(Object.keys(pt).length, Object.keys(en).length);
+});
+
 test('locked media ignores pointer selection while context menu still targets it', async () => {
 	const [editor, mediaNode, engine] = await Promise.all([
 		source('../src/features/manage-canvas-note/ui/canvas-note-editor/index.tsx'),
@@ -419,8 +615,8 @@ test('locked media ignores pointer selection while context menu still targets it
 	assert.match(engine, /selectElement\(id: string, additive = false\): void \{[\s\S]*?if \(!this\.canEdit \|\| !element \|\| element\.locked\) return;/);
 	assert.match(engine, /if \(!element \|\| element\.locked\) \{[\s\S]*?this\.selectedIds\.delete\(id\)/);
 	assert.match(engine, /setElementsLocked\(ids: readonly string\[\], locked: boolean\)/);
-	assert.match(engine, /deleteElements\(ids: readonly string\[\]\)/);
+	assert.match(engine, /deleteElements\(ids: readonly string\[\], allowLocked = false\): void/);
 	assert.match(editor, /const targetIds = locked \? \[elementId\] : engine\.getSelectedIds\(\)/);
 	assert.match(editor, /engine\?\.setElementsLocked\(targetIds, !contextMenuAllLocked\(\)\)/);
-	assert.match(editor, /engine\?\.deleteElements\(contextMenu\(\)\?\.targetIds \?\? \[\]\)/);
+	assert.match(editor, /engine\?\.deleteElements\(contextMenu\(\)\?\.targetIds \?\? \[\], true\)/);
 });

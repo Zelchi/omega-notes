@@ -9,7 +9,9 @@ export type CanvasTool =
 	| "line"
 	| "arrow"
 	| "text"
-	| "eraser";
+	| "eraser"
+	| "lock"
+	| "unlock";
 
 export type CanvasTextFormat = "bold" | "italic" | "underline" | "strike";
 
@@ -58,11 +60,14 @@ export type CanvasEngineCallbacks = {
 	onStateChange?: (state: import("@/entities/note").CanvasNoteDocument) => void;
 	onSelectionChange?: (ids: string[]) => void;
 	onMarqueeChange?: (active: boolean) => void;
+	onPanStart?: () => void;
 	onToolChange?: (tool: CanvasTool) => void;
 	onCameraChange?: (camera: CanvasCamera) => void;
 	onHistoryChange?: (status: { canUndo: boolean; canRedo: boolean }) => void;
 	onTextEditRequest?: (request: CanvasTextEditRequest) => void;
 };
+
+export const CANVAS_DEFAULT_FONT_SIZE = 16;
 
 export const DEFAULT_CANVAS_TOOL_STYLE: CanvasToolStyle = {
 	stroke: "#f0f0f1",
@@ -72,7 +77,7 @@ export const DEFAULT_CANVAS_TOOL_STYLE: CanvasToolStyle = {
 	fillStyle: "hachure",
 	roughness: 1.4,
 	opacity: 100,
-	fontSize: 22,
+	fontSize: CANVAS_DEFAULT_FONT_SIZE,
 	bold: false,
 	italic: false,
 	underline: false,

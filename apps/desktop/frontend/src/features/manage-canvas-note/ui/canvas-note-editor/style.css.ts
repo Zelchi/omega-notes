@@ -2,8 +2,8 @@ import { toolbarStyles } from "@/shared/ui/toolbar/style.css";
 import { windowLayout } from "@/shared/ui/window-layout";
 import { globalStyle, style } from "@vanilla-extract/css";
 
-const fontSizeGroupWidth = 90;
-const textFormatGroupWidth = 254;
+const fontSizeGroupWidth = 56;
+const textFormatGroupWidth = 220;
 const textFormatEase = "cubic-bezier(0.22, 1, 0.36, 1)";
 
 const activeButton = style({
@@ -135,40 +135,76 @@ export const styles = {
 		transform: "translateX(0)",
 		pointerEvents: "auto",
 	}),
-	fontSizeControl: style({
+	subbar: toolbarStyles.subbar,
+	fontSizeTrigger: style({
+		boxSizing: "border-box",
 		display: "flex",
 		alignItems: "center",
-		flexShrink: 0,
-		gap: 1,
+		justifyContent: "center",
+		gap: 4,
 		width: fontSizeGroupWidth,
-	}),
-	fontSizeButton: style([toolbarStyles.button, {
-		width: 26,
 		height: 30,
-		padding: 0,
-		fontSize: 15,
-		lineHeight: 1,
-	}]),
-	fontSizeInput: style({
-		boxSizing: "border-box",
-		width: 36,
-		height: 30,
-		padding: 0,
+		flexShrink: 0,
+		padding: "0 4px",
+		color: "var(--text-control)",
+		background: "transparent",
 		border: "1px solid transparent",
 		borderRadius: 4,
-		background: "transparent",
-		color: "var(--text-control)",
 		fontSize: 12,
 		fontVariantNumeric: "tabular-nums",
-		textAlign: "center",
+		cursor: "pointer",
 		outline: "none",
-		userSelect: "text",
-		transition: "border-color 140ms ease, color 140ms ease",
+		transition: "border-color 140ms ease, color 140ms ease, background-color 140ms ease",
 		selectors: {
-			"&:hover": { borderColor: "var(--border-soft)", color: "var(--ink)" },
+			"&:hover:not(:disabled)": { borderColor: "var(--border-soft)", color: "var(--ink)", background: "var(--surface-hover)" },
 			"&:focus-visible": { borderColor: "var(--focus)", color: "var(--ink)" },
-			"&::-webkit-inner-spin-button": { appearance: "none", margin: 0 },
-			"&::-webkit-outer-spin-button": { appearance: "none", margin: 0 },
+			"&:disabled": { opacity: 0.38, cursor: "default" },
+		},
+	}),
+	fontSizeChevron: style({
+		flexShrink: 0,
+		transition: "transform 140ms ease",
+		"@media": {
+			"(prefers-reduced-motion: reduce)": { transition: "none" },
+		},
+	}),
+	fontSizeChevronOpen: style({
+		transform: "rotate(180deg)",
+	}),
+	fontSizePopover: style({
+		position: "fixed",
+		zIndex: 60,
+		width: 132,
+		padding: 6,
+		background: "var(--surface-panel)",
+		border: "1px solid var(--border-strong)",
+		borderRadius: 6,
+		boxShadow: "0 8px 24px rgb(0 0 0 / 30%)",
+	}),
+	fontSizeGrid: style({
+		display: "grid",
+		gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+		gap: 4,
+	}),
+	fontSizeOption: style({
+		boxSizing: "border-box",
+		display: "grid",
+		placeItems: "center",
+		width: "100%",
+		height: 28,
+		padding: 0,
+		color: "var(--text-control)",
+		background: "transparent",
+		border: "1px solid transparent",
+		borderRadius: 4,
+		fontSize: 12,
+		fontVariantNumeric: "tabular-nums",
+		cursor: "pointer",
+		outline: "none",
+		selectors: {
+			"&:hover": { color: "var(--ink)", background: "var(--surface-hover)" },
+			"&:focus-visible": { borderColor: "var(--focus)", color: "var(--ink)" },
+			'&[aria-selected="true"]': { color: "var(--ink)", background: "var(--surface-hover)", borderColor: "var(--focus)" },
 		},
 	}),
 	zoomValue: style({

@@ -1,10 +1,11 @@
-import { createEffect, createMemo, createSignal, For, Index, lazy, onCleanup, onMount, Show, Suspense, type Component } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, Index, lazy, onCleanup, onMount, Show, Suspense, type Component } from "solid-js";
 import { Portal } from "solid-js/web";
 import Button from "@/shared/ui/button";
 import Icon from "@/shared/ui/icon";
 import { cx } from "@/shared/lib/classes";
 import type { TranslationKey } from "@/shared/lib/i18n";
 import { createPresence } from "@/shared/lib/presence";
+import { registerVisibilityAnimation } from "@/shared/ui/visibility-animation";
 import { createUuidV7 } from "@/shared/lib/ids";
 import { isDesktopRuntime } from "@/shared/lib/desktop";
 import {
@@ -23,6 +24,7 @@ import { useMediaCatalogDialogController } from "@/pages/notes/ui/media-catalog-
 import { CanvasEngine } from "../../model/canvas-engine";
 import {
 	CANVAS_BACKGROUND_PALETTE,
+	CANVAS_DEFAULT_FONT_SIZE,
 	CANVAS_FILL_PALETTE,
 	CANVAS_STROKE_PALETTE,
 	DEFAULT_CANVAS_TOOL_STYLE,
@@ -34,6 +36,7 @@ import {
 } from "../../model/canvas-types";
 import CanvasMediaNode from "./canvas-media-node";
 import ColorMenu from "./color-menu";
+import FontSizeMenu from "./font-size-menu";
 import {
 	BoldIcon,
 	GridIcon,
@@ -64,23 +67,44 @@ type Props = {
 	onDeleteMedia?: (mediaType: NoteMediaType, mediaId: string) => Promise<void>;
 };
 
-const TOOLS: readonly { id: CanvasTool; labelKey: TranslationKey; key: string }[] = [
+const TOOLS_BEFORE_SHAPES: readonly { id: CanvasTool; labelKey: TranslationKey; key: string }[] = [
 	{ id: "select", labelKey: "canvasToolSelect", key: "V" },
 	{ id: "freedraw", labelKey: "canvasToolFreedraw", key: "P" },
+];
+
+type CanvasShapeTool = Extract<CanvasTool, "rectangle" | "ellipse" | "diamond">;
+type CanvasLockTool = Extract<CanvasTool, "lock" | "unlock">;
+
+const SHAPE_TOOLS: readonly { id: CanvasShapeTool; labelKey: TranslationKey; key: string }[] = [
 	{ id: "rectangle", labelKey: "canvasToolRectangle", key: "R" },
 	{ id: "ellipse", labelKey: "canvasToolEllipse", key: "O" },
 	{ id: "diamond", labelKey: "canvasToolDiamond", key: "D" },
+];
+
+const LOCK_TOOLS: readonly { id: CanvasLockTool; labelKey: TranslationKey; key: string }[] = [
+	{ id: "lock", labelKey: "canvasContextLock", key: "K" },
+	{ id: "unlock", labelKey: "canvasContextUnlock", key: "U" },
+];
+
+const TOOLS_AFTER_SHAPES: readonly { id: CanvasTool; labelKey: TranslationKey; key: string }[] = [
 	{ id: "line", labelKey: "canvasToolLine", key: "L" },
 	{ id: "arrow", labelKey: "canvasToolArrow", key: "A" },
 	{ id: "text", labelKey: "canvasToolText", key: "T" },
 	{ id: "eraser", labelKey: "canvasToolEraser", key: "E" },
 ];
 
+const isShapeTool = (tool: CanvasTool): tool is CanvasShapeTool =>
+	tool === "rectangle" || tool === "ellipse" || tool === "diamond";
+
+const isLockTool = (tool: CanvasTool): tool is CanvasLockTool =>
+	tool === "lock" || tool === "unlock";
+
 type ContextMenuState = { x: number; y: number; targetIds: string[] };
 
 const STROKE_WIDTHS = [2, 4, 7] as const;
 const FONT_SIZE_MIN = 8;
 const FONT_SIZE_MAX = 128;
+const FONT_SIZE_OPTIONS = [12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 96] as const;
 const normalizeFontSize = (value: number): number => Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, Math.round(value)));
 
 const TEXT_FORMATS: readonly { format: CanvasTextFormat; labelKey: TranslationKey; shortcut?: string }[] = [
@@ -134,6 +158,8 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	const mountedVaultId = props.vaultId;
 
 	const [activeTool, setActiveTool] = createSignal<CanvasTool>("select");
+	const [shapeTool, setShapeTool] = createSignal<CanvasShapeTool>("rectangle");
+	const [lockTool, setLockTool] = createSignal<CanvasLockTool>("lock");
 	const [styleState, setStyleState] = createSignal<CanvasToolStyle>({ ...DEFAULT_CANVAS_TOOL_STYLE });
 	const [selectedIds, setSelectedIds] = createSignal<string[]>([]);
 	const [canUndo, setCanUndo] = createSignal(false);
@@ -146,8 +172,18 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	const [mediaImportError, setMediaImportError] = createSignal(false);
 	const [catalogOpen, setCatalogOpen] = createSignal(false);
 	const [contextMenu, setContextMenu] = createSignal<ContextMenuState | null>(null);
+	const [shapePanelOpen, setShapePanelOpen] = createSignal(false);
+	const [shapeSubbarLeft, setShapeSubbarLeft] = createSignal(0);
+	const shapePanelId = createUniqueId();
+	const [lockPanelOpen, setLockPanelOpen] = createSignal(false);
+	const [lockSubbarLeft, setLockSubbarLeft] = createSignal(0);
+	const lockPanelId = createUniqueId();
 	const [marqueeActive, setMarqueeActive] = createSignal(false);
 	let contextMenuRef: HTMLDivElement | undefined;
+	let shapeButtonRef: HTMLButtonElement | undefined;
+	let shapePanelRef: HTMLDivElement | undefined;
+	let lockButtonRef: HTMLButtonElement | undefined;
+	let lockPanelRef: HTMLDivElement | undefined;
 	let pasteErrorTimer: ReturnType<typeof setTimeout> | undefined;
 	let mediaImportErrorTimer: ReturnType<typeof setTimeout> | undefined;
 	let lastEditTool: CanvasTool = "select";
@@ -155,7 +191,41 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	let textEditRecorded = false;
 
 	const editable = () => props.mode === "edit";
-	const styleControlsActive = () => editable() && activeTool() !== "eraser";
+	const shapePanel = createPresence(() => shapePanelOpen() && editable(), 220);
+	const lockPanel = createPresence(() => lockPanelOpen() && editable(), 220);
+	const currentShape = () => SHAPE_TOOLS.find((tool) => tool.id === shapeTool()) ?? SHAPE_TOOLS[0];
+	const currentLock = () => LOCK_TOOLS.find((tool) => tool.id === lockTool()) ?? LOCK_TOOLS[0];
+
+	const subbarLeftFor = (button: HTMLButtonElement | undefined): number | null => {
+		const anchor = button?.offsetParent as HTMLElement | null;
+		if (!button || !anchor) return null;
+		const buttonRect = button.getBoundingClientRect();
+		const anchorRect = anchor.getBoundingClientRect();
+		return Math.round((buttonRect.left + buttonRect.width / 2 - anchorRect.left) * 10) / 10;
+	};
+	const updateShapeSubbarLeft = () => {
+		const left = subbarLeftFor(shapeButtonRef);
+		if (left !== null) setShapeSubbarLeft(left);
+	};
+	const updateLockSubbarLeft = () => {
+		const left = subbarLeftFor(lockButtonRef);
+		if (left !== null) setLockSubbarLeft(left);
+	};
+	const handleSubbarKeyDown = (event: KeyboardEvent) => {
+		const container = event.currentTarget as HTMLDivElement | null;
+		if (!container) return;
+		const buttons = [...container.querySelectorAll("button")];
+		const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+		let next: number;
+		if (event.key === "ArrowRight") next = (index + 1) % buttons.length;
+		else if (event.key === "ArrowLeft") next = (index + buttons.length - 1) % buttons.length;
+		else if (event.key === "Home") next = 0;
+		else if (event.key === "End") next = buttons.length - 1;
+		else return;
+		event.preventDefault();
+		buttons[next]?.focus();
+	};
+	const styleControlsActive = () => editable() && activeTool() !== "eraser" && !isLockTool(activeTool());
 	const catalogPresence = createPresence(catalogOpen, 210);
 	const mediaElements = createMemo(() =>
 		props.document.elements.filter((element) => element.type === "image" || element.type === "audio" || element.type === "video"),
@@ -167,7 +237,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	const textControlsActive = () => editable() && (activeTool() === "text" || selectedTextElements().length > 0);
 	const textFontSize = () => {
 		const texts = selectedTextElements();
-		if (texts.length > 0) return texts[0].fontSize ?? 22;
+		if (texts.length > 0) return texts[0].fontSize ?? CANVAS_DEFAULT_FONT_SIZE;
 		const current = textEdit();
 		if (current) return current.fontSize;
 		return styleState().fontSize;
@@ -220,7 +290,38 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	});
 
 	createEffect(() => {
-		if (!editable()) setContextMenu(null);
+		if (!editable()) {
+			setContextMenu(null);
+			setShapePanelOpen(false);
+			setLockPanelOpen(false);
+		}
+	});
+
+	createEffect(() => {
+		const shapeOpen = shapePanelOpen();
+		const lockOpen = lockPanelOpen();
+		if (!shapeOpen && !lockOpen) return;
+		const update = () => {
+			if (shapeOpen) updateShapeSubbarLeft();
+			if (lockOpen) updateLockSubbarLeft();
+		};
+		update();
+		window.addEventListener("resize", update);
+		onCleanup(() => window.removeEventListener("resize", update));
+	});
+
+	createEffect(() => {
+		if (!shapePanelOpen() && !lockPanelOpen()) return;
+		const closeOutside = (event: PointerEvent) => {
+			if (event.target instanceof Node && (
+				shapeButtonRef?.contains(event.target) || shapePanelRef?.contains(event.target)
+				|| lockButtonRef?.contains(event.target) || lockPanelRef?.contains(event.target)
+			)) return;
+			setShapePanelOpen(false);
+			setLockPanelOpen(false);
+		};
+		document.addEventListener("pointerdown", closeOutside, true);
+		onCleanup(() => document.removeEventListener("pointerdown", closeOutside, true));
 	});
 
 	onCleanup(() => {
@@ -242,7 +343,11 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	const selectTool = (tool: CanvasTool) => {
 		if (!editable()) return;
 		lastEditTool = tool;
+		if (isShapeTool(tool)) setShapeTool(tool);
+		if (isLockTool(tool)) setLockTool(tool);
 		setActiveTool(tool);
+		setShapePanelOpen(false);
+		setLockPanelOpen(false);
 		engine?.setTool(tool);
 	};
 
@@ -281,26 +386,16 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		}
 	};
 
-	const setTextFontSize = (raw: number | string): number | null => {
+	const setTextFontSize = (value: number): number | null => {
 		if (!editable() || !textControlsActive()) return null;
-		const parsed = typeof raw === "number" ? raw : Number.parseFloat(raw);
-		if (!Number.isFinite(parsed)) return null;
-		const next = normalizeFontSize(parsed);
+		if (!Number.isFinite(value)) return null;
+		const next = normalizeFontSize(value);
 		updateStyle({ fontSize: next });
 		const current = textEdit();
 		if (current) {
 			setTextEdit(withTextElementDimensions({ ...current, fontSize: next }));
 		}
 		return next;
-	};
-
-	const stepTextFontSize = (delta: number) => {
-		setTextFontSize(textFontSize() + delta);
-	};
-
-	const commitFontSizeInput = (input: HTMLInputElement) => {
-		const next = setTextFontSize(input.value);
-		input.value = String(next ?? textFontSize());
 	};
 
 	const updateTextDraft = (value: string) => {
@@ -509,7 +604,6 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		const target = props.document.elements.find((element) => element.id === elementId);
 		if (!target) return;
 		const locked = target.locked === true;
-		if (activeTool() !== "select") selectTool("select");
 		if (!locked && !engine.getSelectedIds().includes(elementId)) engine.selectElement(elementId, false);
 		const targetIds = locked ? [elementId] : engine.getSelectedIds();
 		const x = Math.min(Math.max(8, clientX), Math.max(8, window.innerWidth - 204));
@@ -538,7 +632,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		const target = event.target;
 		if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) return;
 		const mediaId = hitMediaAtClientPoint(event.clientX, event.clientY);
-		const id = mediaId ?? engine?.hitElementAtClientPoint(event.clientX, event.clientY) ?? null;
+		const id = mediaId ?? engine?.hitElementAtClientPoint(event.clientX, event.clientY, true) ?? null;
 		if (!id) {
 			setContextMenu(null);
 			return;
@@ -550,7 +644,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 
 	const deleteContextTargets = () => {
 		if (!editable()) return;
-		engine?.deleteElements(contextMenu()?.targetIds ?? []);
+		engine?.deleteElements(contextMenu()?.targetIds ?? [], true);
 		closeContextMenu();
 	};
 
@@ -563,7 +657,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 
 	const moveContextLayer = (direction: 1 | -1) => {
 		if (!editable()) return;
-		engine?.moveSelectedLayer(direction);
+		engine?.moveSelectedLayer(direction, contextMenu()?.targetIds ?? [], true);
 		closeContextMenu();
 	};
 
@@ -579,7 +673,13 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 			},
 			onSelectionChange: (ids) => setSelectedIds(ids),
 			onMarqueeChange: (active) => setMarqueeActive(active),
+			onPanStart: () => {
+				setShapePanelOpen(false);
+				setLockPanelOpen(false);
+			},
 			onToolChange: (tool) => {
+				if (isShapeTool(tool)) setShapeTool(tool);
+				if (isLockTool(tool)) setLockTool(tool);
 				setActiveTool(tool);
 				if (editable()) lastEditTool = tool;
 			},
@@ -712,6 +812,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		engine.setCanEdit(canEdit);
 		if (canEdit) {
 			engine.setTool(lastEditTool);
+			if (isLockTool(lastEditTool)) setLockTool(lastEditTool);
 			setActiveTool(lastEditTool);
 		}
 	});
@@ -793,9 +894,96 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 				</div>
 
 				<Show when={editable()}>
-				<div class={styles.toolbar}>
+				<div class={styles.toolbar} onKeyDown={(event) => {
+					if (event.key !== "Escape") return;
+					if (shapePanelOpen()) {
+						event.preventDefault();
+						event.stopPropagation();
+						setShapePanelOpen(false);
+						shapeButtonRef?.focus({ preventScroll: true });
+					} else if (lockPanelOpen()) {
+						event.preventDefault();
+						event.stopPropagation();
+						setLockPanelOpen(false);
+						lockButtonRef?.focus({ preventScroll: true });
+					}
+				}}>
+					<Show when={shapePanel.present()}>
+						<div
+							id={shapePanelId}
+							ref={(element) => {
+								shapePanelRef = element;
+								registerVisibilityAnimation(element, shapePanel.exiting, "bar");
+							}}
+							class={styles.subbar}
+							style={{ left: `${shapeSubbarLeft()}px` }}
+							role="toolbar"
+							aria-label={props.t("canvasToolShapes")}
+							inert={shapePanel.exiting()}
+							aria-hidden={shapePanel.exiting() || undefined}
+							onKeyDown={handleSubbarKeyDown}
+						>
+							<For each={SHAPE_TOOLS}>
+								{(tool) => {
+									const label = () => props.t(tool.labelKey);
+									return (
+										<Button
+											type="button"
+											class={cx(styles.button, activeTool() === tool.id && styles.activeButton)}
+											aria-label={label()}
+											aria-pressed={activeTool() === tool.id}
+											title={`${label()} (${tool.key})`}
+											onClick={() => {
+												selectTool(tool.id);
+												shapeButtonRef?.focus({ preventScroll: true });
+											}}
+										>
+											<ToolIcon tool={tool.id} />
+										</Button>
+									);
+								}}
+							</For>
+						</div>
+					</Show>
+					<Show when={lockPanel.present()}>
+						<div
+							id={lockPanelId}
+							ref={(element) => {
+								lockPanelRef = element;
+								registerVisibilityAnimation(element, lockPanel.exiting, "bar");
+							}}
+							class={styles.subbar}
+							style={{ left: `${lockSubbarLeft()}px` }}
+							role="toolbar"
+							aria-label={props.t("canvasToolLock")}
+							inert={lockPanel.exiting()}
+							aria-hidden={lockPanel.exiting() || undefined}
+							onKeyDown={handleSubbarKeyDown}
+						>
+							<For each={LOCK_TOOLS}>
+								{(tool) => {
+									const label = () => props.t(tool.labelKey);
+									return (
+										<Button
+											type="button"
+											class={cx(styles.button, activeTool() === tool.id && styles.activeButton)}
+											aria-label={label()}
+											aria-pressed={activeTool() === tool.id}
+											title={`${label()} (${tool.key})`}
+											onClick={() => {
+												selectTool(tool.id);
+												lockButtonRef?.focus({ preventScroll: true });
+											}}
+										>
+											<ToolIcon tool={tool.id} />
+										</Button>
+									);
+								}}
+							</For>
+						</div>
+					</Show>
 					<div class={styles.row} role="toolbar" aria-label={props.t("canvasToolbar")}>
-						<For each={TOOLS}>
+						<For each={TOOLS_BEFORE_SHAPES}>
 							{(tool) => {
 								const label = () => props.t(tool.labelKey);
 								return (
@@ -812,6 +1000,75 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 								);
 							}}
 						</For>
+						<Button
+							ref={shapeButtonRef}
+							type="button"
+							class={cx(styles.button, isShapeTool(activeTool()) && styles.activeButton)}
+							aria-label={props.t("canvasToolShapes")}
+							aria-expanded={shapePanelOpen()}
+							aria-controls={shapePanelId}
+							title={`${props.t("canvasToolShapes")}: ${props.t(currentShape().labelKey)} (${currentShape().key})`}
+							onClick={() => {
+								if (shapePanelOpen()) {
+									setShapePanelOpen(false);
+									return;
+								}
+								selectTool(shapeTool());
+								setShapePanelOpen(true);
+							}}
+							onKeyDown={(event) => {
+								if (event.key !== "ArrowUp") return;
+								event.preventDefault();
+								selectTool(shapeTool());
+								setShapePanelOpen(true);
+								queueMicrotask(() => shapePanelRef?.querySelector<HTMLButtonElement>("button")?.focus());
+							}}
+						>
+							<ToolIcon tool={shapeTool()} />
+						</Button>
+						<For each={TOOLS_AFTER_SHAPES}>
+							{(tool) => {
+								const label = () => props.t(tool.labelKey);
+								return (
+									<Button
+										type="button"
+										class={cx(styles.button, activeTool() === tool.id && styles.activeButton)}
+										aria-label={label()}
+										aria-pressed={activeTool() === tool.id}
+										title={`${label()} (${tool.key})`}
+										onClick={() => selectTool(tool.id)}
+									>
+										<ToolIcon tool={tool.id} />
+									</Button>
+								);
+							}}
+						</For>
+						<Button
+							ref={lockButtonRef}
+							type="button"
+							class={cx(styles.button, isLockTool(activeTool()) && styles.activeButton)}
+							aria-label={props.t("canvasToolLock")}
+							aria-expanded={lockPanelOpen()}
+							aria-controls={lockPanelId}
+							title={`${props.t("canvasToolLock")}: ${props.t(currentLock().labelKey)} (${currentLock().key})`}
+							onClick={() => {
+								if (lockPanelOpen()) {
+									setLockPanelOpen(false);
+									return;
+								}
+								selectTool(lockTool());
+								setLockPanelOpen(true);
+							}}
+							onKeyDown={(event) => {
+								if (event.key !== "ArrowUp") return;
+								event.preventDefault();
+								selectTool(lockTool());
+								setLockPanelOpen(true);
+								queueMicrotask(() => lockPanelRef?.querySelector<HTMLButtonElement>("button")?.focus());
+							}}
+						>
+							<ToolIcon tool={lockTool()} />
+						</Button>
 						<Button
 							type="button"
 							class={styles.button}
@@ -871,53 +1128,14 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 							data-omega-text-format=""
 						>
 							<span class={styles.divider} aria-hidden="true" />
-							<span class={styles.fontSizeControl}>
-								<button
-									type="button"
-									class={styles.fontSizeButton}
-									aria-label={props.t("canvasFontSizeDecrease")}
-									title={props.t("canvasFontSizeDecrease")}
-									onMouseDown={(event) => event.preventDefault()}
-									onClick={() => stepTextFontSize(-1)}
-								>
-									−
-								</button>
-								<input
-									type="number"
-									class={styles.fontSizeInput}
-									min={FONT_SIZE_MIN}
-									max={FONT_SIZE_MAX}
-									step={1}
-									value={textFontSize()}
-									aria-label={props.t("canvasFontSize")}
-									title={props.t("canvasFontSize")}
-									onPointerDown={(event) => event.stopPropagation()}
-									onKeyDown={(event) => {
-										event.stopPropagation();
-										if (event.key === "Enter") {
-											event.preventDefault();
-											commitFontSizeInput(event.currentTarget);
-											event.currentTarget.blur();
-											textareaRef?.focus();
-										} else if (event.key === "Escape") {
-											event.currentTarget.value = String(textFontSize());
-											event.currentTarget.blur();
-											textareaRef?.focus();
-										}
-									}}
-									onChange={(event) => commitFontSizeInput(event.currentTarget)}
-								/>
-								<button
-									type="button"
-									class={styles.fontSizeButton}
-									aria-label={props.t("canvasFontSizeIncrease")}
-									title={props.t("canvasFontSizeIncrease")}
-									onMouseDown={(event) => event.preventDefault()}
-									onClick={() => stepTextFontSize(1)}
-								>
-									+
-								</button>
-							</span>
+							<FontSizeMenu
+								value={textFontSize()}
+								options={FONT_SIZE_OPTIONS}
+								label={props.t("canvasFontSize")}
+								triggerClass={styles.fontSizeTrigger}
+								disabled={!styleControlsActive()}
+								onChange={(size) => setTextFontSize(size)}
+							/>
 							<For each={TEXT_FORMATS}>
 								{(item) => {
 									const label = () => props.t(item.labelKey);
@@ -1075,7 +1293,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 								type="button"
 								role="menuitem"
 								class={cx(styles.contextMenuButton, styles.contextMenuDanger)}
-								disabled={!editable() || contextMenuAllLocked()}
+								disabled={!editable()}
 								onClick={deleteContextTargets}
 							>
 								<Icon name="delete" size={15} />
@@ -1095,7 +1313,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 								type="button"
 								role="menuitem"
 								class={styles.contextMenuButton}
-								disabled={!editable() || contextMenuAllLocked()}
+								disabled={!editable()}
 								onClick={() => moveContextLayer(1)}
 							>
 								<MoveUpIcon />
@@ -1105,7 +1323,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 								type="button"
 								role="menuitem"
 								class={styles.contextMenuButton}
-								disabled={!editable() || contextMenuAllLocked()}
+								disabled={!editable()}
 								onClick={() => moveContextLayer(-1)}
 							>
 								<MoveDownIcon />

@@ -50,6 +50,7 @@ export {
 	removeCanvasMediaReference,
 } from "./model/canvas-document";
 export type {
+	CanvasArrowBinding,
 	CanvasElement,
 	CanvasElementType,
 	CanvasFillStyle,
