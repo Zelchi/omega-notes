@@ -2238,6 +2238,33 @@ pub fn ai_disconnect(mut app: omega_notes.app.runtime.AppContext) -> () {
     app.ai.codex_connection_id = .None
 }
 
+pub fn cli_version_error(provider: str, version: str) -> Option<str> {
+    for token in version.split_whitespace() {
+        let part: str = if token.starts_with("v") { token[1..].clone() } else { token.clone() }
+        let pieces: Vec<str> = part.split(".")
+        if pieces.len() < 3 {
+            continue
+        }
+        let major_opt: Option<u64> = try { .Some(std.num.parse_u64(pieces[0].clone())?) } catch { _ => .None }
+        let minor_opt: Option<u64> = try { .Some(std.num.parse_u64(pieces[1].clone())?) } catch { _ => .None }
+        let patch_text: str = pieces[2].split("-").get_cloned(0) ?? pieces[2].clone()
+        let patch_clean: str = patch_text.split("+").get_cloned(0) ?? patch_text
+        let patch_opt: Option<u64> = try { .Some(std.num.parse_u64(patch_clean)?) } catch { _ => .None }
+        if major_opt is .Some(major) && minor_opt is .Some(minor) && patch_opt is .Some(patch) {
+            if provider == "opencode" {
+                return if major == 2u64 { .None } else { .Some("AI_OPENCODE_V2_REQUIRED".clone()) }
+            } else if provider == "claude" {
+                let newer: bool = major > 2u64 || (major == 2u64 && (minor > 1u64 || (minor == 1u64 && patch >= 248u64)))
+                return if newer { .None } else { .Some("AI_CLAUDE_VERSION_REQUIRED".clone()) }
+            } else if provider == "antigravity" {
+                let newer: bool = major > 1u64 || (major == 1u64 && (minor > 4u64 || (minor == 4u64 && patch >= 2u64)))
+                return if newer { .None } else { .Some("AI_ANTIGRAVITY_VERSION_REQUIRED".clone()) }
+            }
+        }
+    }
+    .Some("AI_START_FAILED".clone())
+}
+
 fn cli_program(provider: str) -> Option<str> {
     if provider == "claude" { .Some("claude") }
     else if provider == "opencode" { .Some("opencode") }
@@ -2297,6 +2324,10 @@ pub fn ai_cli_connect(
     let (ok, version) = checked ?? (false, "")
     if !ok {
         fail aerr("AI_START_FAILED")
+    }
+    match cli_version_error(provider.clone(), version) {
+        .Some(code) => fail aerr(code),
+        .None => {},
     }
     let connection_id: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail aerr("AI_START_FAILED") }
     app.ai.cli_connections.insert(provider.clone(), connection_id.clone())

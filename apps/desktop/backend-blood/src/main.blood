@@ -194,7 +194,13 @@ priv fn long_ai_cli_connect(
     let checked = run_capture(binary_opt ?? "", ["--version"], 5_000u64)
     match checked {
         .None => return .Err("AI_START_FAILED".clone()),
-        .Some(pair) => if !pair.0 { return .Err("AI_START_FAILED".clone()) },
+        .Some(pair) => {
+            if !pair.0 { return .Err("AI_START_FAILED".clone()) }
+            match omega_notes.ai.cli_version_error(provider.clone(), pair.1) {
+                .Some(code) => return .Err(code),
+                .None => {},
+            }
+        },
     }
     let connection_opt: Option<str> = try { .Some(std.Uuid.v7()?.text()) } catch { std.os.Errno { .. } => .None }
     if connection_opt is .None { return .Err("AI_START_FAILED".clone()) }

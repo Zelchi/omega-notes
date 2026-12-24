@@ -298,6 +298,23 @@ test "minisign file verification streams prehashed packages in chunks" {
     }
 }
 
+test "cli versions and antigravity errors map like the Rust provider" {
+    assert omega_notes.ai.cli_version_error("claude", "2.1.248 (Claude Code)") is .None
+    assert omega_notes.ai.cli_version_error("claude", "2.1.247") == .Some("AI_CLAUDE_VERSION_REQUIRED".clone())
+    assert omega_notes.ai.cli_version_error("opencode", "2.0.1") is .None
+    assert omega_notes.ai.cli_version_error("opencode", "1.9.0") == .Some("AI_OPENCODE_V2_REQUIRED".clone())
+    assert omega_notes.ai.cli_version_error("antigravity", "1.4.2") is .None
+    assert omega_notes.ai.cli_version_error("antigravity", "1.4.1") == .Some("AI_ANTIGRAVITY_VERSION_REQUIRED".clone())
+    assert omega_notes.cli_session.antigravity_error_code("invalid utf-8 output") == "AI_ANTIGRAVITY_ENCODING_FAILED"
+    assert omega_notes.cli_session.antigravity_error_code("MCP server failed to start") == "AI_ANTIGRAVITY_MCP_FAILED"
+    assert omega_notes.cli_session.antigravity_error_code("HTTP 429 quota exceeded") == "AI_ANTIGRAVITY_LIMIT_REACHED"
+    assert omega_notes.cli_session.antigravity_error_code("401 unauthenticated") == "AI_ANTIGRAVITY_AUTH_FAILED"
+    assert omega_notes.cli_session.antigravity_error_code("403 permission denied") == "AI_ANTIGRAVITY_ACCESS_DENIED"
+    assert omega_notes.cli_session.antigravity_error_code("model not available") == "AI_ANTIGRAVITY_MODEL_UNAVAILABLE"
+    assert omega_notes.cli_session.antigravity_error_code("network connection refused") == "AI_ANTIGRAVITY_CONNECTION_FAILED"
+    assert omega_notes.cli_session.antigravity_error_code("something else") == "AI_ANTIGRAVITY_REQUEST_FAILED"
+}
+
 test "media stream path parsing, ranges and content types match Rust parity cases" {
     let TOKEN: str = "stream-token"
     let MEDIA: str = "018f4f1a-7b2c-7abc-8def-0123456789ab"

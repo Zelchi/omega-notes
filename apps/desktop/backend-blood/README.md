@@ -85,6 +85,11 @@ chats AI (`save/read/clear_ai_chat`), `ai_installed_providers`, administração 
 vaults (`create/rename/reorder/delete`), `fetch_url_title` em caminhos inválidos,
 `updater_ready/check/download/install` em estados determinísticos e
 `start/pause_pomodoro_timer` com normalização de `remainingSeconds`. O
+A validação de versão dos CLIs (`AI_CLAUDE_VERSION_REQUIRED`,
+`AI_OPENCODE_V2_REQUIRED`, `AI_ANTIGRAVITY_VERSION_REQUIRED`) e a classificação
+de erros do Antigravity (`AI_ANTIGRAVITY_ENCODING_FAILED`, `_MCP_FAILED`,
+`_LIMIT_REACHED`, `_AUTH_FAILED`, `_ACCESS_DENIED`, `_MODEL_UNAVAILABLE`,
+`_CONNECTION_FAILED`, `_REQUEST_FAILED`) seguem o backend Rust. O
 `ai_cli_login` é validado com terminal fake, o `ai_cli_cancel` cobre turno longo
 interrompido e `complete_ai_link_request` é validado no fluxo de aprovação de
 `link_note_mentions` pelo fake `codex`. O backend também cobre `--dev`/`OMEGA_DEV`

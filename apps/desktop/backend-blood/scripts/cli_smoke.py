@@ -87,7 +87,7 @@ for line in sys.stdin:
 FAKE_AGY = r'''#!/usr/bin/env python3
 import sys, json, os
 if "--version" in sys.argv:
-    print("1.0.0")
+    print("1.4.2")
     sys.exit(0)
 def send(obj):
     print(json.dumps(obj), flush=True)

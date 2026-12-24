@@ -176,7 +176,15 @@ priv fn configure_antigravity(
             match read_limited_file(token_path) {
                 .Some(bytes) => {
                     let dest: str = std.path.join(cli.clone(), "antigravity-oauth-token")
-                    let _ = omega_notes.storage.atomic_write(dest, bytes) catch { omega_notes.storage.StorageError { .. } => () }
+                    let _ = omega_notes.storage.atomic_write(dest.clone(), bytes) catch { omega_notes.storage.StorageError { .. } => () }
+                    let token_fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(dest.clone(), std.sys.OpenHow.WriteOnly)?) } catch { std.sys.IoError { .. } => .None }
+                    match token_fd_opt {
+                        .Some(token_fd) => {
+                            let _ = try { std.sys.set_file_mode(token_fd, 0o600u32)?; true } catch { std.sys.IoError { .. } => false }
+                            let _ = try { std.sys.Fs.close(token_fd)?; true } catch { std.sys.IoError { .. } => false }
+                        },
+                        .None => {},
+                    }
                 },
                 .None => {},
             }
@@ -197,6 +205,27 @@ priv fn configure_antigravity(
     let wrote_agent: bool = try { omega_notes.storage.atomic_write(agent_path, std.bytes.of_str(agent))?; true } catch { omega_notes.storage.StorageError { .. } => false }
     let _ = model_opt
     wrote_settings && wrote_mcp && agents_ok && wrote_agent
+}
+
+pub fn antigravity_error_code(message: str) -> str {
+    let lowered: str = std.text.ascii_lower_str(message.clone())
+    if lowered.contains("invalid utf-8") || lowered.contains("invalid utf8") {
+        "AI_ANTIGRAVITY_ENCODING_FAILED".clone()
+    } else if lowered.contains("mcp") && (lowered.contains("failed") || lowered.contains("error") || lowered.contains("could not")) {
+        "AI_ANTIGRAVITY_MCP_FAILED".clone()
+    } else if lowered.contains("429") || lowered.contains("quota") || lowered.contains("resource_exhausted") || lowered.contains("rate limit") || lowered.contains("credits") {
+        "AI_ANTIGRAVITY_LIMIT_REACHED".clone()
+    } else if lowered.contains("401") || lowered.contains("invalid_grant") || lowered.contains("unauthenticated") || lowered.contains("authentication") || lowered.contains("sign in") || lowered.contains("log in") || lowered.contains("api key") {
+        "AI_ANTIGRAVITY_AUTH_FAILED".clone()
+    } else if lowered.contains("403") || lowered.contains("permission_denied") || lowered.contains("permission denied") {
+        "AI_ANTIGRAVITY_ACCESS_DENIED".clone()
+    } else if lowered.contains("model") && (lowered.contains("not found") || lowered.contains("not available") || lowered.contains("unsupported") || lowered.contains("not recognized")) {
+        "AI_ANTIGRAVITY_MODEL_UNAVAILABLE".clone()
+    } else if lowered.contains("fetch failed") || lowered.contains("enotfound") || lowered.contains("econn") || lowered.contains("network") || lowered.contains("connection refused") {
+        "AI_ANTIGRAVITY_CONNECTION_FAILED".clone()
+    } else {
+        "AI_ANTIGRAVITY_REQUEST_FAILED".clone()
+    }
 }
 
 priv fn previous_transcript(app: omega_notes.app.runtime.AppContext, vault_id: str, provider: str, request_id: str) -> Option<str> needs { std.sys.Fs } {
@@ -546,8 +575,8 @@ priv fn cli_session_loop(
                                         let status: str = omega_notes.ai.field_str(result_val.clone(), "status")
                                         if status != "SUCCESS" {
                                             failed = true
-                                            error_code = "AI_ANTIGRAVITY_REQUEST_FAILED".clone()
                                             let msg: str = omega_notes.ai.field_str(result_val, "error")
+                                            error_code = antigravity_error_code(msg.clone())
                                             error_detail = if msg.is_empty() { "Antigravity request failed".clone() } else { msg }
                                         } else {
                                             let text: str = omega_notes.ai.field_str(result_val, "response")
