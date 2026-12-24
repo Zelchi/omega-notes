@@ -265,6 +265,72 @@ pub fn shell_quote(value: str) -> str {
     out
 }
 
+pub fn windows_powershell_path() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    match std.sys.which("powershell.exe", .BinaryOnly) {
+        .Some(path) => .Some(path),
+        .None => {
+            let root: str = match std.sys.Env.var("SystemRoot") {
+                .Some(value) => if !value.is_empty() { value } else { "C:\\Windows" },
+                .None => "C:\\Windows",
+            }
+            let candidate: str = std.path.join(std.path.join(std.path.join(root, "System32"), "WindowsPowerShell"), std.path.join("v1.0", "powershell.exe"))
+            let exists: bool = try { let _ = std.sys.Fs.stat(candidate.clone())?; true } catch { std.sys.IoError { .. } => false }
+            if exists { .Some(candidate) } else { .None }
+        },
+    }
+}
+
+pub fn windows_login_command(powershell: str, binary: str, provider: str) -> std.sys.Command {
+    let escaped: str = ""
+    for ch in binary.chars() {
+        if ch == '\'' {
+            escaped.push("''")
+        } else {
+            escaped.push_char(ch)
+        }
+    }
+    let suffix: str = if provider == "antigravity" { "" } else { " auth login" }
+    let script: str = "& '${escaped}'${suffix}"
+    let args: Vec<str> = Vec.new()
+    args.push("-NoProfile")
+    args.push("-NoExit")
+    args.push("-Command")
+    args.push(script)
+    std.sys.Command {
+        program: powershell.clone(),
+        args: args,
+        cwd: "",
+        env: .None,
+        stdout: .Inherit,
+        stderr: .Inherit,
+        timeout_ns: 0u64,
+    }
+}
+
+pub fn launch_windows_login(powershell: str, binary: str, provider: str) -> bool needs { std.sys.Process } {
+    let cmd: std.sys.Command = windows_login_command(powershell, binary, provider)
+    let opts: std.sys.SpawnOptions = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Inherit,
+        stdout: std.sys.Stream.Inherit,
+        stderr: std.sys.Stream.Inherit,
+        own_group: false,
+        reset_sigpipe: false,
+        detached: false,
+    }
+    let spawned: Option<std.sys.IoChild> = try { .Some(std.sys.spawn_io(cmd, opts)?) } catch { std.sys.IoError { .. } => .None }
+    match spawned {
+        .Some(child) => match child.detach() {
+            std.Result.Ok { value: _pid } => true,
+            std.Result.Err { error } => {
+                let std.sys.IoDetachError { child: lingering, error: _ } = error
+                lingering.abort()
+                false
+            },
+        },
+        .None => false,
+    }
+}
+
 pub fn ai_cli_login(
     app: omega_notes.app.runtime.AppContext,
     provider: str,
@@ -278,6 +344,13 @@ pub fn ai_cli_login(
         fail aerr("AI_START_FAILED")
     }
     let binary: str = binary_opt ?? program
+    if std.os.target() is .Windows {
+        match windows_powershell_path() {
+            .Some(ps) => if launch_windows_login(ps, binary.clone(), provider.clone()) { return },
+            .None => {},
+        }
+        fail aerr("AI_LOGIN_TERMINAL_UNAVAILABLE")
+    }
     let terminals: [str; 5] = ["x-terminal-emulator", "gnome-terminal", "konsole", "kitty", "alacritty"]
     let separators: [str; 5] = ["-e", "--", "-e", "--", "-e"]
     let ti: u64 = 0u64

@@ -7,16 +7,28 @@ priv struct Request {
     args: std.json.Value = std.json.Value.Null
 }
 
-priv fn write_line(line: str) -> () needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+priv fn write_line(line: str) -> () needs {
+    std.sys.Stdio,
+    std.sys.Fs,
+    std.sys.Env,
+} fails { std.sys.IoError } {
     omega_notes.protocol_io.write_line(line)?
 }
 
-priv fn write_result(id: u64, result: std.json.Value) -> () needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+priv fn write_result(id: u64, result: std.json.Value) -> () needs {
+    std.sys.Stdio,
+    std.sys.Fs,
+    std.sys.Env,
+} fails { std.sys.IoError } {
     let body: str = std.json.Value.encode(result)
     write_line("{\"id\":${id},\"result\":${body}}\n")?
 }
 
-priv fn write_error(id: u64, message: str) -> () needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+priv fn write_error(id: u64, message: str) -> () needs {
+    std.sys.Stdio,
+    std.sys.Fs,
+    std.sys.Env,
+} fails { std.sys.IoError } {
     let encoded_message: str = std.json.encode<str>(message)
     write_line("{\"id\":${id},\"error\":${encoded_message}}\n")?
 }
@@ -36,7 +48,11 @@ priv fn channel_id(args: std.json.Value, key: str) -> Option<str> {
     }
 }
 
-priv fn write_channel_line(channel: str, payload_json: str) -> () needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+priv fn write_channel_line(channel: str, payload_json: str) -> () needs {
+    std.sys.Stdio,
+    std.sys.Fs,
+    std.sys.Env,
+} fails { std.sys.IoError } {
     let channel_json: str = std.json.encode<str>(channel.clone())
     write_line("{\"channel\":${channel_json},\"payload\":${payload_json}}\n")?
 }
@@ -131,6 +147,7 @@ pub struct LongTools {
     pub opencode: Option<str>
     pub agy: Option<str>
     pub agy_env: Vec<str>
+    pub powershell: Option<str>
     pub claude_login: Option<str>
     pub opencode_login: Option<str>
     pub agy_login: Option<str>
@@ -232,6 +249,13 @@ priv fn long_ai_cli_login(
         return .Err("AI_START_FAILED")
     }
     let binary: str = binary_opt ?? ""
+    if std.os.target() is .Windows {
+        match tools.powershell {
+            .Some(ps) => if omega_notes.ai.launch_windows_login(ps, binary, provider.clone()) { return .Ok(()) },
+            .None => {},
+        }
+        return .Err("AI_LOGIN_TERMINAL_UNAVAILABLE")
+    }
     for pair in tools.terminals {
         let terminal_path: str = pair.0
         let separator: str = pair.1
@@ -340,6 +364,7 @@ priv fn handle_long_request(
     http.Client,
     http.ClientFetchCtrl,
     http.HostLookup,
+    std.sys.Env,
 } {
     let trimmed: str = line.trim()
     if trimmed.is_empty() {
@@ -560,6 +585,7 @@ priv fn long_worker(
     http.Client,
     http.ClientFetchCtrl,
     http.HostLookup,
+    std.sys.Env,
 } {
     let running: bool = true
     while running {
@@ -899,6 +925,7 @@ pub fn main() -> u8 needs {
     }
     let media_token: str = token_opt ?? ""
     provide { std.tasks.PoolTasks, std.sys.Host } {
+        provide { std.sys.Env.Snapshot } {
         provide { http.ClientFetch(http.ClientFetchConfig { allow_http: false, allow_private_ips: false }), http.DnsLookup } {
                 let bound = omega_notes.media.stream.bind_loopback_listener()?
                 let (listener, media_port) = bound
@@ -927,6 +954,11 @@ pub fn main() -> u8 needs {
                 let claude_program: Option<str> = std.sys.which("claude", .BinaryOnly)
                 let agy_program: Option<str> = std.sys.which("agy", .BinaryOnly)
                 let agy_env: Vec<str> = omega_notes.ai.antigravity_env()
+                let powershell: Option<str> = if std.os.target() is .Windows {
+                    omega_notes.ai.windows_powershell_path()
+                } else {
+                    .None
+                }
                 let agy_profile: Option<str> = match std.sys.Env.var("ANTIGRAVITY_GEMINI_DIR") {
                     .Some(v) => if v.is_empty() { .None } else { .Some(v) },
                     .None => match std.sys.Env.var("HOME") {
@@ -943,6 +975,7 @@ pub fn main() -> u8 needs {
                     opencode: opencode_program.clone(),
                     agy: agy_program.clone(),
                     agy_env: agy_env.clone(),
+                    powershell: powershell.clone(),
                     claude_login: std.sys.which("claude", .AllowScripts),
                     opencode_login: std.sys.which("opencode", .AllowScripts),
                     agy_login: std.sys.which("agy", .AllowScripts),
@@ -1025,6 +1058,7 @@ pub fn main() -> u8 needs {
                 if failed {
                     return 1
                 }
+        }
         }
     }
     0

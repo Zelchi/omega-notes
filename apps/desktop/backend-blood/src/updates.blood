@@ -61,6 +61,11 @@ fn config() -> Config {
 }
 
 fn installed_format() -> Option<str> needs { std.sys.Process } {
+    // Windows/macOS updater ownership belongs to the host (Tauri); the Blood updater only
+    // handles Linux deb/rpm packages installed through the system package manager.
+    if std.os.target() is .Windows {
+        return .None
+    }
     let executable: str = try { std.sys.Process.self_path()? } catch { std.sys.IoError { .. } => return .None }
     let deb_cmd: std.sys.Command = std.sys.Command { program: "/usr/bin/dpkg-query", args: ["-S", executable.clone()], cwd: "", env: .None, stdout: .Capture, stderr: .Capture, timeout_ns: 5_000_000_000 }
     let deb_out: Option<std.sys.Output> = try { .Some(std.sys.Process.run(deb_cmd)?) } catch { _ => .None }
@@ -454,13 +459,13 @@ pub fn check(mut app: omega_notes.app.runtime.AppContext) -> Option<UpdateInfo>
     }
 }
 
-priv fn emit_update_event(payload_json: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
+priv fn emit_update_event(payload_json: str) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     let line: str = "{\"event\":\"update-download\",\"payload\":${payload_json}}\n"
     omega_notes.protocol_io.write_line(line) catch { std.sys.IoError { .. } => () }
 }
 
 pub fn download(mut app: omega_notes.app.runtime.AppContext, version: str) -> ()
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.Client, http.ClientFetchCtrl, std.sys.Stdio }
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.Client, http.ClientFetchCtrl, std.sys.Stdio, std.sys.Env }
     fails { omega_notes.app.runtime.RuntimeError }
 {
     let pending: Option<Pending> = match app.updates.pending {

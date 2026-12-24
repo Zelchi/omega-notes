@@ -85,19 +85,19 @@ pub fn dispatch(
     args: std.json.Value,
 ) -> std.json.Value
     needs {
-        std.sys.Fs,
-        std.sys.Env,
-        std.sys.Process,
-        std.sys.Random,
-        std.sys.Clock,
-        std.sys.Net,
-        std.sys.Poll,
-        std.sys.Stdio,
-        std.sys.TlsRoots,
-        http.Client,
-        http.ClientFetchCtrl,
-        http.HostLookup,
-    }
+    std.sys.Fs,
+    std.sys.Env,
+    std.sys.Process,
+    std.sys.Random,
+    std.sys.Clock,
+    std.sys.Net,
+    std.sys.Poll,
+    std.sys.Stdio,
+    std.sys.TlsRoots,
+    http.Client,
+    http.ClientFetchCtrl,
+    http.HostLookup,
+}
     fails { DispatchError }
 {
     if command == "resolve_note_image_path" {

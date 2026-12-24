@@ -55,14 +55,14 @@ priv fn write_proc_line(mut proc: std.sys.PipeChild, line: str) -> bool needs { 
     }
 }
 
-priv fn emit_event(connection_id: str, vault_id: str, request_id: str, kind: str, extra_json: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
+priv fn emit_event(connection_id: str, vault_id: str, request_id: str, kind: str, extra_json: str) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     let tail: str = if extra_json.is_empty() { "" } else { ",${extra_json}" }
     let payload: str = "{\"kind\":${std.json.encode<str>(kind)},\"connectionId\":${std.json.encode<str>(connection_id)},\"vaultId\":${std.json.encode<str>(vault_id)},\"requestId\":${std.json.encode<str>(request_id)}${tail}}"
     let line: str = "{\"event\":\"ai-event\",\"payload\":${payload}}\n"
     omega_notes.protocol_io.write_line(line) catch { std.sys.IoError { .. } => () }
 }
 
-priv fn emit_completed(connection_id: str, vault_id: str, request_id: str, status: str, failed: bool, error_code: str, error_detail: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
+priv fn emit_completed(connection_id: str, vault_id: str, request_id: str, status: str, failed: bool, error_code: str, error_detail: str) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     let code_json: str = if error_code.is_empty() { "null" } else { std.json.encode<str>(error_code) }
     let detail_json: str = if error_detail.is_empty() { "null" } else { std.json.encode<str>(error_detail) }
     emit_event(connection_id, vault_id, request_id, "completed", "\"status\":${std.json.encode<str>(status)},\"failed\":${failed},\"errorCode\":${code_json},\"errorDetail\":${detail_json}")
@@ -305,7 +305,7 @@ priv fn configure_antigravity(
                         } catch { omega_notes.storage.StorageError { .. } => false }
                         if !token_written {
                             profile_ok = false
-                        } else {
+                        } else if !(std.os.target() is .Windows) {
                             let token_fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(dest.clone(), std.sys.OpenHow.WriteOnly)?) } catch { std.sys.IoError { .. } => .None }
                             match token_fd_opt {
                                 .Some(token_fd) => {
@@ -443,7 +443,7 @@ priv fn handle_bridge_connection(
     connection_id: str,
     link_answers: std.sync.Channel<str>,
     bridge_token: str,
-) -> () needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process } {
+) -> () needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process, std.sys.Env } {
     try { std.sys.Net.set_nonblocking(fd, true)? } catch { std.sys.IoError { .. } => {} }
     let data: std.bytes.Bytes = std.bytes.Bytes.new()
     let start_ns: u64 = std.sys.Clock.now()
@@ -516,7 +516,7 @@ priv fn cli_session_loop(
     link_answers: std.sync.Channel<str>,
     bridge_token: str,
     stop: Shared<Mutex<u64>>,
-) -> std.os.Fd needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net } {
+) -> std.os.Fd needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net, std.sys.Env } {
     let active: bool = true
     let busy: bool = true
     let active_request: str = first_request.clone()
@@ -761,7 +761,7 @@ pub fn cli_worker(
     responses: std.sync.Sink<str>,
     link_answers: std.sync.Channel<str>,
     stop: Shared<Mutex<u64>>,
-) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net, http.Client, http.ClientFetchCtrl } {
+) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net, http.Client, http.ClientFetchCtrl, std.sys.Env } {
     let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context_mode(documents, cache, dev_mode)
     let listener: std.os.Fd = try { std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})? } catch {
         std.sys.IoError { .. } => return,

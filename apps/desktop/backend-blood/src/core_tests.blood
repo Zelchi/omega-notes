@@ -377,6 +377,22 @@ test "cli workspace resolution and antigravity cleanup stay isolated" {
     }
 }
 
+test "windows login command quoting and stdout lock path are portable" {
+    provide { std.sys.Host } {
+        let claude_cmd = omega_notes.ai.windows_login_command("powershell.exe", "C:\\Program Files\\Claude\\claude.exe", "claude")
+        assert claude_cmd.program == "powershell.exe"
+        assert (claude_cmd.args.get_cloned(0) ?? "") == "-NoProfile"
+        assert (claude_cmd.args.get_cloned(1) ?? "") == "-NoExit"
+        assert (claude_cmd.args.get_cloned(2) ?? "") == "-Command"
+        assert (claude_cmd.args.get_cloned(3) ?? "") == "& 'C:\\Program Files\\Claude\\claude.exe' auth login"
+        let agy_cmd = omega_notes.ai.windows_login_command("powershell.exe", "C:\\O'Brien\\agy.exe", "antigravity")
+        assert (agy_cmd.args.get_cloned(3) ?? "") == "& 'C:\\O''Brien\\agy.exe'"
+        let lock_path: str = omega_notes.protocol_io.stdout_lock_path(4321u32)
+        assert lock_path.ends_with("omega-notes-4321-stdout.lock")
+        assert !lock_path.contains("/tmp/") || std.os.target() is .Linux
+    }
+}
+
 test "media stream path parsing, ranges and content types match Rust parity cases" {
     let TOKEN: str = "stream-token"
     let MEDIA: str = "018f4f1a-7b2c-7abc-8def-0123456789ab"

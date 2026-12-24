@@ -124,12 +124,12 @@ priv fn event_payload(kind: str, connection_id: str, vault_id: str, request_id: 
     "{\"kind\":${std.json.encode<str>(kind)},\"connectionId\":${std.json.encode<str>(connection_id)},\"vaultId\":${std.json.encode<str>(vault_id)},\"requestId\":${std.json.encode<str>(request_id)}${tail}}"
 }
 
-priv fn emit_codex_event(connection_id: str, vault_id: str, request_id: str, kind: str, extra: str) -> () needs { std.sys.Stdio , std.sys.Fs } {
+priv fn emit_codex_event(connection_id: str, vault_id: str, request_id: str, kind: str, extra: str) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     let payload: str = event_payload(kind, connection_id, vault_id, request_id, extra)
     omega_notes.ai.emit_ai_event(payload)
 }
 
-priv fn emit_account_event(connection_id: str, params: std.json.Value) -> () needs { std.sys.Stdio , std.sys.Fs } {
+priv fn emit_account_event(connection_id: str, params: std.json.Value) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     let success_value: std.json.Value = omega_notes.ai.field_value(params, "success")
     let success: bool = match success_value.as_bool() {
         .Some(v) => v,
@@ -279,7 +279,7 @@ pub fn link_tool_approval(
     active_cancelled: bool,
     tool_args: std.json.Value,
     link_answers: std.sync.Channel<str>,
-) -> Result<std.json.Value, str> needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+) -> Result<std.json.Value, str> needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Env } {
     if !active_busy || active_cancelled { return .Err("AI_CANCELLED") }
     let patch_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "link_note_mentions", tool_args)
     let patch: std.json.Value = match patch_res { .Ok(v) => v, .Err(code) => return .Err(code) }
@@ -343,7 +343,7 @@ pub fn codex_event_loop(
     stop: Shared<Mutex<u64>>,
     connection_id: str,
     already_pending_cmd: Option<str>,
-) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random } {
+) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Env } {
     let pending: std.bytes.Bytes = std.bytes.Bytes.new()
     let next_rpc: u64 = 100u64
     let pending_rpc_id: u64 = 0u64
@@ -951,7 +951,7 @@ pub fn codex_worker(
     responses: std.sync.Sink<str>,
     link_answers: std.sync.Channel<str>,
     stop: Shared<Mutex<u64>>,
-) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random } {
+) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Env } {
     let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context_mode(documents, cache, dev_mode)
     let alive: bool = true
     while alive {

@@ -41,6 +41,27 @@ pub fn is_safe_regular_file(path: str) -> bool needs { std.sys.Fs } {
 
 pub fn ensure_key_directory(app_directory: str) -> () needs { std.sys.Fs } fails { StorageError } {
     let path: str = std.path.join(app_directory, ".key")
+    if std.os.target() is .Windows {
+        let created: bool = try {
+            std.sys.Fs.create_dir(path.clone())?
+            true
+        } catch {
+            std.sys.IoError { kind, .. } => kind is .Exists,
+        }
+        if !created {
+            fail StorageError { message: "Não foi possível criar a pasta .key." }
+        }
+        let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch {
+            std.sys.IoError { .. } => fail StorageError { message: "Não foi possível acessar a pasta .key." },
+        }
+        match st_opt {
+            .Some(info) => if !(info.kind is .Dir) {
+                fail StorageError { message: "A pasta .key precisa ser um diretório local." }
+            },
+            .None => fail StorageError { message: "Não foi possível acessar a pasta .key." },
+        }
+        return
+    }
     try {
         std.sys.Fs.create_dir_mode(path, 0o700)?
     } catch {
