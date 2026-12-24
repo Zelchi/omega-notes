@@ -191,22 +191,21 @@ fn semver_text(version: Semver) -> str {
     }
 }
 
-fn platform_string() -> Option<str> needs { std.sys.Env } {
+fn platform_string() -> Option<str> {
     let os_name: str = match std.os.target() {
         .Linux => "linux",
         .MacOs => "macos",
         .Windows => "windows",
         _ => return .None,
     }
-    let arch: str = match std.os.host_arch() {
-        .Some(.X86_64) => "x86_64",
-        .Some(.Aarch64) => "aarch64",
-        .None => return .None,
+    let arch: str = match std.os.host_cpu() {
+        .X86_64 => "x86_64",
+        .Aarch64 => "aarch64",
     }
     .Some("${os_name}-${arch}")
 }
 
-fn select_package(manifest: Manifest, format: str) -> Option<Pending> needs { std.sys.Env } {
+fn select_package(manifest: Manifest, format: str) -> Option<Pending> {
     let remote: Semver = match parse_semver(manifest.version.clone()) { .Some(v) => v, .None => return .None }
     let current: Semver = match parse_semver(omega_notes.updater_config.CURRENT_VERSION.clone()) { .Some(v) => v, .None => return .None }
     if !semver_gt(remote.clone(), current) {
@@ -328,7 +327,7 @@ pub fn verify_release(path: str, signature_path: str) -> () needs { std.sys.Fs }
 }
 
 pub fn check(mut app: omega_notes.app.runtime.AppContext) -> Option<UpdateInfo>
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.TlsRoots, http.Client, http.ClientFetchCtrl }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.TlsRoots, http.Client, http.ClientFetchCtrl }
     fails { omega_notes.app.runtime.RuntimeError }
 {
     if !ready(app.dev_mode) {
@@ -370,7 +369,7 @@ priv fn emit_update_event(payload_json: str) -> () needs { std.sys.Stdio, std.sy
 }
 
 pub fn download(mut app: omega_notes.app.runtime.AppContext, version: str) -> ()
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.Client, http.ClientFetchCtrl, std.sys.Env, std.sys.Stdio }
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.Client, http.ClientFetchCtrl, std.sys.Stdio }
     fails { omega_notes.app.runtime.RuntimeError }
 {
     let pending: Option<Pending> = match app.updates.pending {

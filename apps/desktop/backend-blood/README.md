@@ -90,8 +90,14 @@ com chunks de 64 KiB e rádio ao vivo via SSE/HTTP incremental, extração robus
 IP privado, Minisign com Key ID/trusted comment/assinatura global, download de
 updates em streaming com eventos `update-download`, configuração sincronizada
 com `bridge/electron/updater.json`, filas bloqueantes por canal (`Channel`/`Sink`)
-entre protocolo e workers, e encaminhamento de `purpose`/histórico de chat aos
-CLIs. `make dev`, `make dev:linux`, `make dev:blood`, `make test-backend`,
+entre protocolo e workers, estado mutável compartilhado via
+`Shared<Mutex<AppContext>>`, worker de comandos longos assíncrono
+(`stream_note_summaries`, `read_studies`, `fetch_url_title`, `updater_*`,
+`ai_cli_connect/status/models/login`) para não travar o protocolo nem o fluxo de
+aprovação de links, canais dedicados de resposta de aprovação Codex/CLI sem
+polling, e encaminhamento de `purpose`/histórico de chat aos CLIs. O
+`scripts/async_smoke.py` valida que um `stream_note_summaries` longo não bloqueia
+um `list_vaults` concorrente. `make dev`, `make dev:linux`, `make dev:blood`, `make test-backend`,
 `make test-blood`, `make test-electron` e `make build-desktop` usam Blood por
 padrão. Também valida `save_study` (quiz,
 cloze, correction, progresso) e expõe o servidor MCP `--ai-mcp` (initialize/ping/

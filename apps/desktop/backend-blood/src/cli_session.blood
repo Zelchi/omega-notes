@@ -270,7 +270,7 @@ priv fn handle_bridge_connection(
     active_request: str,
     active_purpose: str,
     connection_id: str,
-    link_answers: Shared<Mutex<Vec<str>>>,
+    link_answers: std.sync.Channel<str>,
     bridge_token: str,
 ) -> () needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process } {
     try { std.sys.Net.set_nonblocking(fd, true)? } catch { std.sys.IoError { .. } => {} }
@@ -342,7 +342,7 @@ priv fn cli_session_loop(
     app: omega_notes.app.runtime.AppContext,
     requests: std.sync.Channel<str>,
     responses: std.sync.Sink<str>,
-    link_answers: Shared<Mutex<Vec<str>>>,
+    link_answers: std.sync.Channel<str>,
     bridge_token: str,
     stop: Shared<Mutex<u64>>,
 ) -> std.os.Fd needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net } {
@@ -587,7 +587,7 @@ pub fn cli_worker(
     self_exe: str,
     requests: std.sync.Channel<str>,
     responses: std.sync.Sink<str>,
-    link_answers: Shared<Mutex<Vec<str>>>,
+    link_answers: std.sync.Channel<str>,
     stop: Shared<Mutex<u64>>,
 ) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net, http.Client, http.ClientFetchCtrl } {
     let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context_mode(documents, cache, dev_mode)
