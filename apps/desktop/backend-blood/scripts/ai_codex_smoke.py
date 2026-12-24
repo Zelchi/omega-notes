@@ -67,6 +67,7 @@ while True:
             if candidate is None: break
             if candidate.get('id') == 99: reply=candidate
         tool_text=reply['result']['contentItems'][0]['text'] if reply else 'missing'
+        send({'method':'item/agentMessage/delta','params':{'threadId':thread_id,'turnId':'turn-1','itemId':'i0','delta':'ctx:'+text}})
         send({'method':'item/agentMessage/delta','params':{'threadId':thread_id,'turnId':'turn-1','itemId':'i1','delta':'hello '}})
         send({'method':'item/completed','params':{'threadId':thread_id,'turnId':'turn-1','item':{'type':'agentMessage','id':'i1','text':'hello world '+tool_text}}})
         send({'method':'turn/completed','params':{'threadId':thread_id,'turn':{'id':'turn-1','status':'completed','error':None}}})
@@ -113,15 +114,18 @@ def main():
     send("switch_vault", {"vaultId": vid})
     r, _ = send("create_note", {"noteTitle": "Nota Ferramenta"})
     note_id = r["result"]["id"]
+    save, _ = send("save_ai_chat", {"vaultId": vid, "providerId": "codex", "chat": {"messages": [{"id": "old-1", "role": "user", "text": "previous context"}], "referenceTitles": {}, "draft": "", "model": "", "effort": "", "fast": False}})
+    assert save.get("result") is None, save
     r, events = send("ai_send", {"vaultId": vid, "requestId": str(uuid.uuid4()), "text": "oi"}, until_event="completed")
     assert r["result"]["threadId"].startswith("thread-"), r
     kinds = [e["payload"]["kind"] for e in events]
-    assert kinds == ["delta", "message", "completed"], kinds
-    assert events[0]["payload"]["text"] == "hello "
-    assert events[1]["payload"]["text"].startswith("hello world "), events[1]
-    tool_payload = json.loads(events[1]["payload"]["text"][len("hello world "):])
+    assert kinds == ["delta", "delta", "message", "completed"], kinds
+    assert "Previous conversation from this vault" in events[0]["payload"]["text"] and "previous context" in events[0]["payload"]["text"], events[0]
+    assert events[1]["payload"]["text"] == "hello "
+    assert events[2]["payload"]["text"].startswith("hello world "), events[2]
+    tool_payload = json.loads(events[2]["payload"]["text"][len("hello world "):])
     assert tool_payload["total"] == 1 and tool_payload["notes"][0]["id"] == note_id, tool_payload
-    assert events[2]["payload"]["status"] == "completed"
+    assert events[3]["payload"]["status"] == "completed"
     assert r["result"]["threadId"].startswith("thread-"), r
     long_request = str(uuid.uuid4())
     r, _ = send("ai_send", {"vaultId": vid, "requestId": long_request, "text": "long"})
@@ -136,7 +140,7 @@ def main():
     r, _ = send("ai_steer", {"vaultId": vid, "requestId": long_request, "text": "late"})
     assert r["error"] == "AI_TURN_FINISHED", r
     p.stdin.close(); p.wait(timeout=5)
-    print("ai codex smoke ok: persistent connect/status/models/send/tool-call/steer/cancel")
+    print("ai codex smoke ok: persistent connect/status/models/send/history/tool-call/steer/cancel")
 
 if __name__ == "__main__":
     main()

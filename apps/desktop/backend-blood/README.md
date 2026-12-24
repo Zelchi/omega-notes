@@ -39,9 +39,11 @@ blood build -o ./omega-notes-backend
 
 `scripts/parity.py` executa o binário Rust (`apps/desktop/backend/target/debug/omega-notes-backend`)
 e o binário Blood lado a lado, com diretórios temporários separados, comparando as
-respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 29 comandos: vaults, notas
+respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 32 comandos + fluxo AI/eventos: vaults, notas
 (texto/canvas), save/conflito, rename, delete/restore, erros, kanban/pomodoro,
-importação de áudio, URL de streaming e ciclo completo de PDF/highlights.
+importação de áudio, URL de streaming, ciclo completo de PDF/highlights, e fluxo
+AI Codex com fake app-server (connect/status/models/login/send com histórico/cancel/
+disconnect + eventos `ai-event`).
 
 ```sh
 PATH="$HOME/.cargo/bin:$PATH" cargo build --locked --manifest-path ../backend/Cargo.toml
@@ -61,12 +63,14 @@ python3 scripts/parity.py
   com retorno imediato, notificações contínuas em `{"event":"ai-event","payload":...}`
   (`delta`/`message`/`completed`/`error`/`account`), `turn/steer` e
   `turn/interrupt` via `ai_cancel`, além de `item/tool/call` executando as
-  ferramentas de notas (`list_notes`, `search_notes`, `read_note`) e
-  `dynamicTools`/`developerInstructions` no `thread/start`. Validado por
-  `scripts/ai_codex_smoke.py` (fake `codex` persistente: connect/status/models/login,
-  tool call, steer, cancel/interrupt, eventos). Ainda faltam MCP completo, as demais
-  ferramentas de notas (estrutura/links/kanban/estudo) e histórico de conversa por
-  vault no envio.Codex.
+  ferramentas de notas (`list_notes`, `search_notes`, `get_recent_notes`, `read_note`,
+  `read_notes`) e `dynamicTools`/`developerInstructions` no `thread/start`. O
+  histórico do chat Codex do vault é restaurado como transcrição JSON no primeiro
+  `turn/start` de uma thread (até 40 mensagens / 60k caracteres), igual ao Rust.
+  Validado por `scripts/ai_codex_smoke.py` (fake `codex` persistente: connect/status/
+  models/login, histórico no turn/start, tool call, steer, cancel/interrupt, eventos)
+  e pela paridade Rust vs Blood de AI/eventos em `scripts/parity.py`. Ainda faltam
+  MCP completo e as demais ferramentas de notas (estrutura/links/kanban/estudo).
 - Journal persistente de rename (`.rename-in-progress` + `manifest.json`) foi
   portado com rollback/recover/commit.
 - Observer incremental de mudanças externas portado (snapshot por observer, TTL,

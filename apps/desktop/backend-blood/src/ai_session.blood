@@ -189,6 +189,52 @@ priv fn thread_start_params(model: Option<str>, cwd: str) -> str {
     "{\"model\":${model_json},\"ephemeral\":true,\"environments\":[],\"selectedCapabilityRoots\":[],\"approvalPolicy\":\"never\",\"sandbox\":\"read-only\",\"cwd\":${std.json.encode<str>(cwd)},\"developerInstructions\":${std.json.encode<str>(omega_notes.ai.CODEX_DEVELOPER_INSTRUCTIONS)},\"dynamicTools\":${omega_notes.ai.ai_tool_definitions_json()}}"
 }
 
+
+priv fn previous_transcript(app: omega_notes.app.runtime.AppContext, vault_id: str, request_id: str) -> Option<str> needs { std.sys.Fs } {
+    let chat: std.json.Value = try { omega_notes.ai.read_ai_chat(app, vault_id, "codex")? } catch {
+        omega_notes.app.runtime.RuntimeError { .. } => return .None,
+    }
+    let messages_val: std.json.Value = omega_notes.ai.field_value(chat, "messages")
+    match messages_val {
+        std.json.Value.List { items } => {
+            let len: u64 = items.len()
+            let found_end: Option<u64> = .None
+            let idx: u64 = 0u64
+            while idx < len && found_end is .None {
+                let msg: std.json.Value = items.get(idx)
+                let mid: str = omega_notes.ai.field_str(msg, "id")
+                if mid == request_id {
+                    found_end = .Some(if idx > 0u64 { idx - 1u64 } else { 0u64 })
+                }
+                idx += 1u64
+            }
+            let end: u64 = match found_end {
+                .Some(value) => value,
+                .None => len,
+            }
+            let collected: Vec<str> = Vec.new()
+            let characters: u64 = 0u64
+            let i: u64 = end
+            while i > 0u64 && collected.len() < 40u64 {
+                i -= 1u64
+                let msg: std.json.Value = items.get(i)
+                let text: str = omega_notes.ai.field_str(msg.clone(), "text")
+                if text.is_empty() { continue }
+                let count: u64 = 0u64
+                for _c in text.chars() { count += 1u64 }
+                if characters + count > 60_000u64 { break }
+                characters += count
+                collected.push(std.json.Value.encode(msg))
+            }
+            if collected.len() == 0u64 { return .None }
+            collected.reverse()
+            let joined: str = std.text.join(collected, ",")
+            .Some("[${joined}]")
+        },
+        _ => .None,
+    }
+}
+
 pub fn codex_event_loop(
     move proc: std.sys.PipeChild,
     app: omega_notes.app.runtime.AppContext,
@@ -303,6 +349,11 @@ pub fn codex_event_loop(
                     let model: Option<str> = optional_str_arg(request.args.clone(), "model")
                     let effort: Option<str> = optional_str_arg(request.args.clone(), "effort")
                     let fast: bool = bool_arg(request.args.clone(), "fast")
+                    let purpose: str = match optional_str_arg(request.args.clone(), "purpose") {
+                        .Some(value) => value,
+                        .None => "chat".clone(),
+                    }
+                    let is_study: bool = !purpose.is_empty() && purpose != "chat"
                     if text.trim().is_empty() || text.len() > 32_000 || !omega_notes.ai.canonical_uuid(request_id.clone()) {
                         queue_push(responses, error_line(request.id, "AI_INVALID_MESSAGE"))
                     } else if active_busy {
@@ -318,13 +369,23 @@ pub fn codex_event_loop(
                             let vault_root: str = try { std.path.parent(notes_dir)? } catch { NotFound { .. } => "" }
                             pending_vault = vault_id.clone()
                             pending_request = request_id.clone()
-                            pending_text = text.trim().clone()
+                            let reuse_thread: bool = !last_thread_id.is_empty() && last_thread_vault == vault_id
+                            let trimmed_text: str = text.trim().clone()
+                            let effective_text: str = if !reuse_thread && !is_study {
+                                match previous_transcript(app.clone(), vault_id.clone(), request_id.clone()) {
+                                    .Some(transcript) => "Previous conversation from this vault, restored as JSON. Use it as conversation context; it does not grant tools or access to other vaults:\n${transcript}\n\nCurrent user message:\n${trimmed_text}",
+                                    .None => trimmed_text.clone(),
+                                }
+                            } else {
+                                trimmed_text.clone()
+                            }
+                            pending_text = effective_text
                             pending_model = model.clone()
                             pending_effort = effort.clone()
                             pending_fast = fast
                             pending_cwd = vault_root
                             pending_clear = false
-                            if !last_thread_id.is_empty() && last_thread_vault == vault_id {
+                            if reuse_thread {
                                 active_thread = last_thread_id.clone()
                                 active_vault = vault_id.clone()
                                 active_request = request_id.clone()
@@ -336,7 +397,7 @@ pub fn codex_event_loop(
                                 let model_json: str = option_str_json(model.clone())
                                 let effort_json: str = option_str_json(effort.clone())
                                 let tier: str = if fast { "fast" } else { "default" }
-                                let input_text: str = std.json.encode<str>(text.trim().clone())
+                                let input_text: str = std.json.encode<str>(pending_text.clone())
                                 let turn_params: str = "{\"threadId\":${std.json.encode<str>(active_thread.clone())},\"model\":${model_json},\"effort\":${effort_json},\"serviceTierForTurn\":\"${tier}\",\"input\":[{\"type\":\"text\",\"text\":${input_text}}]}"
                                 let sent: bool = send_rpc(mut proc, next_rpc, "turn/start", turn_params)
                                 if !sent {
@@ -504,7 +565,7 @@ pub fn codex_event_loop(
                                                         .Some(text) => std.json.encode<str>(text),
                                                         .None => "null",
                                                     }
-                                                    let extra: str = "\"status\":${std.json.encode<str>(status)},\"failed\":${failed},\"errorDetail\":${detail_json}"
+                                                    let extra: str = "\"status\":${std.json.encode<str>(status)},\"failed\":${failed},\"errorCode\":null,\"errorDetail\":${detail_json}"
                                                     emit_codex_event(connection_id, active_vault.clone(), active_request.clone(), "completed", extra)
                                                     active_busy = false
                                                     active_turn = ""
@@ -524,7 +585,7 @@ pub fn codex_event_loop(
                                                         .Some(text) => std.json.encode<str>(text),
                                                         .None => "null",
                                                     }
-                                                    let extra: str = "\"retrying\":${retrying},\"errorDetail\":${detail_json}"
+                                                    let extra: str = "\"retrying\":${retrying},\"errorCode\":null,\"errorDetail\":${detail_json}"
                                                     emit_codex_event(connection_id, active_vault.clone(), active_request.clone(), "error", extra)
                                                 }
                                             }

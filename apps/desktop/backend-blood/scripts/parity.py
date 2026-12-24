@@ -1,12 +1,54 @@
 #!/usr/bin/env python3
 """Runs the Rust and Blood omega-notes backends side by side and compares replies/disk."""
-import json, re, shutil, subprocess, sys, tempfile, time
+import json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 RUST = ROOT / "apps/desktop/backend/target/debug/omega-notes-backend"
 BLOOD = ROOT / "apps/desktop/backend-blood/omega-notes-backend"
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+FAKE_CODEX = r'''#!/usr/bin/env python3
+import sys, json
+
+def send(obj):
+    print(json.dumps(obj), flush=True)
+
+turns = 0
+while True:
+    line = sys.stdin.readline()
+    if not line:
+        break
+    try:
+        msg = json.loads(line)
+    except Exception:
+        continue
+    i = msg.get("id")
+    m = msg.get("method")
+    p = msg.get("params") or {}
+    if m == "initialize":
+        send({"id": i, "result": {}})
+    elif m == "account/read":
+        send({"id": i, "result": {"account": {"type": "chatgpt", "email": "parity@example.com", "planType": "plus"}}})
+    elif m == "account/login/start":
+        send({"id": i, "result": {"authUrl": "https://auth.openai.com/parity"}})
+    elif m == "model/list":
+        send({"id": i, "result": {"data": [{"model": "gpt-5", "displayName": "GPT-5", "isDefault": True}], "nextCursor": None}})
+    elif m == "config/read":
+        send({"id": i, "result": {"config": {}}})
+    elif m == "thread/start":
+        send({"id": i, "result": {"thread": {"id": "thread-1"}}})
+    elif m == "turn/start":
+        turns += 1
+        tid = "turn-" + str(turns)
+        thread_id = p.get("threadId", "thread-1")
+        text = (p.get("input") or [{}])[0].get("text", "")
+        send({"id": i, "result": {"turn": {"id": tid}}})
+        send({"method": "turn/started", "params": {"threadId": thread_id, "turn": {"id": tid}}})
+        send({"method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": tid, "itemId": "i1", "delta": "ctx:" + text}})
+        send({"method": "item/completed", "params": {"threadId": thread_id, "turnId": tid, "item": {"type": "agentMessage", "id": "i1", "text": "hello world"}}})
+        send({"method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": tid, "status": "completed", "error": None}}})
+'''
 
 def norm(value):
     if isinstance(value, dict):
@@ -34,13 +76,13 @@ def norm(value):
     return value
 
 class Backend:
-    def __init__(self, binary, root):
+    def __init__(self, binary, root, env=None):
         (root / "docs").mkdir(parents=True, exist_ok=True)
         (root / "cache").mkdir(parents=True, exist_ok=True)
         self.root = root
         self.proc = subprocess.Popen(
             [str(binary), "--documents-dir", str(root / "docs"), "--cache-dir", str(root / "cache")],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
         )
         self.next_id = 1
         self.ready = self.proc.stdout.readline().strip()
@@ -56,6 +98,26 @@ class Backend:
         obj = json.loads(line)
         assert obj.get("id") == i, obj
         return obj
+
+    def call_with_events(self, command, args=None, until_event=None):
+        i = self.next_id
+        self.next_id += 1
+        self.proc.stdin.write(json.dumps({"id": i, "command": command, "args": args or {}}) + "\n")
+        self.proc.stdin.flush()
+        events = []
+        response = None
+        while response is None or (until_event and not any(e.get("payload", {}).get("kind") == until_event for e in events)):
+            line = self.proc.stdout.readline()
+            if not line:
+                raise RuntimeError(f"{command}: backend closed: {self.proc.stderr.read()}")
+            obj = json.loads(line)
+            if obj.get("event") == "ai-event":
+                events.append(obj)
+            elif obj.get("id") == i:
+                response = obj
+            else:
+                events.append(obj)
+        return response, events
 
     def close(self):
         self.proc.stdin.close()
@@ -113,6 +175,28 @@ def run_flow(backend, base):
     out.append(backend.call("music_stream_url", {"url": "https://127.0.0.1/live.mp3"}))
     return out
 
+def run_ai_flow(backend, vault_id):
+    responses = []
+    event_groups = []
+    responses.append(backend.call_with_events("ai_connect")[0])
+    responses.append(backend.call_with_events("ai_status")[0])
+    responses.append(backend.call_with_events("ai_models")[0])
+    responses.append(backend.call_with_events("ai_login")[0])
+    chat = {"messages": [{"id": "old-1", "role": "user", "text": "previous context"}], "referenceTitles": {}, "draft": "", "model": "", "effort": "", "fast": False}
+    responses.append(backend.call("save_ai_chat", {"vaultId": vault_id, "providerId": "codex", "chat": chat}))
+    first_request = "11111111-1111-7111-8111-111111111111"
+    r, events = backend.call_with_events("ai_send", {"vaultId": vault_id, "requestId": first_request, "text": "primeira", "fast": False}, until_event="completed")
+    responses.append(r)
+    event_groups.append(events)
+    second_request = "22222222-2222-7222-8222-222222222222"
+    r, events = backend.call_with_events("ai_send", {"vaultId": vault_id, "requestId": second_request, "text": "segunda", "fast": False}, until_event="completed")
+    responses.append(r)
+    event_groups.append(events)
+    responses.append(backend.call_with_events("ai_cancel", {"vaultId": vault_id, "clear": False, "requestId": second_request})[0])
+    responses.append(backend.call_with_events("ai_disconnect")[0])
+    responses.append(backend.call_with_events("ai_status")[0])
+    return responses, event_groups
+
 def main():
     if not RUST.exists():
         sys.exit(f"missing Rust backend: {RUST}")
@@ -120,23 +204,51 @@ def main():
         sys.exit(f"missing Blood backend: {BLOOD}")
     base = Path(tempfile.mkdtemp(prefix="omega-parity-"))
     try:
-        rust = Backend(RUST, base / "rust")
-        blood = Backend(BLOOD, base / "blood")
+        fakebin = base / "bin"
+        fakebin.mkdir()
+        codex = fakebin / "codex"
+        codex.write_text(FAKE_CODEX)
+        codex.chmod(0o755)
+        env = dict(os.environ)
+        env["PATH"] = f"{fakebin}:{env.get('PATH', '')}"
+        rust = Backend(RUST, base / "rust", env=env)
+        blood = Backend(BLOOD, base / "blood", env=env)
         try:
             assert rust.ready == blood.ready == '{"ready":true}', (rust.ready, blood.ready)
             rr = run_flow(rust, base)
+            blood_vault = None
+            # Reuse the vault created by the base flow for AI parity.
+            vaults = rust.call("list_vaults")
+            rust_vault = vaults["result"]["vaults"][0]["id"] if vaults.get("result") else None
             br = run_flow(blood, base)
+            blood_vaults = blood.call("list_vaults")
+            blood_vault = blood_vaults["result"]["vaults"][0]["id"] if blood_vaults.get("result") else None
+            air, aie = run_ai_flow(rust, rust_vault)
+            aib, aieb = run_ai_flow(blood, blood_vault)
         finally:
             rust.close(); blood.close()
         mismatches = 0
+        if len(rr) != len(br) or len(air) != len(aib) or len(aie) != len(aieb):
+            mismatches += 1
+            print(f"COUNT MISMATCH: flows={len(rr)}/{len(br)} ai={len(air)}/{len(aib)} events={len(aie)}/{len(aieb)}")
         for i, (a, b) in enumerate(zip(rr, br)):
             na, nb = norm(a), norm(b)
             if na != nb:
                 mismatches += 1
                 print(f"MISMATCH #{i}\n  rust:  {json.dumps(na, ensure_ascii=False)}\n  blood: {json.dumps(nb, ensure_ascii=False)}")
+        for i, (a, b) in enumerate(zip(air, aib)):
+            na, nb = norm(a), norm(b)
+            if na != nb:
+                mismatches += 1
+                print(f"AI MISMATCH #{i}\n  rust:  {json.dumps(na, ensure_ascii=False)}\n  blood: {json.dumps(nb, ensure_ascii=False)}")
+        for i, (ea, eb) in enumerate(zip(aie, aieb)):
+            na, nb = norm(ea), norm(eb)
+            if na != nb:
+                mismatches += 1
+                print(f"AI EVENT MISMATCH #{i}\n  rust:  {json.dumps(na, ensure_ascii=False)}\n  blood: {json.dumps(nb, ensure_ascii=False)}")
         if mismatches:
             sys.exit(1)
-        print(f"parity ok: {len(rr)} command responses matched")
+        print(f"parity ok: {len(rr)} command responses + {len(air)} AI responses + {sum(len(x) for x in aie)} AI events matched")
     finally:
         shutil.rmtree(base, ignore_errors=True)
 

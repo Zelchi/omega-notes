@@ -303,7 +303,9 @@ pub fn ai_tool_definitions_json() -> str {
     let list_tool: str = "{\"type\":\"function\",\"name\":\"list_notes\",\"description\":\"List notes in the authorized vault, up to 100 per page. Each result says whether textual content is available; contentAvailable=false means the title is the only information and cannot support factual claims. An empty vault returns a message; paginate with offset only when nextOffset is non-null.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"offset\":${offset_schema}},\"required\":[],\"additionalProperties\":false}}"
     let search_tool: str = "{\"type\":\"function\",\"name\":\"search_notes\",\"description\":\"Search titles and text in the authorized vault, up to 20 per page. Results state whether the note has text; contentAvailable=false means the title match cannot support factual claims. Text matches include matchOffset only; read the note to inspect matching text. No matches include a message. Paginate only when nextOffset is non-null.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1000},\"offset\":${offset_schema}},\"required\":[\"query\"],\"additionalProperties\":false}}"
     let read_tool: str = "{\"type\":\"function\",\"name\":\"read_note\",\"description\":\"Read a note's text in the authorized vault. Empty notes and offsets outside the text return explicit errors, never an empty successful page. offset and limit count Unicode characters. Defaults to 16000 characters; paginate with nextOffset.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"noteId\":${note_id_schema},\"offset\":${offset_schema},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":16000}},\"required\":[\"noteId\"],\"additionalProperties\":false}}"
-    "[${list_tool},${search_tool},${read_tool}]"
+    let recent_tool: str = "{\"type\":\"function\",\"name\":\"get_recent_notes\",\"description\":\"List recently updated notes in the active vault, ordered by updatedAt newest first, with a stable ID tie-break. Returns only IDs, titles, clickable references, update times and contentAvailable; it never includes note text. Empty vaults return a message. Defaults to 20 notes per page, maximum 100; continue with offset only when nextOffset is non-null. unreadableNotes reports incomplete results.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"offset\":${offset_schema},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":100}},\"required\":[],\"additionalProperties\":false}}"
+    let read_many_tool: str = "{\"type\":\"function\",\"name\":\"read_notes\",\"description\":\"Read up to 8 distinct notes in one call. Returns per-note errors, including empty notes, without discarding successful reads. offset applies to each note; an empty note or out-of-range offset returns an error for that note. limit defaults to 4000 characters per note, maximum 4000. Continue truncated notes with read_note.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"noteIds\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"minItems\":1,\"maxItems\":8,\"uniqueItems\":true},\"offset\":${offset_schema},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":4000}},\"required\":[\"noteIds\"],\"additionalProperties\":false}}"
+    "[${list_tool},${search_tool},${recent_tool},${read_tool},${read_many_tool}]"
 }
 
 fn codex_spawn(app: omega_notes.app.runtime.AppContext) -> std.sys.PipeChild needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
@@ -421,6 +423,88 @@ pub fn run_note_tool(app: omega_notes.app.runtime.AppContext, vault_id: str, too
         let message: str = if total == 0 { if tool == "search_notes" { "No notes match this search." } else { "The vault contains no readable notes." } } else { "" }
         let joined: str = std.text.join(items, ",")
         let json_text: str = "{\"notes\":[${joined}],\"total\":${total},\"unreadableNotes\":0,\"nextOffset\":${next_json},\"message\":${if message.is_empty() { "null" } else { std.json.encode<str>(message) }}}"
+        return try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR".clone()) }
+    }
+    if tool == "get_recent_notes" {
+        let (paths, _) = try { omega_notes.notes.note_paths(directory.clone())? } catch {
+            omega_notes.notes.NoteError { .. } => return .Err("AI_INVALID_VAULT".clone()),
+        }
+        let notes: Vec<omega_notes.notes.StudyNote> = Vec.new()
+        for path in paths {
+            if omega_notes.notes.note_file_extension(path) != .Some("omega") { continue }
+            let note_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(path)?) } catch { omega_notes.notes.NoteError { .. } => .None }
+            match note_opt {
+                .Some(note) => notes.push(note),
+                .None => {},
+            }
+        }
+        notes.sort_by { a, b => if a.updated_at != b.updated_at { b.updated_at.cmp(a.updated_at) } else { a.id.cmp(b.id) } }
+        let total: u64 = notes.len()
+        let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
+        let limit: u64 = match field_value(args.clone(), "limit").as_u64() { .Some(v) => v, .None => 20 }
+        if offset > 0 && offset >= total { return .Err("AI_OFFSET_OUT_OF_RANGE".clone()) }
+        let items: Vec<str> = Vec.new()
+        let idx: u64 = 0
+        for note in notes {
+            if idx >= offset && items.len() < limit {
+                let content: str = omega_notes.notes.document_text(note.document.clone())
+                let ref_text: str = "[[${note.id}]]"
+                items.push("{\"id\":${std.json.encode<str>(note.id)},\"title\":${std.json.encode<str>(note.title)},\"reference\":${std.json.encode<str>(ref_text)},\"updatedAt\":${note.updated_at},\"contentAvailable\":${!content.trim().is_empty()}}")
+            }
+            idx += 1
+        }
+        let end: u64 = offset + items.len()
+        let next_json: str = if end < total { "${end}" } else { "null" }
+        let message: str = if total == 0 { "The vault contains no readable notes." } else { "" }
+        let joined: str = std.text.join(items, ",")
+        let json_text: str = "{\"notes\":[${joined}],\"total\":${total},\"offset\":${offset},\"limit\":${limit},\"nextOffset\":${next_json},\"unreadableNotes\":0,\"message\":${if message.is_empty() { "null" } else { std.json.encode<str>(message) }}}"
+        return try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR".clone()) }
+    }
+    if tool == "read_notes" {
+        let ids_val: std.json.Value = field_value(args.clone(), "noteIds")
+        let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
+        let limit: u64 = match field_value(args.clone(), "limit").as_u64() { .Some(v) => v, .None => 4000 }
+        let notes_out: Vec<str> = Vec.new()
+        let errors_out: Vec<str> = Vec.new()
+        match ids_val {
+            std.json.Value.List { items } => {
+                let idx: u64 = 0
+                let count: u64 = items.len()
+                while idx < count {
+                    let id_val: std.json.Value = items.get(idx)
+                    idx += 1
+                    let id: str = match id_val.as_str() {
+                        .Some(v) => v,
+                        .None => "",
+                    }
+                    let id_json: str = std.json.encode<str>(id.clone())
+                    if id.is_empty() {
+                        errors_out.push("{\"id\":${id_json},\"error\":\"AI_NOTE_NOT_FOUND\"}")
+                        continue
+                    }
+                    let path: str = omega_notes.notes.note_path(directory.clone(), id.clone())
+                    let note_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(path)?) } catch { omega_notes.notes.NoteError { .. } => .None }
+                    if note_opt is .None {
+                        errors_out.push("{\"id\":${id_json},\"error\":\"AI_NOTE_NOT_FOUND\"}")
+                        continue
+                    }
+                    let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
+                    let content: str = omega_notes.notes.document_text(note.document.clone())
+                    let out_opt: Option<str> = tool_excerpt_json(content.clone(), offset, limit, note.id.clone(), note.title.clone(), "[[${note.id}]]", note.updated_at)
+                    match out_opt {
+                        .Some(out) => notes_out.push(out),
+                        .None => {
+                            let err: str = if content.trim().is_empty() { "AI_CONTENT_EMPTY".clone() } else { "AI_OFFSET_OUT_OF_RANGE".clone() };
+                            errors_out.push("{\"id\":${id_json},\"error\":${std.json.encode<str>(err)}}")
+                        },
+                    }
+                }
+            },
+            _ => return .Err("AI_INVALID_ARGUMENTS".clone()),
+        }
+        let notes_joined: str = std.text.join(notes_out, ",")
+        let errors_joined: str = std.text.join(errors_out, ",")
+        let json_text: str = "{\"notes\":[${notes_joined}],\"errors\":[${errors_joined}]}"
         return try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR".clone()) }
     }
     if tool == "read_note" {
