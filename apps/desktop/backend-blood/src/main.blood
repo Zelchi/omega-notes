@@ -174,6 +174,29 @@ priv fn process_line(
         write_result(request.id, std.json.Value.Null) catch { std.sys.IoError { .. } => {} }
         return
     }
+    if request.command == "read_studies" {
+        let vault_res = arg_str_result(request.args.clone(), "vaultId")
+        let vault_id: str = match vault_res { .Ok(v) => v, .Err(message) => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return } }
+        let channel_opt: Option<str> = channel_id(request.args.clone(), "onItem")
+        let channel: str = match channel_opt {
+            .Some(id) => if valid_uuid_text(id.clone()) { id } else { write_error(request.id, "Invalid channel onItem") catch { std.sys.IoError { .. } => {} }; return },
+            .None => { write_error(request.id, "Invalid channel onItem") catch { std.sys.IoError { .. } => {} }; return },
+        }
+        let events_res = omega_notes.ai.read_studies_events(app.clone(), vault_id)
+        match events_res {
+            .Err(error) => { write_error(request.id, error.message) catch { std.sys.IoError { .. } => {} }; return },
+            .Ok(pair) => {
+                let events: Vec<str> = pair.0
+                let total: u64 = pair.1
+                for event_payload in events {
+                    write_channel_line(channel.clone(), event_payload) catch { std.sys.IoError { .. } => {} }
+                }
+                write_channel_line(channel, "{\"kind\":\"complete\",\"total\":${total}}") catch { std.sys.IoError { .. } => {} }
+                write_result(request.id, std.json.Value.Null) catch { std.sys.IoError { .. } => {} }
+                return
+            },
+        }
+    }
     if request.command == "complete_ai_link_request" {
         std.sync.Shared.with_mutex(ai_link_answers, { mut queue => queue.push(trimmed.clone()) })
         write_result(request.id, std.json.Value.Null) catch { std.sys.IoError { .. } => {} }

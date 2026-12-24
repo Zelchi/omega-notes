@@ -41,12 +41,14 @@ blood build -o ./omega-notes-backend
 
 `scripts/parity.py` executa o binário Rust (`apps/desktop/backend/target/debug/omega-notes-backend`)
 e o binário Blood lado a lado, com diretórios temporários separados, comparando as
-respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 39 comandos + 3 eventos de canal + fluxo AI/eventos: vaults, notas
+respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 45 comandos + 5 eventos de canal + fluxo AI/eventos: vaults, notas
 (texto/canvas), save/conflito, rename, delete/restore, erros, kanban/pomodoro,
 importação de áudio, URL de streaming, ciclo completo de PDF/highlights, e fluxo
 AI Codex com fake app-server (connect/status/models/login/send com histórico/cancel/
-disconnect + eventos `ai-event`) e `stream_note_summaries` via canal (`onItem`
-com eventos `item`/`complete`).
+disconnect + eventos `ai-event`), `stream_note_summaries` via canal (`onItem`
+com eventos `item`/`complete`) e fluxo de estudos: `save_study`, `read_study`,
+`save_study_progress`, `delete_study` e `read_studies` via canal (`onItem` com
+eventos `item`/`invalidItem`/`complete`).
 
 ```sh
 PATH="$HOME/.cargo/bin:$PATH" cargo build --locked --manifest-path ../backend/Cargo.toml
@@ -82,9 +84,8 @@ python3 scripts/parity.py
   models/login, histórico no turn/start, tool calls incluindo aprovação de
   `link_note_mentions` e `read_study_context`, steer, cancel/interrupt, eventos)
   e pela paridade Rust vs Blood de AI/eventos em `scripts/parity.py`. Ainda faltam
-  MCP servidor ativo (o Rust também desabilita MCP configurado), persistência de
-  progresso de estudo (`save_study_progress` ainda é stub) e outros fluxos
-  secundários do core.
+  MCP servidor ativo (o Rust também desabilita MCP configurado) e alguns fluxos
+  secundários do core (validação completa de `save_study` e comandos administrativos).
 - Journal persistente de rename (`.rename-in-progress` + `manifest.json`) foi
   portado com rollback/recover/commit.
 - Observer incremental de mudanças externas portado (snapshot por observer, TTL,

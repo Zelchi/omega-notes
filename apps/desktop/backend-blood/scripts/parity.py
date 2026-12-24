@@ -191,6 +191,17 @@ def run_flow(backend, base):
     out.append(backend.call("validate_study_context", {"vaultId": vault_id, "requestId": study_request}))
     out.append(backend.call("release_study_context", {"requestId": study_request}))
     out.append(backend.call("validate_study_context", {"vaultId": vault_id, "requestId": study_request}))
+    deck_id = "44444444-4444-7444-8444-444444444444"
+    deck = {"id": deck_id, "kind": "flashcards", "title": "Deck parity", "createdAt": 1700000000000, "sourceNoteId": study_id, "items": [{"question": "Pergunta?", "answer": "Resposta", "options": [], "correctIndex": None, "explanation": "", "sources": [study_id]}]}
+    out.append(backend.call("save_study", {"vaultId": vault_id, "study": deck}))
+    out.append(backend.call("read_study", {"vaultId": vault_id, "studyId": deck_id, "kind": "flashcards"}))
+    progress = {"items": [{"itemIndex": 0, "attempts": 1, "correct": 1, "timeouts": 0, "lastOutcome": "correct", "lastReviewedAt": 1700000000000, "dueAt": 1700086400000, "intervalDays": 1, "streak": 1}]}
+    out.append(backend.call("save_study_progress", {"vaultId": vault_id, "studyId": deck_id, "kind": "flashcards", "progress": progress}))
+    out.append(backend.call("read_study", {"vaultId": vault_id, "studyId": deck_id, "kind": "flashcards"}))
+    studies_resp, studies_events = backend.call_with_events("read_studies", {"vaultId": vault_id, "onItem": {"__omegaChannel": "018f4f1a-7b2c-7abc-8def-0123456789ab"}})
+    out.append(studies_resp)
+    stream_events.extend(studies_events)
+    out.append(backend.call("delete_study", {"vaultId": vault_id, "studyId": deck_id, "kind": "flashcards"}))
     return out, stream_events
 
 def run_ai_flow(backend, vault_id):

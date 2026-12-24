@@ -2905,6 +2905,314 @@ pub fn read_study_context_tool(
     try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR".clone()) }
 }
 
+
+priv struct StudyFileEntry {
+    id: str
+    kind: str
+    path: str
+}
+
+priv fn study_outcome_valid(value: str) -> bool {
+    value == "correct" || value == "wrong" || value == "timeout" || value == "skipped"
+}
+
+priv fn study_kind_valid(kind: str) -> bool {
+    kind == "flashcards" || kind == "quiz" || kind == "written" || kind == "cloze" || kind == "correction"
+}
+
+priv fn study_progress_valid(progress: std.json.Value, deck: std.json.Value) -> bool {
+    let items_val: std.json.Value = field_value(deck.clone(), "items")
+    let deck_items: Vec<std.json.Value> = match items_val {
+        std.json.Value.List { items } => {
+            let out: Vec<std.json.Value> = Vec.new()
+            let i: u64 = 0u64
+            while i < items.len() { out.push(items.get(i).clone()); i += 1u64 }
+            out
+        },
+        _ => return false,
+    };
+    let item_count: u64 = deck_items.len()
+    let kind: str = field_str(deck.clone(), "kind")
+    let progress_items_val: std.json.Value = field_value(progress.clone(), "items")
+    let progress_items: Vec<std.json.Value> = match progress_items_val {
+        std.json.Value.List { items } => {
+            let out: Vec<std.json.Value> = Vec.new()
+            let i: u64 = 0u64
+            while i < items.len() { out.push(items.get(i).clone()); i += 1u64 }
+            out
+        },
+        _ => return false,
+    };
+    if progress_items.len() > item_count { return false }
+    let seen: Set<u64> = Set.new<u64>()
+    for item in progress_items.clone() {
+        let idx_opt: Option<u64> = field_value(item.clone(), "itemIndex").as_u64()
+        let attempts_opt: Option<u64> = field_value(item.clone(), "attempts").as_u64()
+        let correct_opt: Option<u64> = field_value(item.clone(), "correct").as_u64()
+        let timeouts_opt: Option<u64> = field_value(item.clone(), "timeouts").as_u64()
+        let last_outcome_opt: Option<str> = field_value(item.clone(), "lastOutcome").as_str()
+        let reviewed_opt: Option<u64> = field_value(item.clone(), "lastReviewedAt").as_u64()
+        let due_opt: Option<u64> = field_value(item.clone(), "dueAt").as_u64()
+        let interval_opt: Option<u64> = field_value(item.clone(), "intervalDays").as_u64()
+        let streak_opt: Option<u64> = field_value(item.clone(), "streak").as_u64()
+        if idx_opt is .None || attempts_opt is .None || correct_opt is .None || timeouts_opt is .None
+            || last_outcome_opt is .None || reviewed_opt is .None || due_opt is .None || interval_opt is .None || streak_opt is .None {
+            return false
+        }
+        let idx: u64 = idx_opt ?? 0u64
+        let attempts: u64 = attempts_opt ?? 0u64
+        let correct: u64 = correct_opt ?? 0u64
+        let timeouts: u64 = timeouts_opt ?? 0u64
+        let outcome: str = last_outcome_opt ?? ""
+        let reviewed: u64 = reviewed_opt ?? 0u64
+        let due: u64 = due_opt ?? 0u64
+        let interval: u64 = interval_opt ?? 0u64
+        let streak: u64 = streak_opt ?? 0u64
+        if idx >= item_count || seen.contains(idx) || attempts == 0u64 || attempts > 1_000_000u64
+            || correct > attempts || timeouts > attempts || correct + timeouts > attempts
+            || !study_outcome_valid(outcome.clone()) || streak > attempts || interval > 180u64
+            || due < reviewed || due > 9_007_199_254_740_991u64 || reviewed > 9_007_199_254_740_991u64 {
+            return false
+        }
+        seen.insert(idx)
+        let rating_val: std.json.Value = field_value(item.clone(), "lastRating")
+        if !rating_val.is_null() {
+            let rating_ok: bool = match rating_val.as_str() {
+                .Some(r) => r == "easy" || r == "medium" || r == "hard",
+                .None => false,
+            }
+            if !rating_ok || kind != "flashcards" || outcome == "timeout" || outcome == "skipped" { return false }
+        }
+    }
+    let responses_val: std.json.Value = field_value(progress.clone(), "responses")
+    if !responses_val.is_null() {
+        if kind != "written" && kind != "cloze" { return false }
+        match responses_val {
+            std.json.Value.List { items } => {
+                if items.len() > item_count { return false }
+                let seen_entries: Set<u64> = Set.new<u64>()
+                let ri: u64 = 0u64
+                while ri < items.len() {
+                    let entry: std.json.Value = items.get(ri)
+                    ri += 1u64
+                    let eidx_opt: Option<u64> = field_value(entry.clone(), "itemIndex").as_u64()
+                    let answer: str = field_str(entry.clone(), "answer")
+                    let outcome_opt: Option<str> = field_value(entry.clone(), "outcome").as_str()
+                    let reviewed_opt: Option<u64> = field_value(entry.clone(), "reviewedAt").as_u64()
+                    if eidx_opt is .None || outcome_opt is .None || reviewed_opt is .None { return false }
+                    let eidx: u64 = eidx_opt ?? 0u64
+                    let outcome: str = outcome_opt ?? ""
+                    let reviewed: u64 = reviewed_opt ?? 0u64
+                    if eidx >= item_count || seen_entries.contains(eidx) || ai_char_count(answer) > 4000u64
+                        || reviewed > 9_007_199_254_740_991u64 || !study_outcome_valid(outcome.clone()) {
+                        return false
+                    }
+                    let mut_match: bool = false
+                    for pitem in progress_items.clone() {
+                        let pidx: Option<u64> = field_value(pitem.clone(), "itemIndex").as_u64()
+                        let pout: str = field_str(pitem, "lastOutcome")
+                        if pidx == .Some(eidx) && pout == outcome { mut_match = true }
+                    }
+                    if !mut_match { return false }
+                    seen_entries.insert(eidx)
+                }
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
+priv fn study_deck_valid(deck: std.json.Value) -> bool {
+    if !deck.is_object() { return false }
+    let id: str = field_str(deck.clone(), "id")
+    let kind: str = field_str(deck.clone(), "kind")
+    let title: str = field_str(deck.clone(), "title")
+    if !canonical_uuid(id) || !study_kind_valid(kind.clone()) || title.trim().is_empty() || ai_char_count(title) > 200u64 {
+        return false
+    }
+    let created_opt: Option<u64> = field_value(deck.clone(), "createdAt").as_u64()
+    if created_opt is .None || (created_opt ?? 0u64) > 8_640_000_000_000_000u64 { return false }
+    let source_val: std.json.Value = field_value(deck.clone(), "sourceNoteId")
+    if !source_val.is_null() {
+        match source_val.as_str() {
+            .Some(sid) => if !canonical_uuid(sid) { return false },
+            .None => return false,
+        }
+    }
+    let items_val: std.json.Value = field_value(deck.clone(), "items")
+    let items_list: Vec<std.json.Value> = match items_val {
+        std.json.Value.List { items } => {
+            let out: Vec<std.json.Value> = Vec.new()
+            let i: u64 = 0u64
+            while i < items.len() { out.push(items.get(i).clone()); i += 1u64 }
+            out
+        },
+        _ => return false,
+    };
+    if items_list.len() != 1u64 { return false }
+    let item: std.json.Value = items_list[0].clone()
+    let question: str = field_str(item.clone(), "question")
+    if question.trim().is_empty() || ai_char_count(question) > 2000u64 { return false }
+    let sources_val: std.json.Value = field_value(item.clone(), "sources")
+    match sources_val {
+        std.json.Value.List { items: srcs } => {
+            if srcs.len() == 0u64 || srcs.len() > 16u64 { return false }
+            let si: u64 = 0u64
+            while si < srcs.len() {
+                match srcs.get(si).as_str() { .Some(sid) => if !canonical_uuid(sid) { return false }, .None => return false }
+                si += 1u64
+            }
+        },
+        _ => return false,
+    }
+    let answer: str = field_str(item.clone(), "answer")
+    let options_val: std.json.Value = field_value(item.clone(), "options")
+    let explanation: str = field_str(item.clone(), "explanation")
+    if kind == "quiz" {
+        match options_val {
+            std.json.Value.List { items: opts } => {
+                if opts.len() != 4u64 { return false }
+                let oi: u64 = 0u64
+                while oi < opts.len() {
+                    match opts.get(oi).as_str() { .Some(opt) => if opt.trim().is_empty() || ai_char_count(opt) > 1000u64 { return false }, .None => return false }
+                    oi += 1u64
+                }
+            },
+            _ => return false,
+        }
+        match field_value(item.clone(), "correctIndex").as_u64() { .Some(ci) => if ci >= 4u64 { return false }, .None => return false }
+        if explanation.trim().is_empty() || ai_char_count(explanation) > 4000u64 { return false }
+    } else {
+        if answer.trim().is_empty() || ai_char_count(answer) > 8000u64 { return false }
+    }
+    let progress_val: std.json.Value = field_value(deck.clone(), "progress")
+    if !progress_val.is_null() {
+        if !study_progress_valid(progress_val, deck) { return false }
+    }
+    true
+}
+
+priv fn study_deck_with_progress(deck: std.json.Value, progress_json: str) -> str {
+    match deck {
+        std.json.Value.Object { keys, values } => {
+            let parts: Vec<str> = Vec.new()
+            let count: u64 = keys.len()
+            let wrote: bool = false
+            let i: u64 = 0u64
+            while i < count {
+                let key: str = keys.get(i)
+                if key == "progress" {
+                    parts.push("\"progress\":${progress_json}")
+                    wrote = true
+                } else {
+                    let val: std.json.Value = values.get(i)
+                    parts.push("${std.json.encode<str>(key)}:${std.json.Value.encode(val)}")
+                }
+                i += 1u64
+            }
+            if !wrote { parts.push("\"progress\":${progress_json}") }
+            "{${std.text.join(parts, ",")}}"
+        },
+        _ => "{}".clone(),
+    }
+}
+
+pub fn read_studies_events(app: omega_notes.app.runtime.AppContext, vault_id: str) -> Result<(Vec<str>, u64), omega_notes.app.runtime.RuntimeError> needs { std.sys.Fs } {
+    let ia_opt: Option<str> = try { .Some(data_directory(app.clone(), vault_id.clone())?) } catch {
+        omega_notes.app.runtime.RuntimeError { message } => return .Err(omega_notes.app.runtime.error(message)),
+    }
+    let ia: str = ia_opt ?? ""
+    let base: str = std.path.join(ia, "studies")
+    let events: Vec<str> = Vec.new()
+    if !omega_notes.storage.is_safe_directory(base.clone()) {
+        return .Ok((events, 0u64))
+    }
+    let kinds: [str; 5] = ["flashcards", "quiz", "written", "cloze", "correction"]
+    let entries: Vec<StudyFileEntry> = Vec.new()
+    let mut_entries_ok: bool = true
+    for kind in kinds {
+        let parent: str = std.path.join(base.clone(), kind)
+        if !omega_notes.storage.is_safe_directory(parent.clone()) { continue }
+        let listed: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(parent.clone())? } catch { std.sys.IoError { .. } => return .Err(omega_notes.app.runtime.error("STUDY_STORAGE_FAILED")) }
+        for entry in listed {
+            let path: str = std.path.join(parent.clone(), entry.name.clone())
+            if omega_notes.notes.note_file_extension(path.clone()) != .Some("json") { continue }
+            if !omega_notes.storage.is_safe_regular_file(path.clone()) { return .Err(omega_notes.app.runtime.error("STUDY_STORAGE_FAILED")) }
+            let id: str = omega_notes.notes.note_file_stem(path.clone()) ?? ""
+            if !canonical_uuid(id.clone()) { return .Err(omega_notes.app.runtime.error("STUDY_STORAGE_FAILED")) }
+            entries.push(StudyFileEntry { id, kind: kind.clone(), path })
+        }
+    }
+    entries.sort_by { a, b => a.id.cmp(b.id) }
+    let total: u64 = entries.len()
+    for entry in entries {
+        let text_opt: Option<str> = try { .Some(std.sys.Fs.read_text(entry.path.clone())?) } catch {
+            std.sys.IoError { .. } => .None,
+            std.Malformed { .. } => .None,
+        }
+        let deck_opt: Option<std.json.Value> = match text_opt {
+            .Some(text) => try { .Some(std.json.Value.parse(text)?) } catch { std.json.Bad { .. } => .None },
+            .None => .None,
+        }
+        let valid: bool = false
+        let deck: std.json.Value = std.json.Value.Null
+        match deck_opt {
+            .Some(value) => {
+                if field_str(value.clone(), "id") == entry.id && field_str(value.clone(), "kind") == entry.kind && study_deck_valid(value.clone()) {
+                    valid = true
+                    deck = value
+                }
+            },
+            .None => {},
+        }
+        if !valid {
+            events.push("{\"kind\":\"invalidItem\",\"id\":${std.json.encode<str>(entry.id)},\"studyKind\":${std.json.encode<str>(entry.kind)}}")
+            continue
+        }
+        let title: str = field_str(deck.clone(), "title")
+        let created: u64 = match field_value(deck.clone(), "createdAt").as_u64() { .Some(v) => v, .None => 0u64 }
+        let source_val: std.json.Value = field_value(deck.clone(), "sourceNoteId")
+        let source_json: str = std.json.Value.encode(source_val)
+        let items_len: u64 = match field_value(deck.clone(), "items") {
+            std.json.Value.List { items } => items.len(),
+            _ => 0u64,
+        }
+        let progress_val: std.json.Value = field_value(deck.clone(), "progress")
+        let progress_json: str = "null".clone()
+        let has_report: bool = false
+        let mut_progress_json: str = "null".clone()
+        let mut_has_report: bool = false
+        match progress_val {
+            std.json.Value.Object { keys, values } => {
+                let parts: Vec<str> = Vec.new()
+                let count: u64 = keys.len()
+                let pi: u64 = 0u64
+                while pi < count {
+                    let key: str = keys.get(pi)
+                    let val: std.json.Value = values.get(pi)
+                    pi += 1u64
+                    if key == "responses" {
+                        match val.clone() {
+                            std.json.Value.List { items } => if items.len() > 0u64 { mut_has_report = true },
+                            _ => {},
+                        }
+                        continue
+                    }
+                    parts.push("${std.json.encode<str>(key)}:${std.json.Value.encode(val)}")
+                }
+                mut_progress_json = "{${std.text.join(parts, ",")}}"
+            },
+            _ => {},
+        }
+        let _ = progress_json
+        let _ = has_report
+        let summary: str = "{\"id\":${std.json.encode<str>(entry.id)},\"kind\":${std.json.encode<str>(entry.kind)},\"title\":${std.json.encode<str>(title)},\"createdAt\":${created},\"sourceNoteId\":${source_json},\"itemCount\":${items_len},\"progress\":${mut_progress_json},\"hasReport\":${mut_has_report}}"
+        events.push("{\"kind\":\"item\",\"item\":${summary}}")
+    }
+    .Ok((events, total))
+}
+
 pub fn read_studies(app: omega_notes.app.runtime.AppContext, vault_id: str) -> Vec<std.json.Value> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     let ia: str = data_directory(app, vault_id)?
     let base: str = std.path.join(ia, "studies")
@@ -2958,7 +3266,22 @@ pub fn delete_study(app: omega_notes.app.runtime.AppContext, vault_id: str, stud
     }
 }
 
-pub fn save_study_progress(app: omega_notes.app.runtime.AppContext, vault_id: str, study_id: str, kind: str, _progress: std.json.Value) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
-    let _path: str = study_path(app, vault_id, kind, study_id, false)?
+pub fn save_study_progress(app: omega_notes.app.runtime.AppContext, vault_id: str, study_id: str, kind: str, progress: std.json.Value) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let path: str = study_path(app, vault_id, kind, study_id, false)?
+    if !omega_notes.storage.is_safe_regular_file(path.clone()) { fail aerr("STUDY_STORAGE_FAILED") }
+    let text: str = try { std.sys.Fs.read_text(path.clone())? } catch {
+        std.sys.IoError { .. } => fail aerr("STUDY_STORAGE_FAILED"),
+        std.Malformed { .. } => fail aerr("STUDY_STORAGE_FAILED"),
+    }
+    let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(text)?) } catch { std.json.Bad { .. } => .None }
+    if parsed is .None { fail aerr("STUDY_STORAGE_FAILED") }
+    let deck: std.json.Value = parsed ?? std.json.Value.Null
+    if !study_deck_valid(deck.clone()) { fail aerr("STUDY_STORAGE_FAILED") }
+    if !study_progress_valid(progress.clone(), deck.clone()) { fail aerr("STUDY_STORAGE_FAILED") }
+    let progress_json: str = std.json.Value.encode(progress)
+    let updated: str = study_deck_with_progress(deck, progress_json)
+    let pretty: str = try { std.json.format_pretty(updated)? } catch { std.json.Bad { .. } => fail aerr("STUDY_STORAGE_FAILED") }
+    if pretty.len() > 4_000_000u64 { fail aerr("STUDY_STORAGE_FAILED") }
+    try { omega_notes.storage.atomic_write(path, std.bytes.of_str(pretty))? } catch { omega_notes.storage.StorageError { .. } => fail aerr("STUDY_STORAGE_FAILED") }
 }
 

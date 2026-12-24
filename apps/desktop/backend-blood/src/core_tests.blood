@@ -711,3 +711,31 @@ test "ai study context prepare validate read and release lifecycle" {
         assert missing_code == "AI_STUDY_CONTEXT_UNAVAILABLE"
     }
 }
+
+test "studies streaming events and progress save validate and round trip" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-ai-studies")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let study_id: str = std.Uuid.v7()?.text()
+        let source_id: str = std.Uuid.v7()?.text()
+        let deck: std.json.Value = std.json.Value.parse("{\"id\":\"${study_id}\",\"kind\":\"flashcards\",\"title\":\"Deck\",\"createdAt\":1700000000000,\"sourceNoteId\":\"${source_id}\",\"items\":[{\"question\":\"Pergunta?\",\"answer\":\"Resposta\",\"options\":[],\"correctIndex\":null,\"explanation\":\"\",\"sources\":[\"${source_id}\"]}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        omega_notes.ai.save_study(app, vault_id.clone(), deck)?
+        let progress: std.json.Value = std.json.Value.parse("{\"items\":[{\"itemIndex\":0,\"attempts\":1,\"correct\":1,\"timeouts\":0,\"lastOutcome\":\"correct\",\"lastReviewedAt\":1700000000000,\"dueAt\":1700086400000,\"intervalDays\":1,\"streak\":1}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        omega_notes.ai.save_study_progress(app, vault_id.clone(), study_id.clone(), "flashcards".clone(), progress)?
+        let read: std.json.Value = omega_notes.ai.read_study(app, vault_id.clone(), study_id.clone(), "flashcards".clone())?
+        let read_text: str = std.json.Value.encode(read)
+        assert read_text.contains("\"attempts\":1") && read_text.contains("\"intervalDays\":1")
+        let (events, total) = omega_notes.ai.read_studies_events(app, vault_id.clone())?
+        assert total == 1u64
+        let joined: str = std.text.join(events, ",")
+        assert joined.contains("\"kind\":\"item\"") && joined.contains("\"hasReport\":false") && joined.contains("\"attempts\":1")
+        let invalid_progress: std.json.Value = std.json.Value.parse("{\"items\":[{\"itemIndex\":0,\"attempts\":0,\"correct\":0,\"timeouts\":0,\"lastOutcome\":\"correct\",\"lastReviewedAt\":1700000000000,\"dueAt\":1700086400000,\"intervalDays\":1,\"streak\":0}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let invalid_code: str = try { omega_notes.ai.save_study_progress(app, vault_id, study_id, "flashcards".clone(), invalid_progress)?; "".clone() } catch { omega_notes.app.runtime.RuntimeError { message } => message }
+        assert invalid_code == "STUDY_STORAGE_FAILED"
+    }
+}
