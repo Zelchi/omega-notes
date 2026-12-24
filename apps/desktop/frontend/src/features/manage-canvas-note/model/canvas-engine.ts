@@ -342,7 +342,7 @@ export class CanvasEngine {
 	private previewMediaId: string | null = null;
 	private previewBaseElements: CanvasElement[] | null = null;
 	private previewAttachedIds = new Set<string>();
-	private resizeFrame: number | null = null;
+	private resizePoll: ReturnType<typeof setInterval> | null = null;
 	private editingTextId: string | null = null;
 	private isErasing = false;
 	private eraseLastPointer: CanvasPoint | null = null;
@@ -499,7 +499,15 @@ export class CanvasEngine {
 		if (this.container.parentElement) this.resizeObserver.observe(this.container.parentElement);
 		window.addEventListener("resize", this.onWindowResize);
 		window.visualViewport?.addEventListener("resize", this.onWindowResize);
+		document.addEventListener("visibilitychange", this.onDocumentVisibilityChange);
 		this.scheduleResize();
+		// Electron/Windows can miss a ResizeObserver delivery after maximize/restore;
+		// a light check with no redraw when unchanged keeps the stage in sync.
+		this.resizePoll = setInterval(() => {
+			if (this.destroyed || !this.active) return;
+			if (document.visibilityState === "hidden") return;
+			this.handleResize();
+		}, 500);
 		this.updateCursor();
 		this.emitHistoryStatus();
 	}
@@ -1333,12 +1341,13 @@ export class CanvasEngine {
 			this.callbacks.onMarqueeChange?.(false);
 		}
 		this.resizeObserver.disconnect();
-		if (this.resizeFrame !== null) {
-			cancelAnimationFrame(this.resizeFrame);
-			this.resizeFrame = null;
+		if (this.resizePoll !== null) {
+			clearInterval(this.resizePoll);
+			this.resizePoll = null;
 		}
 		window.removeEventListener("resize", this.onWindowResize);
 		window.visualViewport?.removeEventListener("resize", this.onWindowResize);
+		document.removeEventListener("visibilitychange", this.onDocumentVisibilityChange);
 		window.removeEventListener("keydown", this.onKeyDown);
 		window.removeEventListener("keyup", this.onKeyUp);
 		window.removeEventListener("blur", this.onWindowBlur);
@@ -1374,21 +1383,24 @@ export class CanvasEngine {
 		this.scheduleResize();
 	};
 
+	private onDocumentVisibilityChange = (): void => {
+		if (document.visibilityState === "visible") this.scheduleResize();
+	};
+
 	private scheduleResize(): void {
-		if (this.destroyed || this.resizeFrame !== null) return;
-		this.resizeFrame = requestAnimationFrame(() => {
-			this.resizeFrame = null;
-			this.handleResize();
-		});
+		if (this.destroyed) return;
+		this.handleResize();
 	}
 
 	private handleResize(): void {
 		if (this.destroyed) return;
 		const width = Math.max(1, Math.round(this.container.clientWidth));
 		const height = Math.max(1, Math.round(this.container.clientHeight));
-		if (width !== this.stage.width() || height !== this.stage.height()) {
+		const changed = width !== this.stage.width() || height !== this.stage.height();
+		if (changed) {
 			this.stage.size({ width, height });
 		}
+		if (!changed) return;
 		this.gridLayer.batchDraw();
 		this.sceneLayer.batchDraw();
 		this.overlayLayer.batchDraw();
@@ -2487,6 +2499,7 @@ export class CanvasEngine {
 
 		this.stage.on("wheel", (event) => {
 			event.evt.preventDefault();
+			this.handleResize();
 			const pointer = this.stage.getPointerPosition();
 			if (!pointer || event.evt.deltaY === 0) return;
 			const direction = event.evt.deltaY > 0 ? -1 : 1;
@@ -2494,6 +2507,7 @@ export class CanvasEngine {
 		});
 
 		this.stage.on("mousedown touchstart", (event) => {
+			this.handleResize();
 			const pointer = this.stage.getPointerPosition();
 			if (!pointer) return;
 

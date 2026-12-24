@@ -526,12 +526,21 @@ test('arrow endpoints bind to shape edges and follow moved shapes', async () => 
 });
 
 test('canvas stage resizes and redraws all layers after window or container size changes', async () => {
-	const engine = await source('../src/features/manage-canvas-note/model/canvas-engine.ts');
+	const [engine, style] = await Promise.all([
+		source('../src/features/manage-canvas-note/model/canvas-engine.ts'),
+		source('../src/features/manage-canvas-note/ui/canvas-note-editor/style.css.ts'),
+	]);
 	assert.match(engine, /window\.addEventListener\("resize", this\.onWindowResize\)/);
 	assert.match(engine, /window\.visualViewport\?\.addEventListener\("resize", this\.onWindowResize\)/);
 	assert.match(engine, /this\.resizeObserver\.observe\(this\.container\.parentElement\)/);
 	assert.match(engine, /this\.stage\.size\(\{ width, height \}\);/);
 	assert.match(engine, /this\.gridLayer\.batchDraw\(\);\s*this\.sceneLayer\.batchDraw\(\);\s*this\.overlayLayer\.batchDraw\(\);/);
+	assert.match(engine, /this\.resizePoll = setInterval\(\(\) => \{[\s\S]*?this\.handleResize\(\);[\s\S]*?\}, 500\);/);
+	assert.match(engine, /private onDocumentVisibilityChange = \(\): void => \{[\s\S]*?this\.scheduleResize\(\);/);
+	assert.match(engine, /private scheduleResize\(\): void \{\s*if \(this\.destroyed\) return;\s*this\.handleResize\(\);/);
+	assert.match(engine, /const changed = width !== this\.stage\.width\(\) \|\| height !== this\.stage\.height\(\);/);
+	assert.match(engine, /this\.handleResize\(\);\s*const pointer = this\.stage\.getPointerPosition\(\);/);
+	assert.match(style, /height: "100%",[\s\S]*?stageWrap: style\(\{[\s\S]*?height: "100%",/);
 });
 
 test('the arrow tool can select, drag, resize, and curve existing arrows', async () => {
