@@ -2373,13 +2373,60 @@ pub fn ai_cli_models(
     json_value("[${std.text.join(items, ",")}]")
 }
 
+priv fn shell_quote(value: str) -> str {
+    let out: str = "'"
+    for ch in value.chars() {
+        if ch == '\'' {
+            out.push("'\\''")
+        } else {
+            out.push_char(ch)
+        }
+    }
+    out.push("'")
+    out
+}
+
 pub fn ai_cli_login(
     app: omega_notes.app.runtime.AppContext,
     provider: str,
-) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
-    let _ = app
-    if cli_program(provider) is .None {
-        fail aerr("AI_INVALID_PROVIDER")
+) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { omega_notes.app.runtime.RuntimeError } {
+    let program: str = match cli_program(provider.clone()) { .Some(p) => p, .None => fail aerr("AI_INVALID_PROVIDER") }
+    if app.ai.cli_connections.lookup(provider.clone()) is .None {
+        fail aerr("AI_DISCONNECTED")
+    }
+    let binary_opt: Option<str> = std.sys.which(program.clone(), .AllowScripts)
+    if binary_opt is .None {
+        fail aerr("AI_START_FAILED")
+    }
+    let binary: str = binary_opt ?? program
+    let terminals: [str; 5] = ["x-terminal-emulator", "gnome-terminal", "konsole", "kitty", "alacritty"]
+    let separators: [str; 5] = ["-e", "--", "-e", "--", "-e"]
+    let ti: u64 = 0u64
+    while ti < 5u64 {
+        let terminal: str = terminals[ti].clone()
+        let terminal_path_opt: Option<str> = std.sys.which(terminal.clone(), .AllowScripts)
+        if terminal_path_opt is .Some(tpath) {
+            let terminal_path: str = tpath
+            let mut_script: str = "${shell_quote(terminal_path.clone())} ${shell_quote(separators[ti].clone())} ${shell_quote(binary.clone())}"
+            if provider != "antigravity" {
+                mut_script = "${mut_script} ${shell_quote("auth".clone())} ${shell_quote("login".clone())}"
+            }
+            mut_script = "${mut_script} >/dev/null 2>&1 &"
+            let cmd: std.sys.Command = std.sys.Command {
+                program: "/bin/sh".clone(),
+                args: ["-c".clone(), mut_script],
+                cwd: "".clone(),
+                env: .None,
+                stdout: .Null,
+                stderr: .Null,
+                timeout_ns: 5_000_000_000u64,
+            }
+            let launched: bool = try { let _ = std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
+            if launched {
+                return
+            }
+        }
+        ti += 1u64
     }
     fail aerr("AI_LOGIN_TERMINAL_UNAVAILABLE")
 }

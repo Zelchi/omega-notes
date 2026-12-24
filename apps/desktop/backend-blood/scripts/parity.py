@@ -51,7 +51,7 @@ while True:
 '''
 
 FAKE_CLAUDE = r'''#!/usr/bin/env python3
-import sys, json, subprocess
+import sys, json, subprocess, time
 
 def send(obj):
     print(json.dumps(obj), flush=True)
@@ -71,6 +71,9 @@ for line in sys.stdin:
     if msg.get("type") != "user":
         continue
     text = msg.get("message", {}).get("content", [{}])[0].get("text", "")
+    if text == "long":
+        time.sleep(60)
+        continue
     if text == "bridge":
         config_arg = sys.argv[sys.argv.index("--mcp-config") + 1]
         server = json.loads(config_arg)["mcpServers"]["omega"]
@@ -166,6 +169,8 @@ def norm(value):
         for k, v in value.items():
             if k in ("updatedAt", "importedAt", "createdAt", "modifiedAt", "lastModifiedAt"):
                 out[k] = "<time>"
+            elif k == "remainingSeconds":
+                out[k] = "<remaining>"
             elif k in ("id", "vaultId", "activeVaultId", "noteId", "connectionId", "changeToken") and isinstance(v, str):
                 out[k] = "<uuid>" if UUID_RE.fullmatch(v) else v
             elif k == "referenceTitles" and isinstance(v, dict):
@@ -354,6 +359,11 @@ def run_admin_flow(backend, vault_id, base):
         out.append(backend.call("get_note", {"vaultId": vault_id, "noteId": notes["result"]["notes"][0]["id"], "operationId": None}))
     out.append(backend.call("list_deleted_notes", {}))
     out.append(backend.call("updater_ready", {}))
+    out.append(backend.call("fetch_url_title", {"url": "http://127.0.0.1/titulo"}))
+    out.append(backend.call("fetch_url_title", {"url": "not-a-url"}))
+    out.append(backend.call("updater_check", {}))
+    out.append(backend.call("updater_download", {"version": "99.0.0"}))
+    out.append(backend.call("updater_install", {"version": "99.0.0"}))
     chat = {"messages": [], "referenceTitles": {}, "draft": "rascunho", "model": "sonnet", "effort": "low", "fast": False}
     out.append(backend.call("save_ai_chat", {"vaultId": vault_id, "providerId": "claude", "chat": chat}))
     out.append(backend.call("read_ai_chat", {"vaultId": vault_id, "providerId": "claude"}))
@@ -378,6 +388,8 @@ def run_admin_flow(backend, vault_id, base):
     out.append(backend.call("read_pomodoro_tasks", {"vaultId": vault_id}))
     out.append(backend.call("set_pomodoro_settings", {"focusMinutes": 30, "shortBreakMinutes": 6, "longBreakMinutes": 20, "cyclesBeforeLongBreak": 3}))
     out.append(backend.call("read_pomodoro_timer", {}))
+    out.append(backend.call("start_pomodoro_timer", {}))
+    out.append(backend.call("pause_pomodoro_timer", {}))
     out.append(backend.call("reset_pomodoro_timer", {}))
     out.append(backend.call("next_pomodoro_phase", {}))
     out.append(backend.call("initialize_pomodoro_timer", {"focusMinutes": 25, "shortBreakMinutes": 5, "longBreakMinutes": 15, "cyclesBeforeLongBreak": 4}))
@@ -409,6 +421,7 @@ def run_cli_flow(backend, vault_id):
     r, _ = backend.call_with_events("ai_cli_connect", {"providerId": "claude"})
     responses.append(r)
     responses.append(backend.call("ai_cli_models", {"providerId": "claude"}))
+    responses.append(backend.call("ai_cli_login", {"providerId": "claude"}))
     req1 = "55555555-5555-7555-8555-555555555555"
     r, events = backend.call_with_events("ai_cli_send", {"providerId": "claude", "vaultId": vault_id, "requestId": req1, "text": "oi", "model": None, "effort": None, "purpose": "chat"}, until_event="completed")
     responses.append(r)
@@ -425,6 +438,12 @@ def run_cli_flow(backend, vault_id):
     r, events = backend.call_with_events("ai_cli_send", {"providerId": "claude", "vaultId": vault_id, "requestId": req4, "text": "modelo", "model": "sonnet", "effort": None, "purpose": "chat"}, until_event="completed")
     responses.append(r)
     event_groups.append(events)
+    req_cancel = "99999999-aaaa-7aaa-8aaa-999999999999"
+    r, events = backend.call_with_events("ai_cli_send", {"providerId": "claude", "vaultId": vault_id, "requestId": req_cancel, "text": "long", "model": "sonnet", "effort": None, "purpose": "chat"})
+    responses.append(r)
+    c, cancel_events = backend.call_with_events("ai_cli_cancel", {"providerId": "claude", "vaultId": vault_id, "clear": False, "requestId": req_cancel}, until_event="completed")
+    responses.append(c)
+    event_groups.append(cancel_events)
     responses.append(backend.call_with_events("ai_cli_disconnect", {"providerId": "claude"})[0])
     responses.append(backend.call_with_events("ai_cli_status", {"providerId": "claude"})[0])
     return responses, event_groups
@@ -487,6 +506,9 @@ def main():
         opencode = fakebin / "opencode"
         opencode.write_text(FAKE_OPENCODE)
         opencode.chmod(0o755)
+        terminal = fakebin / "x-terminal-emulator"
+        terminal.write_text("#!/bin/sh\nexit 0\n")
+        terminal.chmod(0o755)
         env = dict(os.environ)
         env["PATH"] = f"{fakebin}:{env.get('PATH', '')}"
         rust = Backend(RUST, base / "rust", env=env)
