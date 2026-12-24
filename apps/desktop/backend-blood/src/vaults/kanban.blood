@@ -32,12 +32,12 @@ pub struct Item {
     pub description: str = ""
     @std.Json(omit_empty: true) pub note_id: Option<str> = .None
     pub status: Status
-    @std.Json(omit_empty: true) pub position: Option<u64> = .None
-    @std.Json(omit_empty: true) pub created_at: Option<u64> = .None
-    @std.Json(omit_empty: true) pub updated_at: Option<u64> = .None
+    pub position: Option<u64> = .None
+    pub created_at: Option<u64> = .None
+    pub updated_at: Option<u64> = .None
     pub priority: Priority = .None
     pub labels: Vec<str> = []
-    @std.Json(omit_empty: true) pub due_date: Option<str> = .None
+    pub due_date: Option<str> = .None
 }
 
 @derive(std.Json)

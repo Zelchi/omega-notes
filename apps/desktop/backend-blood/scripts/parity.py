@@ -100,8 +100,8 @@ def norm(value):
                 out[k] = "<time>"
             elif k in ("id", "vaultId", "activeVaultId", "noteId", "connectionId", "changeToken") and isinstance(v, str):
                 out[k] = "<uuid>" if UUID_RE.fullmatch(v) else v
-            elif k == "referenceTitles":
-                out[k] = value[k]
+            elif k == "referenceTitles" and isinstance(v, dict):
+                out[k] = {("<uuid>" if UUID_RE.fullmatch(kk) else kk): norm(vv) for kk, vv in v.items()}
             else:
                 out[k] = norm(v)
         return out
@@ -262,6 +262,7 @@ def run_ai_flow(backend, vault_id):
     r, events = backend.call_with_events("ai_send", {"vaultId": vault_id, "requestId": first_request, "text": "primeira", "fast": False}, until_event="completed")
     responses.append(r)
     event_groups.append(events)
+    responses.append(backend.call("ai_steer", {"vaultId": vault_id, "requestId": first_request, "text": "mais"}))
     second_request = "22222222-2222-7222-8222-222222222222"
     r, events = backend.call_with_events("ai_send", {"vaultId": vault_id, "requestId": second_request, "text": "segunda", "fast": False}, until_event="completed")
     responses.append(r)
@@ -271,11 +272,75 @@ def run_ai_flow(backend, vault_id):
     responses.append(backend.call_with_events("ai_status")[0])
     return responses, event_groups
 
+
+def run_admin_flow(backend, vault_id, base):
+    out = []
+    out.append(backend.call("cancel_note_read", {"operationId": "99999999-9999-7999-8999-999999999999"}))
+    changes = backend.call("notes_changes", {"vaultId": vault_id, "observerId": "admin-observer", "operationId": "99999999-9999-7999-8999-999999999998"})
+    out.append(changes)
+    token = changes.get("result", {}).get("changeToken") if isinstance(changes.get("result"), dict) else None
+    if isinstance(token, str):
+        out.append(backend.call("acknowledge_note_changes", {"observerId": "admin-observer", "changeToken": token}))
+    notes = backend.call("list_notes", {}); out.append(notes)
+    if notes.get("result", {}).get("notes"):
+        out.append(backend.call("get_note", {"vaultId": vault_id, "noteId": notes["result"]["notes"][0]["id"], "operationId": None}))
+    out.append(backend.call("list_deleted_notes", {}))
+    out.append(backend.call("updater_ready", {}))
+    chat = {"messages": [], "referenceTitles": {}, "draft": "rascunho", "model": "sonnet", "effort": "low", "fast": False}
+    out.append(backend.call("save_ai_chat", {"vaultId": vault_id, "providerId": "claude", "chat": chat}))
+    out.append(backend.call("read_ai_chat", {"vaultId": vault_id, "providerId": "claude"}))
+    out.append(backend.call("clear_ai_chats", {}))
+    out.append(backend.call("read_ai_chat", {"vaultId": vault_id, "providerId": "claude"}))
+    out.append(backend.call("ai_installed_providers", {}))
+    out.append(backend.call("list_note_media", {}))
+    imported_audio = backend.call("import_note_media", {"sourcePath": str(base / "song.mp3"), "mediaType": "audio"})
+    out.append(imported_audio)
+    if isinstance(imported_audio.get("result"), str):
+        out.append(backend.call("delete_note_media", {"mediaId": imported_audio["result"], "mediaType": "audio"}))
+    png = bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3])
+    png_path = base / "admin.png"; png_path.write_bytes(png)
+    out.append(backend.call("import_note_image", {"sourcePath": str(png_path)}))
+    out.append(backend.call("import_clipboard_image", {"bytes": list(png)}))
+    card = {"id": "aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa", "title": "Card Admin", "status": "toDo", "priority": "high", "labels": ["a", "b"], "dueDate": "2026-01-02", "noteId": None, "position": None, "createdAt": None, "updatedAt": None}
+    card = {k: v for k, v in card.items() if v is not None}
+    out.append(backend.call("save_kanban", {"vaultId": vault_id, "items": [card], "wipLimits": {"toDo": 3}}))
+    out.append(backend.call("read_kanban", {"vaultId": vault_id}))
+    task = {"id": "bbbbbbbb-bbbb-7bbb-8bbb-bbbbbbbbbbbb", "title": "Tarefa Admin", "completed": False, "position": 1}
+    out.append(backend.call("save_pomodoro_tasks", {"vaultId": vault_id, "tasks": [task]}))
+    out.append(backend.call("read_pomodoro_tasks", {"vaultId": vault_id}))
+    out.append(backend.call("set_pomodoro_settings", {"focusMinutes": 30, "shortBreakMinutes": 6, "longBreakMinutes": 20, "cyclesBeforeLongBreak": 3}))
+    out.append(backend.call("read_pomodoro_timer", {}))
+    out.append(backend.call("reset_pomodoro_timer", {}))
+    out.append(backend.call("next_pomodoro_phase", {}))
+    out.append(backend.call("initialize_pomodoro_timer", {"focusMinutes": 25, "shortBreakMinutes": 5, "longBreakMinutes": 15, "cyclesBeforeLongBreak": 4}))
+    pdf = base / "admin.pdf"; pdf.write_bytes(b"%PDF-1.7\nminimal fixture")
+    r = backend.call("import_pdf_document", {"vaultId": vault_id, "sourcePath": str(pdf), "title": "PDF Admin"}) ; out.append(r)
+    doc_id = r["result"]["id"]
+    out.append(backend.call("pdf_document_stream_url", {"vaultId": vault_id, "documentId": doc_id}))
+    hid = "018f4f1a-7b2c-7abc-8def-abcdef012345"
+    highlight = {"id": hid, "page": 1, "text": "admin", "rects": [{"x": 0.1, "y": 0.2, "width": 0.3, "height": 0.04}], "color": "yellow"}
+    out.append(backend.call("add_pdf_highlight", {"vaultId": vault_id, "documentId": doc_id, "highlight": highlight}))
+    updated = dict(highlight); updated["color"] = "green"; updated["text"] = "admin atualizado"
+    out.append(backend.call("update_pdf_highlight", {"vaultId": vault_id, "documentId": doc_id, "highlight": updated}))
+    out.append(backend.call("read_pdf_highlights", {"vaultId": vault_id, "documentId": doc_id}))
+    out.append(backend.call("delete_pdf_highlight", {"vaultId": vault_id, "documentId": doc_id, "highlightId": hid}))
+    out.append(backend.call("delete_pdf_document", {"vaultId": vault_id, "documentId": doc_id}))
+    listed = backend.call("list_vaults"); out.append(listed)
+    created = backend.call("create_vault", {"name": "AdminVault"}); out.append(created)
+    admin_vault = next(v["id"] for v in created["result"]["vaults"] if v["name"] == "AdminVault")
+    out.append(backend.call("rename_vault", {"vaultId": admin_vault, "vaultName": "Admin Renomeado"}))
+    listed2 = backend.call("list_vaults"); out.append(listed2)
+    ids = [v["id"] for v in listed2["result"]["vaults"]]
+    out.append(backend.call("reorder_vaults", {"vaultIds": list(reversed(ids))}))
+    out.append(backend.call("delete_vault", {"vaultId": admin_vault}))
+    return out
+
 def run_cli_flow(backend, vault_id):
     responses = []
     event_groups = []
     r, _ = backend.call_with_events("ai_cli_connect", {"providerId": "claude"})
     responses.append(r)
+    responses.append(backend.call("ai_cli_models", {"providerId": "claude"}))
     req1 = "55555555-5555-7555-8555-555555555555"
     r, events = backend.call_with_events("ai_cli_send", {"providerId": "claude", "vaultId": vault_id, "requestId": req1, "text": "oi", "model": None, "effort": None, "purpose": "chat"}, until_event="completed")
     responses.append(r)
@@ -343,12 +408,15 @@ def main():
         try:
             assert rust.ready == blood.ready == '{"ready":true}', (rust.ready, blood.ready)
             rr, rse = run_flow(rust, base)
+            admin_r = None
             # Reuse the vault created by the base flow for AI parity.
             vaults = rust.call("list_vaults")
             rust_vault = vaults["result"]["vaults"][0]["id"] if vaults.get("result") else None
             br, bse = run_flow(blood, base)
             blood_vaults = blood.call("list_vaults")
             blood_vault = blood_vaults["result"]["vaults"][0]["id"] if blood_vaults.get("result") else None
+            admin_r = run_admin_flow(rust, rust_vault, base)
+            admin_b = run_admin_flow(blood, blood_vault, base)
             air, aie = run_ai_flow(rust, rust_vault)
             aib, aieb = run_ai_flow(blood, blood_vault)
             clir, clie = run_cli_flow(rust, rust_vault)
@@ -383,6 +451,11 @@ def main():
             if na != nb:
                 mismatches += 1
                 print(f"AI EVENT MISMATCH #{i}\n  rust:  {json.dumps(na, ensure_ascii=False)}\n  blood: {json.dumps(nb, ensure_ascii=False)}")
+        for i, (a, b) in enumerate(zip(admin_r, admin_b)):
+            na, nb = norm(a), norm(b)
+            if na != nb:
+                mismatches += 1
+                print(f"ADMIN MISMATCH #{i}\n  rust:  {json.dumps(na, ensure_ascii=False)}\n  blood: {json.dumps(nb, ensure_ascii=False)}")
         for i, (a, b) in enumerate(zip(clir, clib)):
             na, nb = norm(a), norm(b)
             if na != nb:
@@ -399,7 +472,7 @@ def main():
                 print(f"MCP MISMATCH #{i}\n  rust:  {json.dumps(a, ensure_ascii=False)}\n  blood: {json.dumps(b, ensure_ascii=False)}")
         if mismatches:
             sys.exit(1)
-        print(f"parity ok: {len(rr)} command responses + {len(rse)} channel events + {len(air)} AI responses + {sum(len(x) for x in aie)} AI events + {len(clir)} CLI responses + {sum(len(x) for x in clie)} CLI events + {len(mcp_rust)} MCP responses matched")
+        print(f"parity ok: {len(rr)} base commands + {len(admin_r)} admin commands + {len(rse)} channel events + {len(air)} AI responses + {sum(len(x) for x in aie)} AI events + {len(clir)} CLI responses + {sum(len(x) for x in clie)} CLI events + {len(mcp_rust)} MCP responses matched")
     finally:
         shutil.rmtree(base, ignore_errors=True)
 
