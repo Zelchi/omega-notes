@@ -8,16 +8,146 @@ fn from_note(error: omega_notes.notes.NoteError) -> omega_notes.app.runtime.Runt
     omega_notes.app.runtime.RuntimeError { message: error.message.clone() }
 }
 
-pub fn cancel_note_read(_operation_id: str) -> () {
+const NOTE_READ_TTL_NS: u64 = 30_000_000_000u64
+const MAX_NOTE_READ_OPERATIONS: u64 = 256u64
+
+fn valid_operation_id(operation_id: str) -> bool {
+    try {
+        let parsed: std.Uuid = std.Uuid.parse(operation_id)?
+        parsed.text() == operation_id
+    } catch {
+        std.Malformed { .. } => false,
+    }
+}
+
+fn prune_note_reads(mut app: omega_notes.app.runtime.AppContext, now_ns: u64) {
+    let expired: Vec<str> = Vec.new()
+    for id in app.note_reads.entries.keys_view() {
+        match app.note_reads.entries.lookup(id.clone()) {
+            .Some(state) => if !state.active && state.expires_at <= now_ns { expired.push(id.clone()) },
+            .None => {},
+        }
+    }
+    for id in expired {
+        let _ = app.note_reads.entries.remove(id)
+    }
+}
+
+pub fn cancel_note_read(
+    mut app: omega_notes.app.runtime.AppContext,
+    operation_id: str,
+) -> () needs { std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    if !valid_operation_id(operation_id.clone()) {
+        fail cerr("NOTE_READ_FAILED")
+    }
+    let now_ns: u64 = std.sys.Clock.now()
+    prune_note_reads(mut app.clone(), now_ns)
+    match app.note_reads.entries.lookup(operation_id.clone()) {
+        .Some(state) => {
+            app.note_reads.entries.insert(operation_id.clone(), omega_notes.app.runtime.NoteReadState {
+                cancelled: true,
+                active: state.active,
+                expires_at: now_ns + NOTE_READ_TTL_NS,
+            })
+        },
+        .None => {
+            if app.note_reads.entries.len() >= MAX_NOTE_READ_OPERATIONS {
+                fail cerr("NOTE_READ_FAILED")
+            }
+            app.note_reads.entries.insert(operation_id.clone(), omega_notes.app.runtime.NoteReadState {
+                cancelled: true,
+                active: false,
+                expires_at: now_ns + NOTE_READ_TTL_NS,
+            })
+        },
+    }
+}
+
+pub fn begin_note_read(
+    mut app: omega_notes.app.runtime.AppContext,
+    operation_id: Option<str>,
+) -> () needs { std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    match operation_id {
+        .Some(id) => {
+            if !valid_operation_id(id.clone()) {
+                fail cerr("NOTE_READ_FAILED")
+            }
+            let now_ns: u64 = std.sys.Clock.now()
+            prune_note_reads(mut app.clone(), now_ns)
+            let state_opt: Option<omega_notes.app.runtime.NoteReadState> = app.note_reads.entries.lookup(id.clone())
+            match state_opt {
+                .Some(state) => {
+                    if state.active {
+                        fail cerr("NOTE_READ_FAILED")
+                    }
+                    app.note_reads.entries.insert(id.clone(), omega_notes.app.runtime.NoteReadState {
+                        cancelled: state.cancelled,
+                        active: true,
+                        expires_at: now_ns + NOTE_READ_TTL_NS,
+                    })
+                },
+                .None => {
+                    app.note_reads.entries.insert(id.clone(), omega_notes.app.runtime.NoteReadState {
+                        cancelled: false,
+                        active: true,
+                        expires_at: now_ns + NOTE_READ_TTL_NS,
+                    })
+                },
+            }
+        },
+        .None => {},
+    }
+}
+
+pub fn note_read_cancelled(
+    app: omega_notes.app.runtime.AppContext,
+    operation_id: Option<str>,
+) -> bool {
+    match operation_id {
+        .Some(id) => match app.note_reads.entries.lookup(id) {
+            .Some(state) => state.cancelled,
+            .None => false,
+        },
+        .None => false,
+    }
+}
+
+pub fn finish_note_read(
+    mut app: omega_notes.app.runtime.AppContext,
+    operation_id: Option<str>,
+) {
+    match operation_id {
+        .Some(id) => { let _ = app.note_reads.entries.remove(id) },
+        .None => {},
+    }
+}
+
+fn require_vault_active(
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    message: str,
+) -> () fails { omega_notes.app.runtime.RuntimeError } {
+    let matches: bool = match app.active {
+        .Some(active) => active.id == vault_id,
+        .None => false,
+    }
+    if !matches {
+        fail cerr(message)
+    }
 }
 
 pub fn list_notes(
     app: omega_notes.app.runtime.AppContext,
+    vault_id: Option<str>,
     external: bool,
 ) -> omega_notes.notes.NoteLibrary
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
 {
-    let (directory, backups) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+    let (directory, backups) = omega_notes.app.runtime.notes_and_backups_dirs(app.clone())?
+    match vault_id {
+        .Some(id) => require_vault_active(app.clone(), id, "NOTE_LOAD_VAULT_CHANGED")?,
+        .None => {},
+    }
     if external {
         let notes: Vec<omega_notes.notes.StudyNote> = Vec.new()
         let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(directory)? } catch {
@@ -45,11 +175,20 @@ pub fn list_notes(
 }
 
 pub fn get_note(
-    app: omega_notes.app.runtime.AppContext,
+    mut app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
     note_id: str,
+    operation_id: Option<str>,
 ) -> omega_notes.notes.StudyNote
-    needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError }
+    needs { std.sys.Fs, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
 {
+    begin_note_read(mut app, operation_id.clone())?
+    let cancelled: bool = note_read_cancelled(app.clone(), operation_id.clone())
+    finish_note_read(mut app, operation_id)
+    if cancelled {
+        fail cerr("NOTE_READ_CANCELLED")
+    }
+    require_vault_active(app.clone(), vault_id, "NOTE_LOAD_VAULT_CHANGED")?
     try { omega_notes.notes.validate_note_id(note_id)? } catch {
         omega_notes.notes.NoteError { .. } => fail cerr("NOTE_READ_FAILED"),
     }
@@ -72,9 +211,20 @@ pub fn list_note_media(app: omega_notes.app.runtime.AppContext) -> Vec<omega_not
     }
 }
 
-pub fn list_deleted_note_ids(app: omega_notes.app.runtime.AppContext) -> Vec<str>
-    needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError }
+pub fn list_deleted_note_ids(
+    mut app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    operation_id: Option<str>,
+) -> Vec<str>
+    needs { std.sys.Fs, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
 {
+    begin_note_read(mut app, operation_id.clone())?
+    let cancelled: bool = note_read_cancelled(app.clone(), operation_id.clone())
+    finish_note_read(mut app, operation_id)
+    if cancelled {
+        fail cerr("NOTE_READ_CANCELLED")
+    }
+    require_vault_active(app.clone(), vault_id, "NOTE_LOAD_VAULT_CHANGED")?
     let (directory, _) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
     let archive: str = omega_notes.notes.deleted_notes_directory(directory)
     if !omega_notes.storage.is_safe_directory(archive) {
@@ -218,14 +368,22 @@ pub fn restore_deleted_note(
 
 pub fn notes_changes(
     mut app: omega_notes.app.runtime.AppContext,
-    _vault_id: str,
+    vault_id: str,
     observer_id: str,
+    operation_id: Option<str>,
 ) -> omega_notes.notes.NoteChangeSet
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
 {
+    begin_note_read(mut app, operation_id.clone())?
+    let cancelled: bool = note_read_cancelled(app.clone(), operation_id.clone())
+    finish_note_read(mut app, operation_id)
+    if cancelled {
+        fail cerr("NOTE_READ_CANCELLED")
+    }
     if observer_id.is_empty() || observer_id.len() > 128 {
         fail cerr("NOTE_READ_FAILED")
     }
+    require_vault_active(app.clone(), vault_id, "NOTE_LOAD_VAULT_CHANGED")?
     let (directory, backups) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
     let current: Map<str, omega_notes.notes.ExternalFileStamp> = try {
         omega_notes.notes.scan_external_snapshot(directory.clone())?

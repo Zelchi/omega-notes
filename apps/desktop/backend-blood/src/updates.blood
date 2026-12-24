@@ -1,8 +1,5 @@
 namespace omega_notes.updates
 
-priv const ENDPOINT: str = "https://github.com/Zelchi/omega-notes/releases/latest/download/native-latest.json"
-priv const PUBKEY: str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDBCOTM5RTMzM0M4RjI1M0IKUldRN0pZODhNNTZUQzhjU0liVGxJQnMzeE85VGFmMzRkK0Rqd0FCSVJhRVFWa0hnd2M1UHYzcXIK"
-pub const CURRENT_VERSION: str = "0.8.15"
 priv const MAX_PACKAGE_BYTES: u64 = 512 * 1024 * 1024
 
 @derive(std.Json)
@@ -57,7 +54,10 @@ fn uerr(message: str) -> omega_notes.app.runtime.RuntimeError {
 }
 
 fn config() -> Config {
-    Config { endpoint: ENDPOINT, pubkey: PUBKEY }
+    Config {
+        endpoint: omega_notes.updater_config.ENDPOINT.clone(),
+        pubkey: omega_notes.updater_config.PUBKEY.clone(),
+    }
 }
 
 fn installed_format() -> Option<str> needs { std.sys.Process } {
@@ -83,14 +83,36 @@ fn installed_format() -> Option<str> needs { std.sys.Process } {
     .None
 }
 
-pub fn ready() -> bool needs { std.sys.Process } {
-    installed_format() is .Some(_)
+pub fn ready(dev_mode: bool) -> bool needs { std.sys.Process } {
+    if dev_mode {
+        false
+    } else {
+        let cfg: Config = config()
+        !cfg.endpoint.trim().is_empty() && installed_format() is .Some(_)
+    }
 }
 
-fn parse_version(raw: str) -> Option<(u64, u64, u64)> {
+pub struct Semver {
+    pub major: u64
+    pub minor: u64
+    pub patch: u64
+    pub prerelease: Option<str>
+}
+
+fn parse_semver(raw: str) -> Option<Semver> {
     let base: str = raw.trim().clone()
     let trimmed: str = if base.starts_with("v") { base[1..].clone() } else { base }
-    let core: str = trimmed.split("-").get_cloned(0) ?? trimmed
+    let without_build: str = trimmed.split("+").get_cloned(0) ?? trimmed
+    let dash_opt: Option<u64> = try { .Some(without_build.find_from("-", 0u64)?) } catch { NotFound { .. } => .None }
+    let core: str = match dash_opt { .Some(dash) => without_build[0..dash].clone(), .None => without_build.clone() }
+    let prerelease: Option<str> = match dash_opt {
+        .Some(dash) => {
+            let pre: str = without_build[dash + 1u64..].clone()
+            if pre.is_empty() { return .None }
+            .Some(pre)
+        },
+        .None => .None,
+    }
     let parts: Vec<str> = core.split(".")
     if parts.len() < 3 {
         return .None
@@ -98,7 +120,75 @@ fn parse_version(raw: str) -> Option<(u64, u64, u64)> {
     let major: u64 = std.num.parse_u64(parts[0]) catch { _ => return .None }
     let minor: u64 = std.num.parse_u64(parts[1]) catch { _ => return .None }
     let patch: u64 = std.num.parse_u64(parts[2]) catch { _ => return .None }
-    .Some((major, minor, patch))
+    .Some(Semver { major, minor, patch, prerelease })
+}
+
+fn numeric_identifier(value: str) -> Option<u64> {
+    if value.is_empty() { return .None }
+    let all_digits: bool = true
+    for i in 0..value.len() {
+        let b: u8 = value.byte(i)
+        if b < '0' || b > '9' {
+            all_digits = false
+            break
+        }
+    }
+    if !all_digits { return .None }
+    try { .Some(std.num.parse_u64(value)?) } catch { _ => .None }
+}
+
+fn compare_prerelease(left: str, right: str) -> i32 {
+    let lp: Vec<str> = left.split(".")
+    let rp: Vec<str> = right.split(".")
+    let max_len: u64 = if lp.len() > rp.len() { lp.len() } else { rp.len() }
+    let mut_i: u64 = 0u64
+    while mut_i < max_len {
+        if mut_i >= lp.len() && mut_i >= rp.len() {
+            return 0i32
+        }
+        if mut_i >= lp.len() {
+            return -1i32
+        }
+        if mut_i >= rp.len() {
+            return 1i32
+        }
+        let a: str = lp[mut_i].clone()
+        let b: str = rp[mut_i].clone()
+        let an: Option<u64> = numeric_identifier(a.clone())
+        let bn: Option<u64> = numeric_identifier(b.clone())
+        match (an, bn) {
+            (.Some(av), .Some(bv)) => if av != bv { return if av < bv { -1i32 } else { 1i32 } },
+            (.Some(_), .None) => return -1i32,
+            (.None, .Some(_)) => return 1i32,
+            (.None, .None) => {
+                if a != b {
+                    if a < b { return -1i32 } else { return 1i32 }
+                }
+            },
+        }
+        mut_i += 1u64
+    }
+    0i32
+}
+
+fn semver_gt(left: Semver, right: Semver) -> bool {
+    if left.major != right.major { return left.major > right.major }
+    if left.minor != right.minor { return left.minor > right.minor }
+    if left.patch != right.patch { return left.patch > right.patch }
+    match (left.prerelease, right.prerelease) {
+        (.None, .None) => false,
+        (.None, .Some(_)) => true,
+        (.Some(_), .None) => false,
+        (.Some(a), .Some(b)) => compare_prerelease(a, b) > 0i32,
+    }
+}
+
+fn semver_text(version: Semver) -> str {
+    let base: str = "${version.major}.${version.minor}.${version.patch}"
+    match version.prerelease {
+        .Some(pre) => "${base}-${pre}",
+        .None => base,
+    }
 }
 
 fn platform_string() -> Option<str> needs { std.sys.Env } {
@@ -117,9 +207,9 @@ fn platform_string() -> Option<str> needs { std.sys.Env } {
 }
 
 fn select_package(manifest: Manifest, format: str) -> Option<Pending> needs { std.sys.Env } {
-    let remote: (u64, u64, u64) = match parse_version(manifest.version.clone()) { .Some(v) => v, .None => return .None }
-    let current: (u64, u64, u64) = match parse_version(CURRENT_VERSION.clone()) { .Some(v) => v, .None => return .None }
-    if remote.0 < current.0 || (remote.0 == current.0 && remote.1 < current.1) || (remote.0 == current.0 && remote.1 == current.1 && remote.2 <= current.2) {
+    let remote: Semver = match parse_semver(manifest.version.clone()) { .Some(v) => v, .None => return .None }
+    let current: Semver = match parse_semver(omega_notes.updater_config.CURRENT_VERSION.clone()) { .Some(v) => v, .None => return .None }
+    if !semver_gt(remote.clone(), current) {
         return .None
     }
     let platform: str = platform_string() ?? ""
@@ -136,14 +226,14 @@ fn select_package(manifest: Manifest, format: str) -> Option<Pending> needs { st
     if !lower_url.starts_with("https://") || !lower_url.ends_with(".${format}") || package.signature.trim().is_empty() {
         return .None
     }
-    let version_text: str = "${remote.0}.${remote.1}.${remote.2}"
+    let version_text: str = semver_text(remote)
     .Some(Pending { version: version_text, package, format: format.clone(), staged_path: .None })
 }
 
 fn decode_key_or_signature(value: str) -> Option<str> {
     let bytes: [u8] = std.bytes.of_str(value.trim())
     let decoded: Vec<u8> = std.enc.base64_decode_vec(bytes, .Standard) catch { std.Malformed { .. } => return .None }
-    .Some(std.text.from_utf8_lossy(decoded).clone())
+    try { .Some(std.text.from_utf8(decoded)?) } catch { std.Malformed { .. } => .None }
 }
 
 fn decode_minisign_line(text: str, line_index: u64) -> Option<Vec<u8>> {
@@ -157,35 +247,73 @@ fn decode_minisign_line(text: str, line_index: u64) -> Option<Vec<u8>> {
 }
 
 fn verify_minisign(bytes: [u8], signature_b64: str, public_key_b64: str) -> bool {
-    let key_text: Option<str> = decode_key_or_signature(public_key_b64)
-    let sig_text: Option<str> = decode_key_or_signature(signature_b64)
-    if key_text is .None || sig_text is .None {
+    let key_text_opt: Option<str> = decode_key_or_signature(public_key_b64)
+    let sig_text_opt: Option<str> = decode_key_or_signature(signature_b64)
+    if key_text_opt is .None || sig_text_opt is .None {
         return false
     }
-    let key_data: Option<Vec<u8>> = decode_minisign_line(key_text ?? "", 1u64)
-    let sig_data: Option<Vec<u8>> = decode_minisign_line(sig_text ?? "", 1u64)
-    if key_data is .None || sig_data is .None {
+    let key_text: str = key_text_opt ?? ""
+    let sig_text: str = sig_text_opt ?? ""
+    let key_lines: Vec<str> = key_text.lines()
+    let sig_lines: Vec<str> = sig_text.lines()
+    if key_lines.len() < 2 || sig_lines.len() < 4 {
         return false
     }
-    let kd: Vec<u8> = key_data ?? []
-    let sd: Vec<u8> = sig_data ?? []
-    if kd.len() != 42 || sd.len() != 74 {
+    let trusted_line: str = sig_lines[2].clone()
+    if !trusted_line.starts_with("trusted comment: ") {
         return false
+    }
+    let trusted_body: str = trusted_line[17..].clone()
+    let key_data_opt: Option<Vec<u8>> = decode_minisign_line(key_text, 1u64)
+    let sig_data_opt: Option<Vec<u8>> = decode_minisign_line(sig_text, 1u64)
+    let global_data_opt: Option<Vec<u8>> = decode_minisign_line(sig_text, 3u64)
+    if key_data_opt is .None || sig_data_opt is .None || global_data_opt is .None {
+        return false
+    }
+    let kd: Vec<u8> = key_data_opt ?? []
+    let sd: Vec<u8> = sig_data_opt ?? []
+    let global_sig: Vec<u8> = global_data_opt ?? []
+    if kd.len() != 42 || sd.len() != 74 || global_sig.len() != 64 {
+        return false
+    }
+    let key_alg_ok: bool = (kd[0] == 0x45u8 && (kd[1] == 0x64u8 || kd[1] == 0x44u8))
+    if !key_alg_ok {
+        return false
+    }
+    let id_match: bool = true
+    for i in 0..8u64 {
+        if kd[2u64 + i] != sd[2u64 + i] {
+            return false
+        }
     }
     let public_key: [u8; 32] = [0u8; 32]
-    for i in 0..32 {
-        public_key[i] = kd[10 + i]
+    for i in 0..32u64 {
+        public_key[i] = kd[10u64 + i]
     }
-    let algorithm: str = std.text.from_utf8_lossy(sd[0..2])
-    let signature: [u8] = sd[10..74]
-    if algorithm == "ED" {
+    let prehashed: bool = sd[0] == 0x45u8 && sd[1] == 0x44u8
+    let legacy: bool = sd[0] == 0x45u8 && sd[1] == 0x64u8
+    if !prehashed && !legacy {
+        return false
+    }
+    let sig_slice: [u8] = sd[10..74]
+    let message_ok: bool = if prehashed {
         let digest: [u8; 64] = std.crypto.blake2b_512(bytes)
-        std.crypto.ed25519_verify_bytes(public_key, digest, signature) is .Valid
-    } else if algorithm == "Ed" {
-        std.crypto.ed25519_verify_bytes(public_key, bytes, signature) is .Valid
+        std.crypto.ed25519_verify_bytes(public_key, digest, sig_slice) is .Valid
     } else {
-        false
+        std.crypto.ed25519_verify_bytes(public_key, bytes, sig_slice) is .Valid
     }
+    if !message_ok {
+        return false
+    }
+    let global_message: Vec<u8> = Vec.new()
+    for i in 10..74u64 {
+        global_message.push(sd[i])
+    }
+    let body_bytes: Vec<u8> = std.bytes.of_str(trusted_body)
+    for i in 0..body_bytes.len() {
+        global_message.push(body_bytes[i])
+    }
+    std.crypto.ed25519_verify_bytes(public_key, global_message.view_of(), global_sig.view_of()) is .Valid
 }
 
 pub fn verify_release(path: str, signature_path: str) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
@@ -203,7 +331,7 @@ pub fn check(mut app: omega_notes.app.runtime.AppContext) -> Option<UpdateInfo>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.TlsRoots, http.Client, http.ClientFetchCtrl }
     fails { omega_notes.app.runtime.RuntimeError }
 {
-    if !ready() {
+    if !ready(app.dev_mode) {
         return .None
     }
     let format_opt: Option<str> = installed_format()
@@ -211,7 +339,11 @@ pub fn check(mut app: omega_notes.app.runtime.AppContext) -> Option<UpdateInfo>
         fail uerr("Update installation unsupported")
     }
     let format: str = format_opt ?? ""
-    let request: http.ClientRequest = http.ClientRequest.get(ENDPOINT)
+    let cfg: Config = config()
+    if cfg.endpoint.trim().is_empty() {
+        return .None
+    }
+    let request: http.ClientRequest = http.ClientRequest.get(cfg.endpoint.clone())
         .with_timeout(http.ClientTimeout { connect_ms: 15_000, headers_ms: 15_000, idle_ms: 15_000, total_ms: 15_000 })
         .with_max_response_bytes(1024 * 1024)
     let response: http.ClientResponse = http.Client.execute(request) catch { _ => fail uerr("Update manifest request failed") }
@@ -232,8 +364,13 @@ pub fn check(mut app: omega_notes.app.runtime.AppContext) -> Option<UpdateInfo>
     }
 }
 
+priv fn emit_update_event(payload_json: str) -> () needs { std.sys.Stdio } {
+    let line: str = "{\"event\":\"update-download\",\"payload\":${payload_json}}\n"
+    let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(line))?; true } catch { std.sys.IoError { .. } => false }
+}
+
 pub fn download(mut app: omega_notes.app.runtime.AppContext, version: str) -> ()
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.Client, http.ClientFetchCtrl, std.sys.Env }
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.Client, http.ClientFetchCtrl, std.sys.Env, std.sys.Stdio }
     fails { omega_notes.app.runtime.RuntimeError }
 {
     let pending: Option<Pending> = match app.updates.pending {
@@ -244,29 +381,100 @@ pub fn download(mut app: omega_notes.app.runtime.AppContext, version: str) -> ()
         fail uerr("Update is no longer available")
     }
     let selected: Pending = pending ?? Pending { version: "", package: Package { url: "", signature: "" }, format: "" }
-    let request: http.ClientRequest = http.ClientRequest.get(selected.package.url)
-        .with_timeout(http.ClientTimeout { connect_ms: 60_000, headers_ms: 60_000, idle_ms: 600_000, total_ms: 600_000 })
-        .with_max_response_bytes(MAX_PACKAGE_BYTES)
-    let response: http.ClientResponse = http.Client.execute(request) catch { _ => fail uerr("Update download failed") }
-    if !response.is_ok() {
-        fail uerr("Update download failed")
-    }
-    let bytes: [u8] = response.bytes()
-    if bytes.len() > MAX_PACKAGE_BYTES {
-        fail uerr("Update package too large")
+    let lower_url: str = std.text.ascii_lower_str(selected.package.url.clone())
+    if !lower_url.starts_with("https://") {
+        fail uerr("Invalid signed update package")
     }
     let app_dir: str = omega_notes.app.runtime.app_directory(app)?
     let updates_dir: str = std.path.join(app_dir, ".updates")
     try { std.sys.Fs.make_dir_all(updates_dir)? } catch { std.sys.IoError { .. } => fail uerr("Não foi possível preparar a atualização.") }
     let suffix: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail uerr("Não foi possível preparar a atualização.") }
     let path: str = std.path.join(updates_dir, "omega-notes-${suffix}.${selected.format}")
-    try { omega_notes.storage.atomic_write(path, bytes)? } catch { omega_notes.storage.StorageError { .. } => fail uerr("Update download failed") }
-    if !verify_minisign(bytes, selected.package.signature, config().pubkey) {
-        fail uerr("Invalid update signature")
+    let base_req: http.ClientRequest = http.ClientRequest.get(selected.package.url.clone())
+    let with_accept: http.ClientRequest = base_req
+        .with_header("Accept", "application/octet-stream") catch { _ => fail uerr("Update download failed") }
+    let request: http.ClientRequest = with_accept
+        .with_timeout(http.ClientTimeout { connect_ms: 60_000, headers_ms: 60_000, idle_ms: 600_000, total_ms: 600_000 })
+    let opened: http.OpenedResponse = http.Client.open(request) catch { _ => fail uerr("Update download failed") }
+    let (status, headers, body) = http.OpenedResponse.into_parts(move opened)
+    if status < 200u16 || status >= 300u16 {
+        http.Client.close_body_quiet(move body)
+        fail uerr("Update download failed")
     }
-    let stored: Pending = selected.clone()
-    stored.staged_path = .Some(path.clone())
-    app.updates.pending = .Some(stored)
+    let content_length_text: Option<str> = http.ClientHeaders.get(headers, "content-length")
+    let content_length_opt: Option<u64> = match content_length_text {
+        .Some(text) => try { .Some(std.num.parse_u64(text.trim().clone())?) } catch { _ => .None },
+        .None => .None,
+    }
+    if content_length_opt is .Some(size) && size > MAX_PACKAGE_BYTES {
+        http.Client.close_body_quiet(move body)
+        fail uerr("Update package too large")
+    }
+    let started_payload: str = match content_length_opt {
+        .Some(size) => "{\"event\":\"Started\",\"data\":{\"contentLength\":${size}}}",
+        .None => "{\"event\":\"Started\",\"data\":{\"contentLength\":null}}",
+    }
+    emit_update_event(started_payload)
+    let fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(path.clone(), std.sys.OpenHow.Truncate)?) } catch { std.sys.IoError { .. } => .None }
+    match fd_opt {
+        .None => {
+            http.Client.close_body_quiet(move body)
+            fail uerr("Update download failed")
+        },
+        .Some(fd) => {
+            let failed: bool = false
+            let too_large: bool = false
+            let done: bool = false
+            let total: u64 = 0u64
+            while !done && !failed && !too_large {
+                let chunk_opt: Option<http.ClientBodyChunk> = try { .Some(http.Client.read_body(mut body, 65_536u64)?) } catch { _ => .None }
+                match chunk_opt {
+                    .None => failed = true,
+                    .Some(chunk) => {
+                        let len: u64 = chunk.data.len()
+                        if len > 0u64 {
+                            if total + len > MAX_PACKAGE_BYTES {
+                                too_large = true
+                            } else {
+                                let wrote: bool = try { std.sys.Fs.write_all(fd, chunk.data.view_of())?; true } catch { std.sys.IoError { .. } => false }
+                                if !wrote {
+                                    failed = true
+                                } else {
+                                    total += len
+                                    emit_update_event("{\"event\":\"Progress\",\"data\":{\"chunkLength\":${len}}}")
+                                }
+                            }
+                        }
+                        if chunk.done {
+                            done = true
+                        }
+                    },
+                }
+            }
+            http.Client.close_body_quiet(move body)
+            let closed: bool = try { std.sys.Fs.close(fd)?; true } catch { std.sys.IoError { .. } => false }
+            if failed || too_large || !closed {
+                let _ = try { std.sys.Fs.remove(path.clone())?; true } catch { std.sys.IoError { .. } => false }
+                if too_large {
+                    fail uerr("Update package too large")
+                }
+                fail uerr("Update download failed")
+            }
+            let bytes: Vec<u8> = try { std.sys.Fs.read(path.clone())? } catch { std.sys.IoError { .. } => {
+                let _ = try { std.sys.Fs.remove(path.clone())?; true } catch { std.sys.IoError { .. } => false }
+                fail uerr("Update download failed")
+            } }
+            if !verify_minisign(bytes, selected.package.signature, config().pubkey) {
+                let _ = try { std.sys.Fs.remove(path.clone())?; true } catch { std.sys.IoError { .. } => false }
+                emit_update_event("{\"event\":\"Finished\"}")
+                fail uerr("Invalid update signature")
+            }
+            let stored: Pending = selected.clone()
+            stored.staged_path = .Some(path.clone())
+            app.updates.pending = .Some(stored)
+            emit_update_event("{\"event\":\"Finished\"}")
+        },
+    }
 }
 
 pub fn install(mut app: omega_notes.app.runtime.AppContext, version: str) -> InstallResult

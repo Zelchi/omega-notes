@@ -17,13 +17,16 @@ pub fn note_file_exists(directory: str, note_id: str) -> bool needs { std.sys.Fs
 }
 
 pub fn note_paths(directory: str) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } fails { NoteError } {
-    let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(directory)? } catch {
+    let listing: std.os.DirListing = try { std.sys.Fs.list_lossless(directory)? } catch {
         std.sys.IoError { .. } => fail NoteError { message: "Não foi possível ler o diretório de notas." },
     }
     let paths: Vec<str> = Vec.new()
     let errors: Vec<str> = Vec.new()
-    for entry in entries {
+    for entry in listing.entries {
         paths.push(std.path.join(directory, entry.name.clone()))
+    }
+    for _invalid in listing.invalid {
+        errors.push("Nome de arquivo inválido.".clone())
     }
     (paths, errors)
 }

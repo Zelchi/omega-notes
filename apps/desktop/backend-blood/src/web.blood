@@ -46,7 +46,10 @@ pub fn is_safe_target_url(raw: str, https_only: bool) -> bool {
     }
     if !url.userinfo.is_empty() { return false }
     if url.host.is_empty() { return false }
-    let host: str = url.host
+    let host: str = std.text.ascii_lower_str(url.host)
+    if host == "localhost" || host.ends_with(".localhost") {
+        return false
+    }
     let is_ipv4: bool = host.split(".").len() == 4
     if is_ipv4 {
         return ipv4_is_public(host)
@@ -65,42 +68,244 @@ pub fn parse_public_https_url(value: str) -> str fails { omega_notes.app.runtime
     value.clone()
 }
 
-pub fn extract_title(html: str) -> Option<str> {
-    let lowered: str = std.text.lower(html)
-    let start_opt: Option<u64> = try { .Some(lowered.find("<title")?) } catch { NotFound { .. } => .None }
-    if start_opt is .None {
+priv fn ascii_lower_byte(b: u8) -> u8 {
+    if b >= 'A' && b <= 'Z' { b + 32u8 } else { b }
+}
+
+priv fn starts_with_ci_at(html: str, at: u64, needle: str) -> bool {
+    if at + needle.len() > html.len() {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < needle.len() {
+        if ascii_lower_byte(html.byte(at + i)) != ascii_lower_byte(needle.byte(i)) {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+priv fn find_ci_from(html: str, from: u64, needle: str) -> Option<u64> {
+    if needle.is_empty() || from > html.len() || needle.len() > html.len() - from {
         return .None
     }
-    let tag_start: u64 = start_opt ?? 0
-    let open_end_opt: Option<u64> = try { .Some(lowered.find_from(">", tag_start)?) } catch { NotFound { .. } => .None }
-    if open_end_opt is .None {
+    let limit: u64 = html.len() - needle.len()
+    let i: u64 = from
+    while i <= limit {
+        if starts_with_ci_at(html, i, needle.clone()) {
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn find_byte_from(html: str, from: u64, target: u8) -> Option<u64> {
+    if from >= html.len() {
         return .None
     }
-    let body_start: u64 = (open_end_opt ?? 0) + 1
-    let close_opt: Option<u64> = try { .Some(lowered.find_from("</title>", body_start)?) } catch { NotFound { .. } => .None }
-    if close_opt is .None {
-        return .None
+    let i: u64 = from
+    while i < html.len() {
+        if html.byte(i) == target {
+            return .Some(i)
+        }
+        i += 1u64
     }
-    let body_end: u64 = close_opt ?? 0
-    let raw_title: str = html[body_start..body_end].clone()
-    let title: str = raw_title.replace("\n", " ").replace("\r", " ").replace("\t", " ")
+    .None
+}
+
+priv fn tag_name_boundary(b: u8) -> bool {
+    b == '>' || b == '/' || b == ' ' || b == '\t' || b == '\n' || b == '\r'
+}
+
+priv fn entity_token(raw: str) -> str {
     let out: str = ""
-    let pending_space: bool = false
-    for word in title.split_whitespace() {
-        if !out.is_empty() { out.push(" ") }
-        out.push(word.clone())
+    for ch in raw.chars() {
+        if out.len() >= 16u64 {
+            return ""
+        }
+        if std.text.is_alphanumeric(ch) || ch == '#' || ch == 'x' || ch == 'X' {
+            out.push_char(ch)
+        } else {
+            return ""
+        }
     }
-    let trimmed: str = out.trim().clone()
-    if trimmed.is_empty() || trimmed.contains("\u{FFFD}") {
+    out
+}
+
+priv fn parse_entity(raw: str) -> Option<(str, u8)> {
+    let token: str = entity_token(raw.clone())
+    if token.is_empty() {
         return .None
     }
-    let limit: u64 = if trimmed.len() > 300 { 300 } else { trimmed.len() }
-    // Do not split a UTF-8 scalar when truncating.
-    let end: u64 = limit
-    while end > 0 && !trimmed.is_char_boundary(end) {
-        end -= 1
+    if token == "amp" { return .Some(("&", 0u8)) }
+    if token == "lt" { return .Some(("<", 0u8)) }
+    if token == "gt" { return .Some((">", 0u8)) }
+    if token == "quot" { return .Some(("\"", 0u8)) }
+    if token == "apos" { return .Some(("'", 0u8)) }
+    if token == "nbsp" { return .Some((" ", 0u8)) }
+    if token.starts_with("#") {
+        let body: str = token[1..].clone()
+        if body.is_empty() { return .None }
+        let is_hex: bool = body.starts_with("x") || body.starts_with("X")
+        let digits: str = if is_hex { body[1..].clone() } else { body }
+        if digits.is_empty() { return .None }
+        let cp_opt: Option<u32> = if is_hex {
+            match (std.num.parse_u64_radix(digits, 16u8) catch { _ => return .None }) {
+                value => if value <= 0x10FFFFu64 { .Some(value.to_u32()) } else { .None },
+            }
+        } else {
+            match (std.num.parse_u64(digits) catch { _ => return .None }) {
+                value => if value <= 0x10FFFFu64 { .Some(value.to_u32()) } else { .None },
+            }
+        }
+        match cp_opt {
+            .Some(cp) => {
+                if cp == 0u32 || cp > 0x10FFFFu32 || (cp >= 0xD800u32 && cp <= 0xDFFFu32) {
+                    return .None
+                }
+                let ch: std.text.Char = std.text.Char(cp)
+                let encoded: str = ""
+                encoded.push_char(ch)
+                .Some((encoded, 0u8))
+            },
+            .None => .None,
+        }
+    } else {
+        .None
     }
-    .Some(trimmed[0..end].clone())
+}
+
+priv fn decode_html_entities(raw: str) -> str {
+    let out: str = ""
+    let mut_i: u64 = 0u64
+    while mut_i < raw.len() {
+        let i: u64 = mut_i
+        if raw.byte(i) == '&' {
+            let semi_opt: Option<u64> = .None
+            let j: u64 = i + 1u64
+            let lim: u64 = if raw.len() - i > 16u64 { i + 16u64 } else { raw.len() }
+            while j < lim {
+                if raw.byte(j) == ';' {
+                    semi_opt = .Some(j)
+                    break
+                }
+                j += 1u64
+            }
+            if semi_opt is .Some(semi) {
+                let token: str = raw[i + 1u64..semi].clone()
+                match parse_entity(token) {
+                    .Some(pair) => {
+                        out.push(pair.0.clone())
+                        mut_i = semi + 1u64
+                        continue
+                    },
+                    .None => {},
+                }
+            }
+            out.push("&")
+            mut_i = i + 1u64
+        } else {
+            let next_opt: Option<u64> = try { .Some(raw.find_from("&", i + 1u64)?) } catch { NotFound { .. } => .None }
+            let next: u64 = next_opt ?? raw.len()
+            out.push(raw[i..next].clone())
+            mut_i = next
+        }
+    }
+    out
+}
+
+priv fn skip_raw_element(html: str, tag_start: u64, name: str) -> Option<u64> {
+    let open_end_opt: Option<u64> = find_byte_from(html, tag_start, '>')
+    match open_end_opt {
+        .None => .None,
+        .Some(open_end) => {
+            let close_tag: str = "</${name}"
+            match find_ci_from(html, open_end + 1u64, close_tag) {
+                .None => .Some(html.len()),
+                .Some(close_start) => {
+                    match find_byte_from(html, close_start, '>') {
+                        .Some(close_end) => .Some(close_end + 1u64),
+                        .None => .None,
+                    }
+                },
+            }
+        },
+    }
+}
+
+pub fn extract_title(html: str) -> Option<str> {
+    let mut_i: u64 = 0u64
+    while mut_i < html.len() {
+        let i: u64 = mut_i
+        if starts_with_ci_at(html, i, "<!--") {
+            match find_ci_from(html, i + 4u64, "-->") {
+                .Some(end) => { mut_i = end + 3u64; continue },
+                .None => return .None,
+            }
+        }
+        if starts_with_ci_at(html, i, "<script") || starts_with_ci_at(html, i, "<style") || starts_with_ci_at(html, i, "<svg") {
+            let name: str = if starts_with_ci_at(html, i, "<script") { "script" } else if starts_with_ci_at(html, i, "<style") { "style" } else { "svg" }
+            let after: u64 = i + 1u64 + name.len()
+            let boundary: u64 = after
+            let has_boundary: bool = boundary < html.len() && tag_name_boundary(html.byte(boundary))
+            if has_boundary {
+                match skip_raw_element(html, i, name) {
+                    .Some(next) => { mut_i = next; continue },
+                    .None => return .None,
+                }
+            }
+        }
+        if starts_with_ci_at(html, i, "<title") {
+            let after: u64 = i + 6u64
+            let boundary: bool = after < html.len() && tag_name_boundary(html.byte(after))
+            if boundary {
+                let open_end_opt: Option<u64> = find_byte_from(html, after, '>')
+                match open_end_opt {
+                    .None => return .None,
+                    .Some(open_end) => {
+                        let body_start: u64 = open_end + 1u64
+                        match find_ci_from(html, body_start, "</title") {
+                            .None => return .None,
+                            .Some(close_start) => {
+                                let raw_title: str = html[body_start..close_start].clone()
+                                let decoded: str = decode_html_entities(raw_title.clone())
+                                let title: str = decoded.replace("\n", " ").replace("\r", " ").replace("\t", " ")
+                                let out: str = ""
+                                for word in title.split_whitespace() {
+                                    if !out.is_empty() { out.push(" ") }
+                                    out.push(word.clone())
+                                }
+                                let trimmed: str = out.trim().clone()
+                                if trimmed.is_empty() || trimmed.contains("\u{FFFD}") {
+                                    return .None
+                                }
+                                let limit: u64 = if trimmed.len() > 4096 { 4096 } else { trimmed.len() }
+                                let mut_end: u64 = limit
+                                while mut_end > 0 && !std.text.is_char_boundary(trimmed.clone(), mut_end) {
+                                    mut_end -= 1u64
+                                }
+                                let bounded: str = trimmed[0..mut_end].clone()
+                                let count: u64 = 0u64
+                                let cut: u64 = bounded.len()
+                                for pair in bounded.char_indices() {
+                                    if count >= 300u64 {
+                                        cut = pair.0
+                                        break
+                                    }
+                                    count += 1u64
+                                }
+                                return .Some(bounded[0..cut].clone())
+                            },
+                        }
+                    },
+                }
+            }
+        }
+        mut_i += 1u64
+    }
+    .None
 }
 
 pub fn fetch_url_title(url: str) -> Option<str>
@@ -110,9 +315,14 @@ pub fn fetch_url_title(url: str) -> Option<str>
     if !is_safe_target_url(url, false) {
         fail werr("URL_INVALID")
     }
-    let request: http.ClientRequest = http.ClientRequest.get(url.clone())
+    let base: http.ClientRequest = http.ClientRequest.get(url.clone())
         .with_header("Accept", "text/html,application/xhtml+xml") catch { _ => fail werr("URL_INVALID") }
-    let response: http.ClientResponse = http.Client.execute(request) catch { _ => fail werr("URL_FETCH_FAILED") }
+    let request: http.ClientRequest = base
+        .with_timeout(http.ClientTimeout { connect_ms: 4_000, headers_ms: 8_000, idle_ms: 8_000, total_ms: 8_000 })
+        .with_max_response_bytes(MAX_HTML_BYTES + 1u64)
+    let response: http.ClientResponse = http.execute_with_redirects(request, http.RedirectConfig { max_redirects: 5u32 }) catch {
+        _ => fail werr("URL_FETCH_FAILED"),
+    }
     if !response.is_ok() {
         fail werr("URL_FETCH_FAILED")
     }
@@ -131,6 +341,63 @@ pub fn fetch_url_title(url: str) -> Option<str>
 pub struct AudioProxy {
     pub content_type: str
     pub bytes: Vec<u8>
+}
+
+priv fn send_all_fd(fd: std.os.Fd, data: [u8]) -> bool needs { std.sys.Net } {
+    try { std.sys.Net.send(fd, data)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn stream_audio_to_fd(
+    url: str,
+    fd: std.os.Fd,
+    head_only: bool,
+) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl }
+{
+    if !is_safe_target_url(url.clone(), true) {
+        return false
+    }
+    let base: http.ClientRequest = http.ClientRequest.get(url)
+    let with_accept: http.ClientRequest = base.with_header("Accept", "audio/mpeg") catch { _ => return false }
+    let request: http.ClientRequest = with_accept.with_timeout(http.ClientTimeout { connect_ms: 4_000, headers_ms: 15_000, idle_ms: 15_000, total_ms: 0 })
+    let opened: http.OpenedResponse = http.Client.open(request) catch { _ => return false }
+    let (status, headers, body) = http.OpenedResponse.into_parts(move opened)
+    if status < 200u16 || status >= 300u16 {
+        http.Client.close_body_quiet(move body)
+        return false
+    }
+    let content_type: str = http.ClientHeaders.get(headers, "content-type") ?? "audio/mpeg"
+    let head: str = "HTTP/1.1 200 OK\r\nContent-Type: ${content_type}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n"
+    if !send_all_fd(fd, std.bytes.of_str(head)) {
+        http.Client.close_body_quiet(move body)
+        return false
+    }
+    if head_only {
+        http.Client.close_body_quiet(move body)
+        return true
+    }
+    let failed: bool = false
+    let done: bool = false
+    while !done && !failed {
+        let chunk_res: Option<http.ClientBodyChunk> = try {
+            .Some(http.Client.read_body(mut body, 16_384u64)?)
+        } catch { _ => .None }
+        match chunk_res {
+            .None => failed = true,
+            .Some(chunk) => {
+                if chunk.data.len() > 0u64 {
+                    if !send_all_fd(fd, chunk.data.view_of()) {
+                        failed = true
+                    }
+                }
+                if chunk.done {
+                    done = true
+                }
+            },
+        }
+    }
+    http.Client.close_body_quiet(move body)
+    !failed
 }
 
 pub fn fetch_audio_bytes(url: str) -> AudioProxy

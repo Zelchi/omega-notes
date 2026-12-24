@@ -938,13 +938,14 @@ pub fn codex_event_loop(
 pub fn codex_worker(
     documents: str,
     cache: str,
+    dev_mode: bool,
     codex_program: Option<str>,
     requests: Shared<Mutex<Vec<str>>>,
     responses: Shared<Mutex<Vec<str>>>,
     link_answers: Shared<Mutex<Vec<str>>>,
     stop: Shared<Mutex<u64>>,
 ) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random } {
-    let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context(documents, cache)
+    let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context_mode(documents, cache, dev_mode)
     let alive: bool = true
     while alive {
         if stop_requested(stop) {

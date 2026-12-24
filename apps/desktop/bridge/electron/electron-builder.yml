@@ -21,7 +21,7 @@ extraMetadata:
   main: bridge/electron/main.mjs
   desktopName: com.omegastudy.app.desktop
 extraResources:
-  - from: backend/target/release
+  - from: backend-blood
     to: bin
     filter:
       - omega-notes-backend

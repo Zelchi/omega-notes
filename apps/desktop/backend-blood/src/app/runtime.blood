@@ -20,25 +20,47 @@ pub struct ActiveVaultDirectories {
     pub backups: str
 }
 
+pub struct NoteReadState {
+    pub cancelled: bool
+    pub active: bool
+    pub expires_at: u64
+}
+
+pub struct NoteReadRegistry {
+    pub entries: Map<str, NoteReadState>
+}
+
+pub fn new_note_read_registry() -> NoteReadRegistry {
+    NoteReadRegistry { entries: Map.new<str, NoteReadState>() }
+}
+
 pub struct AppContext {
     pub documents: str
     pub cache: str
+    pub dev_mode: bool
     pub active: Option<ActiveVaultDirectories>
     pub pomodoro: omega_notes.pomodoro.PomodoroTimer
     pub updates: omega_notes.updates.UpdateState
     pub ai: omega_notes.ai.AiState
     pub observers: omega_notes.notes.ExternalObserverState
     pub media_stream: omega_notes.media.stream.MediaStream
+    pub note_reads: NoteReadRegistry
 }
 
 pub fn new_app_context(documents: str, cache: str) -> AppContext {
-    AppContext { documents: documents.clone(), cache: cache.clone(), active: .None, pomodoro: omega_notes.pomodoro.new_timer(), updates: omega_notes.updates.new_update_state(), ai: omega_notes.ai.new_ai_state(), observers: omega_notes.notes.new_external_observer_state(), media_stream: omega_notes.media.stream.new_media_stream(0, "") }
+    new_app_context_mode(documents, cache, false)
+}
+
+pub fn new_app_context_mode(documents: str, cache: str, dev_mode: bool) -> AppContext {
+    AppContext { documents: documents.clone(), cache: cache.clone(), dev_mode: dev_mode, active: .None, pomodoro: omega_notes.pomodoro.new_timer(), updates: omega_notes.updates.new_update_state(), ai: omega_notes.ai.new_ai_state(), observers: omega_notes.notes.new_external_observer_state(), media_stream: omega_notes.media.stream.new_media_stream(0, ""), note_reads: new_note_read_registry() }
 }
 
 const DATA_DIRECTORY_NAME: str = "Ômega Notes"
+const DATA_DIRECTORY_NAME_DEV: str = "Ômega Notes Dev"
 
 pub fn app_directory(app: AppContext) -> str needs { std.sys.Fs } fails { RuntimeError } {
-    let base: str = std.path.join(app.documents.clone(), DATA_DIRECTORY_NAME)
+    let dir_name: str = if app.dev_mode { DATA_DIRECTORY_NAME_DEV.clone() } else { DATA_DIRECTORY_NAME.clone() }
+    let base: str = std.path.join(app.documents.clone(), dir_name)
     try { omega_notes.vaults.ensure_app_directory(base)? } catch {
         omega_notes.vaults.VaultError { message } => fail rerr(message),
     }

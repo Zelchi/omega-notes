@@ -117,7 +117,7 @@ test "summary index cache persists and matches content stats" {
         let vault_id: str = lib.vaults[0].id.clone()
         let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
         let note: omega_notes.notes.StudyNote = omega_notes.notes.commands.create_note(app, "Nota", .None)?
-        let _ = omega_notes.notes.commands.list_notes(app, false)?
+        let _ = omega_notes.notes.commands.list_notes(app, .Some(vault_id.clone()), false)?
         let (notes_dir, _) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
         let index: Option<omega_notes.app.summary_index.SummaryIndex> = omega_notes.app.summary_index.read_summary_index(notes_dir.clone())
         assert index is .Some(found) && found.entries.len() == 1
@@ -203,14 +203,14 @@ test "notes_changes reports incremental changes and full resync baseline" {
         let vault_id: str = lib.vaults[0].id.clone()
         let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
         let observer: str = std.Uuid.v7()?.text()
-        let first = omega_notes.notes.commands.notes_changes(mut app, vault_id.clone(), observer.clone())?
+        let first = omega_notes.notes.commands.notes_changes(mut app, vault_id.clone(), observer.clone(), .None)?
         assert first.full_resync && first.change_token is .Some(_)
         omega_notes.notes.commands.acknowledge_note_changes(mut app, observer.clone(), first.change_token ?? "")?
         let note: omega_notes.notes.StudyNote = omega_notes.notes.commands.create_note(app, "Nota", .None)?
-        let second = omega_notes.notes.commands.notes_changes(mut app, vault_id.clone(), observer.clone())?
+        let second = omega_notes.notes.commands.notes_changes(mut app, vault_id.clone(), observer.clone(), .None)?
         assert !second.full_resync && second.notes.len() == 1 && second.notes[0].id == note.id
         omega_notes.notes.commands.acknowledge_note_changes(mut app, observer.clone(), second.change_token ?? "")?
-        let third = omega_notes.notes.commands.notes_changes(mut app, vault_id, observer)?
+        let third = omega_notes.notes.commands.notes_changes(mut app, vault_id, observer, .None)?
         assert !third.full_resync && third.notes.len() == 0 && third.change_token is .None
     }
 }
@@ -374,9 +374,9 @@ test "remote radio sources persist and resolve for the media worker" {
         omega_notes.media.stream.register_remote_source(app_dir.clone(), id.clone(), "https://radio.example/live.mp3")
         let sources = omega_notes.media.stream.read_remote_sources(app_dir)
         assert sources.lookup(id.clone()) == .Some("https://radio.example/live.mp3".clone())
-        let resolved = omega_notes.media.stream.resolve_remote_source_for_documents(documents, id.clone())
+        let resolved = omega_notes.media.stream.resolve_remote_source_for_documents(documents, id.clone(), false)
         assert resolved == .Some((id.clone(), "https://radio.example/live.mp3".clone()))
-        assert omega_notes.media.stream.resolve_remote_source_for_documents(documents, "00000000-0000-7000-8000-000000000000") is .None
+        assert omega_notes.media.stream.resolve_remote_source_for_documents(documents, "00000000-0000-7000-8000-000000000000", false) is .None
     }
 }
 

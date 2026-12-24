@@ -54,8 +54,13 @@ pub fn ensure_key_directory(app_directory: str) -> () needs { std.sys.Fs } fails
         std.sys.IoError { .. } => fail StorageError { message: "Não foi possível acessar a pasta .key." },
     }
     match st {
-        .Some(info) => if !(info.kind is .Dir) {
-            fail StorageError { message: "A pasta .key precisa ser um diretório local." }
+        .Some(info) => {
+            if !(info.kind is .Dir) {
+                fail StorageError { message: "A pasta .key precisa ser um diretório local." }
+            }
+            if (info.mode & 0o777u16) != 0o700u16 {
+                fail StorageError { message: "A pasta .key precisa ter permissões 0700." }
+            }
         },
         .None => {}
     }
@@ -93,7 +98,7 @@ pub fn atomic_write_checked(
             fail StorageError { message: "NOTE_EXTERNAL_CONFLICT" }
         }
     }
-    try { std.sys.Fs.write_atomic(path, bytes)? } catch {
+    try { std.sys.Fs.write_durable(path, bytes, std.os.SyncMode.Stable)? } catch {
         std.sys.IoError { .. } => fail StorageError { message: "Não foi possível gravar o arquivo com segurança." },
     }
 }

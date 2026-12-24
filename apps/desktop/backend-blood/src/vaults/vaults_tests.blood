@@ -52,9 +52,9 @@ test "notes commands work through the active vault" {
 
         let note: omega_notes.notes.StudyNote = omega_notes.notes.commands.create_note(app, "Minha nota", .None)?
         assert note.title == "Minha nota"
-        let listed: omega_notes.notes.NoteLibrary = omega_notes.notes.commands.list_notes(app, false)?
+        let listed: omega_notes.notes.NoteLibrary = omega_notes.notes.commands.list_notes(app, .Some(vault_id.clone()), false)?
         assert listed.notes.len() == 1 && listed.notes[0].id == note.id
-        let loaded: omega_notes.notes.StudyNote = omega_notes.notes.commands.get_note(app, note.id.clone())?
+        let loaded: omega_notes.notes.StudyNote = omega_notes.notes.commands.get_note(mut app, vault_id.clone(), note.id.clone(), .None)?
         assert loaded.id == note.id
 
         let saved: omega_notes.notes.NoteSaveResult = omega_notes.notes.commands.save_note(
@@ -86,8 +86,8 @@ test "notes commands work through the active vault" {
 
         let issues: Vec<omega_notes.notes.NoteLoadIssue> = omega_notes.notes.commands.delete_note(app, note.id.clone())?
         assert issues.is_empty()
-        assert omega_notes.notes.commands.list_notes(app, false)?.notes.len() == 0
-        let deleted_ids: Vec<str> = omega_notes.notes.commands.list_deleted_note_ids(app)?
+        assert omega_notes.notes.commands.list_notes(app, .Some(vault_id.clone()), false)?.notes.len() == 0
+        let deleted_ids: Vec<str> = omega_notes.notes.commands.list_deleted_note_ids(mut app, vault_id.clone(), .None)?
         assert deleted_ids.len() == 1 && deleted_ids[0] == note.id
         let restored: omega_notes.notes.NoteSaveResult = omega_notes.notes.commands.restore_deleted_note(app, note.id.clone())?
         assert restored.note.id == note.id && restored.note.title == "Título novo"

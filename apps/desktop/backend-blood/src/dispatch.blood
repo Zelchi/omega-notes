@@ -98,9 +98,13 @@ pub fn dispatch(
     }
     fails { DispatchError }
 {
+    if command == "resolve_note_image_path" {
+        let result: str = try { omega_notes.images.commands.resolve_note_image_path(app, arg_str(args, "vaultId")?, arg_str(args, "imageId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return to_value(result)?
+    }
     if command == "cancel_note_read" {
         let operation_id: str = arg_str(args, "operationId")?
-        omega_notes.notes.commands.cancel_note_read(operation_id)
+        try { omega_notes.notes.commands.cancel_note_read(mut app, operation_id)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
         return null_value()
     }
     if command == "initialize_pomodoro_timer" {
@@ -136,22 +140,19 @@ pub fn dispatch(
         return to_value(result)?
     }
     if command == "list_notes" {
+        let vault_id: Option<str> = arg_opt<str>(args, "vaultId")?
         let external: Option<bool> = arg_opt<bool>(args, "external")?
         let result: omega_notes.notes.NoteLibrary = try {
-            omega_notes.notes.commands.list_notes(app, external ?? false)?
+            omega_notes.notes.commands.list_notes(app, vault_id, external ?? false)?
         } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
         return to_value(result)?
     }
     if command == "stream_note_summaries" {
-        let vault_id: str = arg_str(args, "vaultId")?
-        let external: Option<bool> = arg_opt<bool>(args, "external")?
-        let _ = try { omega_notes.notes.commands.list_notes(app, external ?? false)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        let _ = vault_id
         return null_value()
     }
     if command == "notes_changes" {
         let result: omega_notes.notes.NoteChangeSet = try {
-            omega_notes.notes.commands.notes_changes(mut app, arg_str(args, "vaultId")?, arg_str(args, "observerId")?)?
+            omega_notes.notes.commands.notes_changes(mut app, arg_str(args, "vaultId")?, arg_str(args, "observerId")?, arg_opt<str>(args, "operationId")?)?
         } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
         return to_value(result)?
     }
@@ -160,7 +161,8 @@ pub fn dispatch(
         return null_value()
     }
     if command == "get_note" {
-        let result: omega_notes.notes.StudyNote = try { omega_notes.notes.commands.get_note(app, arg_str(args, "noteId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        let vault_id: str = arg_str(args, "vaultId")?
+        let result: omega_notes.notes.StudyNote = try { omega_notes.notes.commands.get_note(mut app, vault_id, arg_str(args, "noteId")?, arg_opt<str>(args, "operationId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
         return to_value(result)?
     }
     if command == "list_note_media" {
@@ -168,7 +170,7 @@ pub fn dispatch(
         return to_value(result)?
     }
     if command == "list_deleted_note_ids" {
-        let result = try { omega_notes.notes.commands.list_deleted_note_ids(app)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
+        let result = try { omega_notes.notes.commands.list_deleted_note_ids(mut app, arg_str(args, "vaultId")?, arg_opt<str>(args, "operationId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
         return to_value(result)?
     }
     if command == "create_note" {
@@ -458,7 +460,7 @@ pub fn dispatch(
         return to_value(result)?
     }
     if command == "updater_ready" {
-        return to_value(omega_notes.updates.ready())?
+        return to_value(omega_notes.updates.ready(app.dev_mode))?
     }
     if command == "updater_check" {
         let result: Option<omega_notes.updates.UpdateInfo> = try { omega_notes.updates.check(mut app)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }

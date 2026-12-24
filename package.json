@@ -7,15 +7,15 @@
     ],
     "scripts": {
         "dev": "node scripts/desktop.mjs dev",
-        "typecheck": "yarn workspace omega-notes-desktop typecheck",
-        "test:desktop": "yarn workspace omega-notes-desktop test",
-        "test:desktop:coverage": "yarn workspace omega-notes-desktop test:coverage",
-        "build": "yarn workspace omega-notes-desktop build",
+        "typecheck": "node node_modules/typescript/bin/tsc --project apps/desktop/frontend/tsconfig.json --noEmit",
+        "test:desktop": "cd apps/desktop && node --conditions=browser --import ./frontend/test/register.mjs --experimental-strip-types --test frontend/test/*.test.mjs",
+        "test:desktop:coverage": "cd apps/desktop && node --conditions=browser --import ./frontend/test/register.mjs --experimental-strip-types --experimental-test-coverage --test frontend/test/*.test.mjs",
+        "build": "node scripts/frontend-build.mjs",
         "dev:desktop": "node scripts/desktop.mjs dev",
         "build:desktop": "node scripts/desktop.mjs build",
-        "dev:desktop:electron": "node scripts/desktop.mjs electron dev",
-        "dev:desktop:blood": "node scripts/desktop-blood.mjs",
-        "build:desktop:electron": "node scripts/desktop.mjs electron build",
+        "dev:desktop:electron": "node scripts/desktop-electron.mjs dev",
+        "dev:desktop:blood": "node scripts/desktop-electron.mjs dev",
+        "build:desktop:electron": "node scripts/desktop-electron.mjs build",
         "dev:desktop:tauri": "node scripts/desktop.mjs tauri dev",
         "build:desktop:tauri": "node scripts/desktop.mjs tauri build",
         "release:prepare": "node scripts/desktop-release.mjs prepare",
@@ -24,7 +24,7 @@
         "build:web": "yarn workspace omega-notes-web build",
         "preview:web": "yarn workspace omega-notes-web preview",
         "dev:frontend": "yarn workspace omega-notes-desktop dev",
-        "test:electron": "cargo build --locked --manifest-path apps/desktop/backend/Cargo.toml && node --test apps/desktop/bridge/electron/test/*.test.mjs",
-        "test:backend": "cargo test --locked --manifest-path apps/desktop/backend/Cargo.toml"
+        "test:electron": "node scripts/test-electron.mjs",
+        "test:backend": "node scripts/test-backend-blood.mjs"
     }
 }

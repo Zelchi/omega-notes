@@ -1,0 +1,17 @@
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import { backendBlood, buildBlood, findBlood } from './blood.mjs';
+
+const blood = findBlood();
+const run = (command, args, options = {}) => {
+    const result = spawnSync(command, args, { cwd: backendBlood, stdio: 'inherit', env: { ...process.env, PATH: `${join(process.env.HOME ?? '', '.blood', 'bin')}:${process.env.PATH ?? ''}` }, ...options });
+    if (result.error) throw result.error;
+    if (result.status !== 0) process.exit(result.status ?? 1);
+};
+
+run(blood, ['check']);
+run(blood, ['test']);
+buildBlood();
+for (const script of ['ai_codex_smoke.py', 'mcp_smoke.py', 'cli_smoke.py', 'opencode_smoke.py', 'parity.py']) {
+    run('python3', [join('scripts', script)]);
+}

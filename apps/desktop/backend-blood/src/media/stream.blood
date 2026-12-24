@@ -231,8 +231,35 @@ pub fn serve_request(
     resolve_media_path: (str, str) -> Option<str>,
 ) -> Vec<u8> needs { std.sys.Fs } {
     let _ = remote_source
+    let prepared = prepare_media_response(request.clone(), token, resolve_media_path)
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_bytes(prepared.0.view_of())
+    match prepared.1 {
+        .Some(plan) => if plan.3 && plan.2 > 0u64 {
+            let bytes: Vec<u8> = try { std.sys.Fs.read(plan.0.clone())? } catch { std.sys.IoError { .. } => [] }
+            if plan.1 + plan.2 <= bytes.len() {
+                out.push_bytes(bytes[plan.1..plan.1 + plan.2])
+            }
+        },
+        .None => {},
+    }
+    std.bytes.Bytes.into_vec(out)
+}
+
+priv fn bytes_from_vec(bytes: Vec<u8>) -> std.bytes.Bytes {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_bytes(bytes.view_of())
+    out
+}
+
+/// Returns (response head bytes, optional (path, range start, range length, include body)).
+priv fn prepare_media_response(
+    request: str,
+    token: str,
+    resolve_media_path: (str, str) -> Option<str>,
+) -> (std.bytes.Bytes, Option<(str, u64, u64, bool)>) needs { std.sys.Fs } {
     if request.len() > MAX_REQUEST_BYTES {
-        return respond_empty("431 Request Header Fields Too Large", [])
+        return (bytes_from_vec(respond_empty("431 Request Header Fields Too Large", [])), .None)
     }
     let sep_opt: Option<u64> = .None
     for i in 0..request.len() {
@@ -242,27 +269,27 @@ pub fn serve_request(
         }
     }
     if sep_opt is .None {
-        return respond_empty("400 Bad Request", [])
+        return (bytes_from_vec(respond_empty("400 Bad Request", [])), .None)
     }
     let head_end: u64 = sep_opt ?? 0
     let head: str = request[0..head_end].clone()
     let lines: Vec<str> = head.lines()
     if lines.len() == 0 {
-        return respond_empty("400 Bad Request", [])
+        return (bytes_from_vec(respond_empty("400 Bad Request", [])), .None)
     }
     let request_line: str = lines[0].clone()
     let parts: Vec<str> = request_line.split_whitespace()
     if parts.len() != 3 {
-        return respond_empty("400 Bad Request", [])
+        return (bytes_from_vec(respond_empty("400 Bad Request", [])), .None)
     }
     let method: str = parts[0].clone()
     let path: str = parts[1].clone()
     let version: str = parts[2].clone()
     if path.is_empty() || (version != "HTTP/1.0" && version != "HTTP/1.1") {
-        return respond_empty("400 Bad Request", [])
+        return (bytes_from_vec(respond_empty("400 Bad Request", [])), .None)
     }
     if method != "GET" && method != "HEAD" && method != "OPTIONS" {
-        return respond_empty("405 Method Not Allowed", ["Allow: GET, HEAD, OPTIONS"])
+        return (bytes_from_vec(respond_empty("405 Method Not Allowed", ["Allow: GET, HEAD, OPTIONS"])), .None)
     }
     let range_header: Option<str> = .None
     for i in 1..lines.len() {
@@ -271,7 +298,7 @@ pub fn serve_request(
             break
         }
         if line.starts_with(" ") || line.starts_with("\t") {
-            return respond_empty("400 Bad Request", [])
+            return (bytes_from_vec(respond_empty("400 Bad Request", [])), .None)
         }
         let colon_opt: Option<u64> = .None
         for j in 0..line.len() {
@@ -281,67 +308,68 @@ pub fn serve_request(
             }
         }
         if colon_opt is .None {
-            return respond_empty("400 Bad Request", [])
+            return (bytes_from_vec(respond_empty("400 Bad Request", [])), .None)
         }
         let colon: u64 = colon_opt ?? 0
         let name: str = line[0..colon].clone()
         let value: str = line[colon + 1..].trim().clone()
         if !valid_header_name(name.clone()) {
-            return respond_empty("400 Bad Request", [])
+            return (bytes_from_vec(respond_empty("400 Bad Request", [])), .None)
         }
         if std.text.ascii_lower_str(name) == "range" {
             if range_header is .Some(_) {
-                return respond_empty("400 Bad Request", [])
+                return (bytes_from_vec(respond_empty("400 Bad Request", [])), .None)
             }
             range_header = .Some(value)
         }
     }
-    if parse_music_path(path.clone(), token) is .Some(_) {
-        return respond_empty("502 Bad Gateway", [])
+    if parse_music_path(path.clone(), token.clone()) is .Some(_) {
+        return (bytes_from_vec(respond_empty("502 Bad Gateway", [])), .None)
     }
     let parsed_opt = parse_media_path(path.clone(), token)
     if parsed_opt is .None {
-        return respond_empty("404 Not Found", [])
+        return (bytes_from_vec(respond_empty("404 Not Found", [])), .None)
     }
     let (media_type, media_id, extension) = parsed_opt ?? ("", "", "")
     if method == "OPTIONS" {
         if media_type != "pdf" || resolve_media_path(media_id.clone(), media_type.clone()) is .None {
-            return respond_empty("404 Not Found", [])
+            return (bytes_from_vec(respond_empty("404 Not Found", [])), .None)
         }
-        return respond_empty("204 No Content", [
+        return (bytes_from_vec(respond_empty("204 No Content", [
             "Access-Control-Allow-Origin: *",
             "Access-Control-Allow-Methods: GET, HEAD, OPTIONS",
             "Access-Control-Allow-Headers: Range",
             "Access-Control-Max-Age: 600",
-        ])
+        ])), .None)
     }
     let media_path_opt: Option<str> = resolve_media_path(media_id.clone(), media_type.clone())
     if media_path_opt is .None {
-        return respond_empty("404 Not Found", [])
+        return (bytes_from_vec(respond_empty("404 Not Found", [])), .None)
     }
     let media_path: str = media_path_opt ?? ""
     let actual_ext: str = omega_notes.notes.note_file_extension(media_path.clone()) ?? ""
     if std.text.ascii_lower_str(actual_ext) != std.text.ascii_lower_str(extension.clone()) {
-        return respond_empty("404 Not Found", [])
+        return (bytes_from_vec(respond_empty("404 Not Found", [])), .None)
     }
-    if !omega_notes.storage.is_safe_regular_file(media_path.clone()) {
-        return respond_empty("404 Not Found", [])
+    let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(media_path.clone())?) } catch { std.sys.IoError { .. } => .None }
+    if st_opt is .None {
+        return (bytes_from_vec(respond_empty("404 Not Found", [])), .None)
     }
-    let file_bytes: Vec<u8> = try { std.sys.Fs.read(media_path.clone())? } catch { std.sys.IoError { .. } => return respond_empty("404 Not Found", []) }
-    let size: u64 = file_bytes.len()
+    let st: std.sys.Stat = st_opt ?? std.sys.Stat { kind: .Other, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 }
+    if !(st.kind is .File) || !omega_notes.storage.is_safe_regular_file(media_path.clone()) {
+        return (bytes_from_vec(respond_empty("404 Not Found", [])), .None)
+    }
+    let size: u64 = st.len
     let range: RangeResult = parse_byte_range(range_header, size)
     if range is .Invalid {
-        return respond_empty("416 Range Not Satisfiable", ["Content-Range: bytes */${size}"])
+        return (bytes_from_vec(respond_empty("416 Range Not Satisfiable", ["Content-Range: bytes */${size}"])), .None)
     }
     let mime_opt = media_content_type(media_type.clone(), extension.clone())
     if mime_opt is .None {
-        return respond_empty("415 Unsupported Media Type", [])
+        return (bytes_from_vec(respond_empty("415 Unsupported Media Type", [])), .None)
     }
     let mime: str = mime_opt ?? "application/octet-stream"
     let status: str = if range is .Range { "206 Partial Content" } else { "200 OK" }
-    let start: u64 = 0
-    let end: u64 = if size > 0 { size - 1 } else { 0 }
-    if range is .Range { start = 0; end = 0; let r = range; start = 0; end = 0 }
     let rstart: u64 = 0
     let rend: u64 = if size > 0 { size - 1 } else { 0 }
     match range {
@@ -363,10 +391,8 @@ pub fn serve_request(
         out.push_str("Content-Range: bytes ${rstart}-${rend}/${size}\r\n")
     }
     out.push_str("\r\n")
-    if method != "HEAD" && length > 0 {
-        out.push_bytes(file_bytes[rstart..rend + 1])
-    }
-    std.bytes.Bytes.into_vec(out)
+    let include_body: bool = method != "HEAD" && length > 0u64
+    (out, .Some((media_path, rstart, length, include_body)))
 }
 
 pub fn serve_request_full(
@@ -465,11 +491,22 @@ pub fn serve_connection_full(
         if found { break }
     }
     let request: str = std.text.from_utf8_lossy(data.view_of())
-    let response: Vec<u8> = serve_request_full(request, token, remote_source, resolve_media_path)
-    let sent_ok: bool = try { std.sys.Net.send(fd, response)?; true } catch { std.sys.IoError { kind, .. } => kind is .WouldBlock }
-    if !sent_ok {
-        std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000 })
+    let method: str = request_method(request.clone())
+    let path: str = request_path(request.clone())
+    match parse_music_path(path, token.clone()) {
+        .Some(source_id) => match remote_source {
+            .Some(found) => if found.0 == source_id && (method == "GET" || method == "HEAD") {
+                let _ = omega_notes.web.stream_audio_to_fd(found.1.clone(), fd, method == "HEAD")
+                let _ = closed
+                try { std.sys.Net.shutdown_write(fd)? } catch { std.sys.IoError { .. } => () }
+                return
+            },
+            .None => {},
+        },
+        .None => {},
     }
+    let response: Vec<u8> = serve_request_full(request, token, remote_source, resolve_media_path)
+    let sent_ok: bool = try { std.sys.Net.send(fd, response)?; true } catch { std.sys.IoError { .. } => false }
     let _ = closed
     try { std.sys.Net.shutdown_write(fd)? } catch { std.sys.IoError { .. } => () }
 }
@@ -509,8 +546,8 @@ pub fn serve_media_loop(
     }
 }
 
-pub fn resolve_media_for_documents(documents: str, media_id: str, media_type: str) -> Option<str> needs { std.sys.Fs } {
-    let app = omega_notes.app.runtime.new_app_context(documents.clone(), "")
+pub fn resolve_media_for_documents(documents: str, media_id: str, media_type: str, dev_mode: bool) -> Option<str> needs { std.sys.Fs } {
+    let app = omega_notes.app.runtime.new_app_context_mode(documents.clone(), "", dev_mode)
     let directory: Option<str> = try { .Some(omega_notes.app.runtime.app_directory(app)?) } catch {
         omega_notes.app.runtime.RuntimeError { .. } => return .None,
     }
@@ -559,6 +596,7 @@ pub fn media_worker(
     listener: std.os.Fd,
     token: str,
     documents: str,
+    dev_mode: bool,
     stop: std.sync.Shared<std.sync.Mutex<u64>>,
 ) -> () needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Stdio, http.Client, http.ClientFetchCtrl } {
     let running: bool = true
@@ -578,7 +616,7 @@ pub fn media_worker(
             match accepted {
                 .None => {}
                 .Some(fd) => {
-                    serve_connection_media(fd, token.clone(), documents.clone())
+                    serve_connection_media(fd, token.clone(), documents.clone(), dev_mode)
                     std.sys.Net.close_quiet(move fd)
                 }
             }
@@ -618,8 +656,8 @@ pub fn read_remote_sources(app_directory: str) -> Map<str, str> needs { std.sys.
     try { std.json.decode<Map<str, str>>(text)? } catch { std.json.Bad { .. } => Map.new<str, str>() }
 }
 
-pub fn resolve_remote_source_for_documents(documents: str, source_id: str) -> Option<(str, str)> needs { std.sys.Fs } {
-    let app = omega_notes.app.runtime.new_app_context(documents.clone(), "")
+pub fn resolve_remote_source_for_documents(documents: str, source_id: str, dev_mode: bool) -> Option<(str, str)> needs { std.sys.Fs } {
+    let app = omega_notes.app.runtime.new_app_context_mode(documents.clone(), "", dev_mode)
     let directory_opt: Option<str> = try { .Some(omega_notes.app.runtime.app_directory(app)?) } catch {
         omega_notes.app.runtime.RuntimeError { .. } => .None,
     }
@@ -631,6 +669,19 @@ pub fn resolve_remote_source_for_documents(documents: str, source_id: str) -> Op
     match sources.lookup(source_id.clone()) {
         .Some(url) => .Some((source_id.clone(), url)),
         .None => .None,
+    }
+}
+
+fn request_method(request: str) -> str {
+    let lines: Vec<str> = request.lines()
+    if lines.len() == 0 {
+        return ""
+    }
+    let parts: Vec<str> = lines[0].split_whitespace()
+    if parts.len() >= 1 {
+        parts[0].clone()
+    } else {
+        ""
     }
 }
 
@@ -651,6 +702,7 @@ pub fn serve_connection_media(
     fd: std.os.Fd,
     token: str,
     documents: str,
+    dev_mode: bool,
 ) -> () needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl } {
     let data: std.bytes.Bytes = std.bytes.Bytes.new()
     let attempts: u64 = 0
@@ -684,16 +736,56 @@ pub fn serve_connection_media(
     }
     let request: str = std.text.from_utf8_lossy(data.view_of())
     let path: str = request_path(request.clone())
+    let method: str = request_method(request.clone())
     let remote_pair: Option<(str, str)> = match parse_music_path(path.clone(), token.clone()) {
-        .Some(source_id) => resolve_remote_source_for_documents(documents.clone(), source_id),
+        .Some(source_id) => resolve_remote_source_for_documents(documents.clone(), source_id, dev_mode),
         .None => .None,
     }
-    let response: Vec<u8> = serve_request_full(request, token, remote_pair, { id: str, kind: str =>
-        resolve_media_for_documents(documents.clone(), id, kind)
+    match remote_pair {
+        .Some(pair) => if method == "GET" || method == "HEAD" {
+            let _ = omega_notes.web.stream_audio_to_fd(pair.1.clone(), fd, method == "HEAD")
+            try { std.sys.Net.shutdown_write(fd)? } catch { std.sys.IoError { .. } => () }
+            return
+        },
+        .None => {},
+    }
+    let prepared = prepare_media_response(request, token, { id: str, kind: str =>
+        resolve_media_for_documents(documents.clone(), id, kind, dev_mode)
     })
-    let sent: bool = try { std.sys.Net.send(fd, response)?; true } catch { std.sys.IoError { kind, .. } => kind is .WouldBlock }
-    if !sent {
-        std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000 })
+    let head_sent: bool = try { std.sys.Net.send(fd, prepared.0.view_of())?; true } catch { std.sys.IoError { .. } => false }
+    if head_sent {
+        match prepared.1 {
+            .Some(plan) => if plan.3 && plan.2 > 0u64 {
+                let file_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(plan.0.clone(), std.sys.OpenHow.Read)?) } catch { std.sys.IoError { .. } => .None }
+                match file_opt {
+                    .Some(file_fd) => {
+                        let offset: u64 = 0u64
+                        let sending: bool = true
+                        while sending && offset < plan.2 {
+                            let remaining: u64 = plan.2 - offset
+                            let want: u64 = if remaining > 65_536u64 { 65_536u64 } else { remaining }
+                            let chunk: Option<Vec<u8>> = try { .Some(std.sys.Fs.read_exact_at(file_fd, plan.1 + offset, want)?) } catch { std.sys.IoError { .. } => .None }
+                            match chunk {
+                                .None => sending = false,
+                                .Some(bytes) => if bytes.len() == 0u64 {
+                                    sending = false
+                                } else {
+                                    let sent_ok: bool = try { std.sys.Net.send(fd, bytes)?; true } catch { std.sys.IoError { .. } => false }
+                                    if !sent_ok {
+                                        sending = false
+                                    } else {
+                                        offset += bytes.len()
+                                    }
+                                },
+                            }
+                        }
+                        let _ = try { std.sys.Fs.close(file_fd)?; true } catch { std.sys.IoError { .. } => false }
+                    },
+                    .None => {},
+                }
+            },
+            .None => {},
+        }
     }
     try { std.sys.Net.shutdown_write(fd)? } catch { std.sys.IoError { .. } => () }
 }

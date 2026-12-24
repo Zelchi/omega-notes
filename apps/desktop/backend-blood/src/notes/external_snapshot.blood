@@ -39,11 +39,13 @@ fn xerr(message: str) -> NoteError {
 }
 
 pub fn scan_external_snapshot(directory: str) -> Map<str, ExternalFileStamp> needs { std.sys.Fs } fails { NoteError } {
-    let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(directory)? } catch {
+    let listing: std.os.DirListing = try { std.sys.Fs.list_lossless(directory)? } catch {
         std.sys.IoError { .. } => fail xerr("NOTE_READ_FAILED"),
     }
     let files: Map<str, ExternalFileStamp> = Map.new<str, ExternalFileStamp>()
-    for entry in entries {
+    for _invalid in listing.invalid {
+    }
+    for entry in listing.entries {
         let path: str = std.path.join(directory, entry.name.clone())
         if note_file_extension(path.clone()) != .Some("omega") {
             continue

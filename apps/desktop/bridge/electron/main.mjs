@@ -186,8 +186,8 @@ else {
     desktopReady = app.whenReady().then(async () => {
     const executable = development && process.env.OMEGA_BACKEND
         ? resolve(process.env.OMEGA_BACKEND)
-        : app.isPackaged ? join(process.resourcesPath, 'bin', `omega-notes-backend${process.platform === 'win32' ? '.exe' : ''}`) : join(desktop, 'backend/target/debug', `omega-notes-backend${process.platform === 'win32' ? '.exe' : ''}`);
-    backend = new Backend(executable, ['--documents-dir', development && process.env.OMEGA_DEV_DOCUMENTS || app.getPath('documents'), '--cache-dir', join(app.getPath('userData'), 'cache')], message => {
+        : app.isPackaged ? join(process.resourcesPath, 'bin', `omega-notes-backend${process.platform === 'win32' ? '.exe' : ''}`) : join(desktop, 'backend-blood', `omega-notes-backend${process.platform === 'win32' ? '.exe' : ''}`);
+    backend = new Backend(executable, [...(development ? ['--dev'] : []), '--documents-dir', development && process.env.OMEGA_DEV_DOCUMENTS || app.getPath('documents'), '--cache-dir', join(app.getPath('userData'), 'cache')], message => {
         if (message.event) emit(message.event, message.payload);
         else if (window && !window.isDestroyed()) window.webContents.send('omega:channel', message.channel, message.payload);
     }, error => { if (!quitting && window) dialog.showErrorBox('Ômega Notes', `O backend encerrou. Copie qualquer texto não salvo antes de reabrir o aplicativo.\n\n${error.message}`); });

@@ -128,7 +128,9 @@ priv fn call_tool(
     }
     let parent_opt: Option<str> = try { .Some(std.path.parent(directory.clone())?) } catch { NotFound { .. } => .None }
     let documents: str = parent_opt ?? directory.clone()
-    let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context(documents, std.path.join(directory.clone(), ".mcp-cache"))
+    let dir_name: str = try { std.path.file_name(directory.clone())? } catch { NotFound { .. } => "" }
+    let dev_mode: bool = dir_name == "Ômega Notes Dev"
+    let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context_mode(documents, std.path.join(directory.clone(), ".mcp-cache"), dev_mode)
     omega_notes.ai.run_note_tool(app, vault_id, name, arguments)
 }
 

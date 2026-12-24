@@ -60,6 +60,20 @@ priv fn arg_str_result(args: std.json.Value, key: str) -> Result<str, str> {
     }
 }
 
+priv fn arg_opt_str_result(args: std.json.Value, key: str) -> Result<Option<str>, str> {
+    match args.get_view(key) {
+        .Some(value) => if value.is_null() {
+            .Ok(.None)
+        } else {
+            match value.as_str() {
+                .Some(text) => .Ok(.Some(text)),
+                .None => .Err("Invalid argument ${key}".clone()),
+            }
+        },
+        .None => .Ok(.None),
+    }
+}
+
 priv fn arg_bool_result(args: std.json.Value, key: str) -> Result<bool, str> {
     match args.get_view(key) {
         .Some(value) => match value.as_bool() {
@@ -143,6 +157,26 @@ priv fn process_line(
         }
         if observer_id.is_empty() || observer_id.len() > 128 {
             write_error(request.id, "NOTE_READ_FAILED") catch { std.sys.IoError { .. } => {} }
+            return
+        }
+        let operation_id: Option<str> = match arg_opt_str_result(request.args.clone(), "operationId") {
+            .Ok(value) => value,
+            .Err(message) => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return },
+        }
+        let begun: bool = try {
+            omega_notes.notes.commands.begin_note_read(mut app, operation_id.clone())?
+            true
+        } catch {
+            omega_notes.app.runtime.RuntimeError { message } => {
+                write_error(request.id, message) catch { std.sys.IoError { .. } => {} }
+                false
+            },
+        }
+        if !begun { return }
+        let cancelled: bool = omega_notes.notes.commands.note_read_cancelled(app.clone(), operation_id.clone())
+        omega_notes.notes.commands.finish_note_read(mut app, operation_id)
+        if cancelled {
+            write_error(request.id, "NOTE_READ_CANCELLED") catch { std.sys.IoError { .. } => {} }
             return
         }
         let active_ok: bool = match app.active.clone() {
@@ -235,7 +269,8 @@ priv fn process_line(
                 let text: str = omega_notes.ai.field_str(request.args.clone(), "text")
                 let model_val: std.json.Value = omega_notes.ai.field_value(request.args.clone(), "model")
                 let effort_val: std.json.Value = omega_notes.ai.field_value(request.args.clone(), "effort")
-                let line: str = "{\"id\":${request.id},\"command\":\"ai_cli_send\",\"args\":{\"providerId\":${std.json.encode<str>(provider)},\"vaultId\":${std.json.encode<str>(vault_id)},\"requestId\":${std.json.encode<str>(request_id)},\"text\":${std.json.encode<str>(text)},\"model\":${std.json.Value.encode(model_val)},\"effort\":${std.json.Value.encode(effort_val)},\"connectionId\":${std.json.encode<str>(connection_id)}}}"
+                let purpose: str = omega_notes.ai.field_str(request.args.clone(), "purpose")
+                let line: str = "{\"id\":${request.id},\"command\":\"ai_cli_send\",\"args\":{\"providerId\":${std.json.encode<str>(provider)},\"vaultId\":${std.json.encode<str>(vault_id)},\"requestId\":${std.json.encode<str>(request_id)},\"text\":${std.json.encode<str>(text)},\"model\":${std.json.Value.encode(model_val)},\"effort\":${std.json.Value.encode(effort_val)},\"purpose\":${std.json.encode<str>(purpose)},\"connectionId\":${std.json.encode<str>(connection_id)}}}"
                 let response: str = dispatch_to_worker(cli_requests, cli_responses, line)
                 write_line("${response}\n") catch { std.sys.IoError { .. } => {} }
                 return
@@ -249,8 +284,41 @@ priv fn process_line(
         }
     }
     if request.command == "complete_ai_link_request" {
-        std.sync.Shared.with_mutex(ai_link_answers, { mut queue => queue.push(trimmed.clone()) })
-        write_result(request.id, std.json.Value.Null) catch { std.sys.IoError { .. } => {} }
+        let valid: bool = true
+        for key in ["ticket", "connectionId", "vaultId", "requestId"] {
+            match arg_str_result(request.args.clone(), key.clone()) {
+                .Ok(_) => {},
+                .Err(message) => {
+                    write_error(request.id, message) catch { std.sys.IoError { .. } => {} }
+                    valid = false
+                },
+            }
+        }
+        if valid {
+            match arg_bool_result(request.args.clone(), "approved") {
+                .Ok(_) => {},
+                .Err(message) => {
+                    write_error(request.id, message) catch { std.sys.IoError { .. } => {} }
+                    valid = false
+                },
+            }
+        }
+        if valid {
+            match request.args.get_view("error") {
+                .Some(value) if !value.is_null() => match value.as_str() {
+                    .Some(_) => {},
+                    .None => {
+                        write_error(request.id, "Invalid argument error") catch { std.sys.IoError { .. } => {} }
+                        valid = false
+                    },
+                },
+                _ => {},
+            }
+        }
+        if valid {
+            std.sync.Shared.with_mutex(ai_link_answers, { mut queue => queue.push(trimmed.clone()) })
+            write_result(request.id, std.json.Value.Null) catch { std.sys.IoError { .. } => {} }
+        }
         return
     }
     if is_ai_codex_command(request.command.clone()) {
@@ -392,7 +460,18 @@ pub fn main() -> u8 needs {
         std.sys.Stdio.eprintln("Missing --documents-dir or --cache-dir")
         return 1
     }
-    let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context(documents ?? "", cache ?? "")
+    let dev_arg: bool = false
+    for arg in cli.clone() {
+        if arg == "--dev" {
+            dev_arg = true
+        }
+    }
+    let env_dev: bool = match std.sys.Env.var("OMEGA_DEV".clone()) {
+        .Some(value) => value == "1" || value == "true",
+        .None => false,
+    }
+    let dev_mode: bool = dev_arg || env_dev
+    let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context_mode(documents ?? "", cache ?? "", dev_mode)
     let initialized: bool = try {
         omega_notes.app.setup.initialize_app(mut app)?
         true
@@ -411,7 +490,7 @@ pub fn main() -> u8 needs {
     }
     let media_token: str = token_opt ?? ""
     provide { std.tasks.PoolTasks, std.sys.Host } {
-        provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }), http.DnsLookup } {
+        provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: false }), http.DnsLookup } {
                 let bound = omega_notes.media.stream.bind_loopback_listener()?
                 let (listener, media_port) = bound
                 std.sys.Net.set_nonblocking(listener, true) catch {
@@ -423,6 +502,7 @@ pub fn main() -> u8 needs {
                 app.media_stream = omega_notes.media.stream.new_media_stream(media_port, media_token.clone())
                 let stop = std.sync.Shared.new_mutex<u64>(0)
                 let documents_dir: str = app.documents.clone()
+                let worker_dev: bool = app.dev_mode
                 let cache_dir: str = app.cache.clone()
                 let codex_program: Option<str> = std.sys.which("codex", .BinaryOnly)
                 let ai_requests: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new())
@@ -432,18 +512,25 @@ pub fn main() -> u8 needs {
                 let cli_responses: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new())
                 let claude_program: Option<str> = std.sys.which("claude", .BinaryOnly)
                 let agy_program: Option<str> = std.sys.which("agy", .BinaryOnly)
+                let agy_profile: Option<str> = match std.sys.Env.var("ANTIGRAVITY_GEMINI_DIR".clone()) {
+                    .Some(v) => if v.is_empty() { .None } else { .Some(v) },
+                    .None => match std.sys.Env.var("HOME".clone()) {
+                        .Some(h) => .Some(std.path.join(h, ".gemini")),
+                        .None => .None,
+                    },
+                }
                 let opencode_program: Option<str> = std.sys.which("opencode", .BinaryOnly)
                 let self_exe: str = try { std.sys.Process.self_path()? } catch { std.sys.IoError { .. } => "" }
                 let failed: bool = false
                 scope {
                     let worker = fork {
-                        omega_notes.media.stream.media_worker(listener, media_token.clone(), documents_dir, stop)
+                        omega_notes.media.stream.media_worker(listener, media_token.clone(), documents_dir, worker_dev, stop)
                     }
                     let codex_worker = fork {
-                        omega_notes.ai_session.codex_worker(documents_dir.clone(), cache_dir.clone(), codex_program.clone(), ai_requests, ai_responses, ai_link_answers, stop)
+                        omega_notes.ai_session.codex_worker(documents_dir.clone(), cache_dir.clone(), worker_dev, codex_program.clone(), ai_requests, ai_responses, ai_link_answers, stop)
                     }
                     let cli_worker = fork {
-                        omega_notes.cli_session.cli_worker(documents_dir.clone(), cache_dir.clone(), claude_program.clone(), agy_program.clone(), opencode_program.clone(), self_exe.clone(), cli_requests, cli_responses, ai_link_answers, stop)
+                        omega_notes.cli_session.cli_worker(documents_dir.clone(), cache_dir.clone(), worker_dev, agy_profile.clone(), claude_program.clone(), agy_program.clone(), opencode_program.clone(), self_exe.clone(), cli_requests, cli_responses, ai_link_answers, stop)
                     }
                     run_protocol(mut app, ai_requests, ai_responses, ai_link_answers, cli_requests, cli_responses) catch {
                         std.sys.IoError { .. } => failed = true,

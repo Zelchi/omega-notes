@@ -1,6 +1,6 @@
 Package {
     name: "omega_notes_blood"
-    version: "0.1.0"
+    version: "0.8.15"
     src: "src"
     entry: "omega_notes.main.main"
     ffi: Ffi {}

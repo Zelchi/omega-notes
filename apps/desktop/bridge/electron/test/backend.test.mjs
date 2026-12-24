@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { Backend } from '../backend.mjs';
 const directory = dirname(fileURLToPath(import.meta.url));
-const executable = join(directory, '../../../backend/target/debug', `omega-notes-backend${process.platform === 'win32' ? '.exe' : ''}`);
+const executable = process.env.OMEGA_BACKEND || join(directory, '../../../backend-blood', `omega-notes-backend${process.platform === 'win32' ? '.exe' : ''}`);
 
 test('Electron backend allowlist includes PDF and cross-vault media asset deletion commands', async () => {
     const commands = JSON.parse(await readFile(join(directory, '../backend-commands.json'), 'utf8'));
@@ -84,7 +84,7 @@ test('real Rust process preserves vaults, notes, streams, images and errors acro
     const otherVault = await backend.invoke('create_vault', { name: 'Other vault' });
     await backend.invoke('switch_vault', { vaultId: otherVault.vaults.at(-1).id });
     await assert.rejects(backend.invoke('list_deleted_note_ids', { vaultId, operationId: randomUUID() }), /NOTE_LOAD_VAULT_CHANGED/);
-    const files = await readFile(join(temp, 'Ômega Notes Dev', 'vaults.json'), 'utf8');
+    const files = await readFile(join(temp, 'Ômega Notes', 'vaults.json'), 'utf8');
     assert.ok(files.includes('Electron test'));
     assert.equal(await backend.invoke('updater_ready'), false);
     assert.deepEqual(failures, []);
@@ -171,7 +171,7 @@ test('note summary loading survives entries the external observer cannot index',
     const vaultId = library.vaults.at(-1).id;
     await backend.invoke('switch_vault', { vaultId });
     const note = await backend.invoke('create_note', { noteTitle: 'Still readable' });
-    const notesPath = Buffer.from(join(temp, 'Ômega Notes Dev', 'vaults', vaultId, 'notes'));
+    const notesPath = Buffer.from(join(temp, 'Ômega Notes', 'vaults', vaultId, 'notes'));
     await writeFile(Buffer.concat([notesPath, Buffer.from('/'), Buffer.from([0xff]), Buffer.from('.omega')]), 'invalid');
 
     for (const external of [false, true]) {
