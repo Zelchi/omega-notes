@@ -1,5 +1,11 @@
 # Histórico de atualizações
 
+## v0.8.15
+
+### Notas Canvas
+
+- Corrigido o canvas ficando cortado/pequeno após maximizar, restaurar ou redimensionar a janela no Windows/Tauri (WebView2): o Stage agora sincroniza o tamanho de forma síncrona, verifica periodicamente sem redraw quando inalterado, ressincroniza ao voltar a visibilidade e antes de interações no canvas.
+
 ## v0.8.14
 
 ### Notas Canvas
