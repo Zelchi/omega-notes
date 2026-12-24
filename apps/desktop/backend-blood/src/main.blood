@@ -21,6 +21,10 @@ priv fn write_error(id: u64, message: str) -> () needs { std.sys.Stdio } fails {
     write_line("{\"id\":${id},\"error\":${encoded_message}}\n")?
 }
 
+priv fn is_ai_codex_command(command: str) -> bool {
+    command == "ai_connect" || command == "ai_status" || command == "ai_login" || command == "ai_models" || command == "ai_send" || command == "ai_steer" || command == "ai_cancel" || command == "ai_disconnect"
+}
+
 priv fn channel_id(args: std.json.Value, key: str) -> Option<str> {
     let value_opt: Option<std.json.Value> = try { .Some(args.get(key)?) } catch { NotFound { .. } => .None }
     match value_opt {
@@ -54,6 +58,8 @@ priv fn process_line(
     move pty_state: omega_notes.terminal.TerminalPty,
     mut terminal_channel: Option<str>,
     line: str,
+    ai_requests: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
+    ai_responses: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
 ) -> omega_notes.terminal.TerminalPty needs {
     std.sys.Fs,
     std.sys.Env,
@@ -81,6 +87,23 @@ priv fn process_line(
             std.sys.Stdio.write_out(std.bytes.of_str("{\"protocolError\":${encoded}}\n")) catch { std.sys.IoError { .. } => {} }
             return pty_state
         },
+    }
+    if is_ai_codex_command(request.command.clone()) {
+        std.sync.Shared.with_mutex(ai_requests, { mut queue => queue.push(trimmed.clone()) })
+        let waiting: bool = true
+        while waiting {
+            let response_opt: Option<str> = std.sync.Shared.with_mutex(ai_responses, { mut queue => queue.try_remove(0) })
+            match response_opt {
+                .Some(response) => {
+                    write_line("${response}\n") catch { std.sys.IoError { .. } => {} }
+                    waiting = false
+                },
+                .None => {
+                    std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 })
+                },
+            }
+        }
+        return pty_state
     }
     if request.command == "terminal_open" {
         let vault_id: str = try { std.json.decode<str>(std.json.Value.encode(try { request.args.get("vaultId")? } catch { NotFound { .. } => fail omega_notes.dispatch.DispatchError { message: "Invalid argument vaultId" } }))? } catch { std.json.Bad { .. } => { write_error(request.id, "Invalid argument vaultId") catch { std.sys.IoError { .. } => {} }; return pty_state }, omega_notes.dispatch.DispatchError { message } => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return pty_state } }
@@ -156,7 +179,11 @@ priv fn process_line(
     pty_state
 }
 
-priv fn run_protocol(mut app: omega_notes.app.runtime.AppContext) -> () needs {
+priv fn run_protocol(
+    mut app: omega_notes.app.runtime.AppContext,
+    ai_requests: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
+    ai_responses: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
+) -> () needs {
     std.sys.Fs,
     std.sys.Env,
     std.sys.Process,
@@ -185,7 +212,7 @@ priv fn run_protocol(mut app: omega_notes.app.runtime.AppContext) -> () needs {
         } else if (read_res ?? 0) == 0 {
             let rest: str = pending.to_str() catch { std.Malformed { .. } => "" }
             if !rest.trim().is_empty() {
-                pty_state = process_line(mut app, move pty_state, mut terminal_channel, rest.clone())
+                pty_state = process_line(mut app, move pty_state, mut terminal_channel, rest.clone(), ai_requests, ai_responses)
             }
             stop = true
         } else {
@@ -211,7 +238,7 @@ priv fn run_protocol(mut app: omega_notes.app.runtime.AppContext) -> () needs {
                     }
                     pending.clear()
                     pending.push_bytes(tail.view_of())
-                    pty_state = process_line(mut app, move pty_state, mut terminal_channel, line.clone())
+                    pty_state = process_line(mut app, move pty_state, mut terminal_channel, line.clone(), ai_requests, ai_responses)
                 }
             }
         }
@@ -294,19 +321,29 @@ pub fn main() -> u8 needs {
                 app.media_stream = omega_notes.media.stream.new_media_stream(media_port, media_token.clone())
                 let stop = std.sync.Shared.new_mutex<u64>(0)
                 let documents_dir: str = app.documents.clone()
+                let cache_dir: str = app.cache.clone()
+                let codex_program: Option<str> = std.sys.which("codex", .BinaryOnly)
+                let ai_requests: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new())
+                let ai_responses: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new())
                 let failed: bool = false
                 scope {
                     let worker = fork {
                         omega_notes.media.stream.media_worker(listener, media_token.clone(), documents_dir, stop)
                     }
-                    run_protocol(mut app) catch {
+                    let codex_worker = fork {
+                        omega_notes.ai_session.codex_worker(documents_dir.clone(), cache_dir.clone(), codex_program.clone(), ai_requests, ai_responses, stop)
+                    }
+                    run_protocol(mut app, ai_requests, ai_responses) catch {
                         std.sys.IoError { .. } => failed = true,
                     }
                     std.sync.Shared.with_mutex(stop, { mut flag => flag = 1u64 })
                     std.tasks.Task.join_ok(move worker)
+                    std.tasks.Task.join_ok(move codex_worker)
                 }
                 std.sys.Net.close_quiet(move listener)
                 std.sync.Shared.release_mutex(move stop)
+                std.sync.Shared.release_mutex(move ai_requests)
+                std.sync.Shared.release_mutex(move ai_responses)
                 if failed {
                     return 1
                 }

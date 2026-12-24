@@ -8,25 +8,69 @@ BLOOD = ROOT / "omega-notes-backend"
 
 FAKE = r'''#!/usr/bin/env python3
 import sys, json
-for line in sys.stdin:
-    try: msg=json.loads(line)
-    except Exception: continue
+
+def send(obj):
+    print(json.dumps(obj), flush=True)
+
+def read_msg():
+    line = sys.stdin.readline()
+    if not line:
+        return None
+    try:
+        return json.loads(line)
+    except Exception:
+        return None
+
+while True:
+    msg = read_msg()
+    if msg is None:
+        break
     i=msg.get('id'); m=msg.get('method')
     if m=='initialize':
-        print(json.dumps({'id':i,'result':{}}), flush=True)
+        send({'id':i,'result':{}})
     elif m=='account/read':
-        print(json.dumps({'id':i,'result':{'account':{'type':'chatgpt','email':'a@b.c','planType':'plus'}}}), flush=True)
+        send({'id':i,'result':{'account':{'type':'chatgpt','email':'a@b.c','planType':'plus'}}})
+    elif m=='account/login/start':
+        send({'id':i,'result':{'authUrl':'https://auth.openai.com/login'}})
     elif m=='model/list':
-        print(json.dumps({'id':i,'result':{'data':[{'model':'gpt-5','displayName':'GPT-5','isDefault':True}]}}), flush=True)
+        send({'id':i,'result':{'data':[{'model':'gpt-5','displayName':'GPT-5','isDefault':True}]}})
     elif m=='thread/start':
-        print(json.dumps({'id':i,'result':{'thread':{'id':'thread-1'}}}), flush=True)
+        thread_id = 'thread-' + str(i)
+        send({'id':i,'result':{'thread':{'id':thread_id}}})
     elif m=='turn/start':
-        print(json.dumps({'id':i,'result':{'turn':{'id':'turn-1'}}}), flush=True)
-        print(json.dumps({'method':'item/agentMessage/delta','params':{'threadId':'thread-1','turnId':'turn-1','itemId':'i1','delta':'hello '}}), flush=True)
-        print(json.dumps({'method':'item/completed','params':{'threadId':'thread-1','turnId':'turn-1','item':{'type':'agentMessage','id':'i1','text':'hello world'}}}), flush=True)
-        print(json.dumps({'method':'turn/completed','params':{'threadId':'thread-1','turn':{'id':'turn-1','status':'completed','error':None}}}), flush=True)
+        params = msg.get('params', {})
+        text = params.get('input', [{}])[0].get('text', '')
+        thread_id = params.get('threadId', 'thread-1')
+        if text == 'long':
+            send({'id':i,'result':{'turn':{'id':'turn-long'}}})
+            send({'method':'turn/started','params':{'threadId':thread_id,'turn':{'id':'turn-long'}}})
+            send({'method':'item/agentMessage/delta','params':{'threadId':thread_id,'turnId':'turn-long','itemId':'i-long','delta':'working '}})
+            while True:
+                sub = read_msg()
+                if sub is None:
+                    break
+                m2 = sub.get('method'); i2 = sub.get('id')
+                if m2 == 'turn/steer':
+                    send({'id':i2,'result':{'turnId':sub['params']['expectedTurnId']}})
+                    steer_text = sub['params']['input'][0]['text']
+                    send({'method':'item/agentMessage/delta','params':{'threadId':thread_id,'turnId':'turn-long','itemId':'i-long','delta':'steered:'+steer_text}})
+                elif m2 == 'turn/interrupt':
+                    send({'id':i2,'result':{}})
+                    send({'method':'turn/completed','params':{'threadId':thread_id,'turn':{'id':'turn-long','status':'interrupted','error':None}}})
+                    break
+            continue
+        send({'id':i,'result':{'turn':{'id':'turn-1'}}})
+        send({'id':99,'method':'item/tool/call','params':{'threadId':thread_id,'turnId':'turn-1','tool':'list_notes','arguments':{}}})
+        reply=None
+        while reply is None:
+            candidate=read_msg()
+            if candidate is None: break
+            if candidate.get('id') == 99: reply=candidate
+        tool_text=reply['result']['contentItems'][0]['text'] if reply else 'missing'
+        send({'method':'item/agentMessage/delta','params':{'threadId':thread_id,'turnId':'turn-1','itemId':'i1','delta':'hello '}})
+        send({'method':'item/completed','params':{'threadId':thread_id,'turnId':'turn-1','item':{'type':'agentMessage','id':'i1','text':'hello world '+tool_text}}})
+        send({'method':'turn/completed','params':{'threadId':thread_id,'turn':{'id':'turn-1','status':'completed','error':None}}})
 '''
-
 def main():
     base = Path(tempfile.mkdtemp(prefix="omega-ai-smoke-"))
     fakebin = base / "bin"; fakebin.mkdir()
@@ -41,39 +85,58 @@ def main():
     )
     assert p.stdout.readline().strip() == '{"ready":true}'
     next_id = 0
-    def send(cmd, args=None):
+    def send(cmd, args=None, until_event=None):
         nonlocal next_id
         next_id += 1
         p.stdin.write(json.dumps({"id": next_id, "command": cmd, "args": args or {}}) + "\n")
         p.stdin.flush()
         events = []
-        while True:
+        response = None
+        while response is None or (until_event and not any(e["payload"]["kind"] == until_event for e in events)):
             obj = json.loads(p.stdout.readline())
             if obj.get("event") == "ai-event":
                 events.append(obj)
             elif obj.get("id") == next_id:
-                return obj, events
+                response = obj
+        return response, events
 
     r, _ = send("ai_connect")
     assert r["result"]["connected"] and r["result"]["authenticated"], r
     r, _ = send("ai_status")
     assert r["result"]["email"] == "a@b.c", r
     r, _ = send("ai_models")
-    assert r["result"][0]["model"] == "gpt-5", r
+    assert r["result"][0]["id"] == "gpt-5", r
+    r, _ = send("ai_login")
+    assert r["result"] == "https://auth.openai.com/login", r
     r, _ = send("create_vault", {"name": "V"})
     vid = r["result"]["vaults"][0]["id"]
     send("switch_vault", {"vaultId": vid})
-    r, events = send("ai_send", {"vaultId": vid, "requestId": str(uuid.uuid4()), "text": "oi"})
-    assert r["result"] == {"threadId": "thread-1"}, r
+    r, _ = send("create_note", {"noteTitle": "Nota Ferramenta"})
+    note_id = r["result"]["id"]
+    r, events = send("ai_send", {"vaultId": vid, "requestId": str(uuid.uuid4()), "text": "oi"}, until_event="completed")
+    assert r["result"]["threadId"].startswith("thread-"), r
     kinds = [e["payload"]["kind"] for e in events]
     assert kinds == ["delta", "message", "completed"], kinds
     assert events[0]["payload"]["text"] == "hello "
-    assert events[1]["payload"]["text"] == "hello world"
+    assert events[1]["payload"]["text"].startswith("hello world "), events[1]
+    tool_payload = json.loads(events[1]["payload"]["text"][len("hello world "):])
+    assert tool_payload["total"] == 1 and tool_payload["notes"][0]["id"] == note_id, tool_payload
     assert events[2]["payload"]["status"] == "completed"
-    r, _ = send("ai_steer", {"vaultId": vid, "requestId": str(uuid.uuid4()), "text": "oi"})
+    assert r["result"]["threadId"].startswith("thread-"), r
+    long_request = str(uuid.uuid4())
+    r, _ = send("ai_send", {"vaultId": vid, "requestId": long_request, "text": "long"})
+    assert r["result"]["threadId"].startswith("thread-"), r
+    r, _ = send("ai_steer", {"vaultId": vid, "requestId": long_request, "text": "more"})
+    assert r["result"] == {"turnId": "turn-long"}, r
+    r, cancel_events = send("ai_cancel", {"vaultId": vid, "clear": False, "requestId": long_request}, until_event="completed")
+    assert r["result"] is None, r
+    cancel_kinds = [e["payload"]["kind"] for e in cancel_events]
+    assert "completed" in cancel_kinds, cancel_kinds
+    assert any(e["payload"].get("status") == "interrupted" for e in cancel_events), cancel_events
+    r, _ = send("ai_steer", {"vaultId": vid, "requestId": long_request, "text": "late"})
     assert r["error"] == "AI_TURN_FINISHED", r
     p.stdin.close(); p.wait(timeout=5)
-    print("ai codex smoke ok: connect/status/models/send streamed 3 events")
+    print("ai codex smoke ok: persistent connect/status/models/send/tool-call/steer/cancel")
 
 if __name__ == "__main__":
     main()

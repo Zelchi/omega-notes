@@ -1,0 +1,886 @@
+namespace omega_notes.ai_session
+
+@derive(std.Json)
+priv struct SessionRequest {
+    id: u64
+    command: str
+    args: std.json.Value = std.json.Value.Null
+}
+
+priv fn queue_push(queue: Shared<Mutex<Vec<str>>>, value: str) -> () {
+    std.sync.Shared.with_mutex(queue, { mut items => items.push(value.clone()) })
+}
+
+priv fn queue_pop(queue: Shared<Mutex<Vec<str>>>) -> Option<str> {
+    std.sync.Shared.with_mutex(queue, { mut items =>
+        match items.try_remove(0) {
+            .Some(value) => .Some(value),
+            .None => .None,
+        }
+    })
+}
+
+priv fn request_line(id: u64, result_json: str) -> str {
+    "{\"id\":${id},\"result\":${result_json}}"
+}
+
+priv fn error_line(id: u64, message: str) -> str {
+    "{\"id\":${id},\"error\":${std.json.encode<str>(message)}}"
+}
+
+priv fn bool_arg(args: std.json.Value, key: str) -> bool {
+    match omega_notes.ai.field_value(args, key).as_bool() {
+        .Some(value) => value,
+        .None => false,
+    }
+}
+
+priv fn optional_str_arg(args: std.json.Value, key: str) -> Option<str> {
+    let value: std.json.Value = omega_notes.ai.field_value(args, key)
+    match value.as_str() {
+        .Some(text) => {
+            if text.is_empty() { .None } else { .Some(text) }
+        },
+        .None => .None,
+    }
+}
+
+priv fn option_str_json(value: Option<str>) -> str {
+    match value {
+        .Some(text) => std.json.encode<str>(text),
+        .None => "null",
+    }
+}
+
+priv fn model_value(value: std.json.Value) -> str {
+    std.json.Value.encode(value)
+}
+
+priv fn models_entry(model: std.json.Value) -> Option<str> {
+    let id: str = omega_notes.ai.field_str(model.clone(), "model")
+    let name: str = omega_notes.ai.field_str(model.clone(), "displayName")
+    let is_default: bool = match omega_notes.ai.field_value(model.clone(), "isDefault").as_bool() {
+        .Some(value) => value,
+        .None => false,
+    }
+    if id.is_empty() {
+        return .None
+    }
+    .Some("{\"id\":${std.json.encode<str>(id)},\"name\":${std.json.encode<str>(name)},\"isDefault\":${is_default},\"defaultEffort\":\"\",\"efforts\":[],\"serviceTiers\":[]}")
+}
+
+priv fn account_status_json(connection_id: str, account: std.json.Value) -> str {
+    let account_type: str = omega_notes.ai.field_str(account.clone(), "type")
+    let email: str = omega_notes.ai.field_str(account.clone(), "email")
+    let plan: str = omega_notes.ai.field_str(account, "planType")
+    let authenticated: bool = account_type == "chatgpt"
+    "{\"connected\":true,\"connectionId\":${std.json.encode<str>(connection_id)},\"authenticated\":${authenticated},\"email\":${std.json.encode<str>(email)},\"plan\":${std.json.encode<str>(plan)}}"
+}
+
+priv fn write_proc_line(mut proc: std.sys.PipeChild, line: str) -> bool needs { std.sys.Process } {
+    try {
+        proc.write_all(std.bytes.of_str(line))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn stop_requested(stop: Shared<Mutex<u64>>) -> bool {
+    let value: u64 = std.sync.Shared.with_mutex(stop, { mut flag => flag.clone() })
+    value != 0u64
+}
+
+priv fn take_line(move pending: std.bytes.Bytes) -> (Option<str>, std.bytes.Bytes) {
+    let view: [u8] = pending.view_of()
+    let nl: Option<u64> = .None
+    for i in 0..view.len() {
+        if view[i] == '\n' {
+            nl = .Some(i)
+            break
+        }
+    }
+    match nl {
+        .None => (.None, pending),
+        .Some(cut) => {
+            let line_text: str = std.text.from_utf8_lossy(view[0..cut])
+            let tail: std.bytes.Bytes = std.bytes.Bytes.new()
+            if cut + 1 < view.len() {
+                tail.push_bytes(view[cut + 1..])
+            }
+            (.Some(line_text), tail)
+        },
+    }
+}
+
+priv fn event_payload(kind: str, connection_id: str, vault_id: str, request_id: str, extra: str) -> str {
+    let tail: str = if extra.is_empty() { "" } else { ",${extra}" }
+    "{\"kind\":${std.json.encode<str>(kind)},\"connectionId\":${std.json.encode<str>(connection_id)},\"vaultId\":${std.json.encode<str>(vault_id)},\"requestId\":${std.json.encode<str>(request_id)}${tail}}"
+}
+
+priv fn emit_codex_event(connection_id: str, vault_id: str, request_id: str, kind: str, extra: str) -> () needs { std.sys.Stdio } {
+    let payload: str = event_payload(kind, connection_id, vault_id, request_id, extra)
+    omega_notes.ai.emit_ai_event(payload)
+}
+
+priv fn emit_account_event(connection_id: str, params: std.json.Value) -> () needs { std.sys.Stdio } {
+    let success_value: std.json.Value = omega_notes.ai.field_value(params, "success")
+    let success: bool = match success_value.as_bool() {
+        .Some(v) => v,
+        .None => true,
+    }
+    let payload: str = "{\"kind\":\"account\",\"connectionId\":${std.json.encode<str>(connection_id)},\"success\":${success}}"
+    omega_notes.ai.emit_ai_event(payload)
+}
+
+priv fn turn_error_detail(error: std.json.Value) -> Option<str> {
+    let message: str = omega_notes.ai.field_str(error, "message")
+    if message.is_empty() { .None } else { .Some(message) }
+}
+
+priv fn error_payload_extra(params: std.json.Value, retrying: bool) -> str {
+    let err_val: std.json.Value = omega_notes.ai.field_value(params, "error")
+    let detail_opt: Option<str> = turn_error_detail(err_val)
+    let detail_json: str = match detail_opt {
+        .Some(text) => std.json.encode<str>(text),
+        .None => "null",
+    }
+    "retrying\":${retrying},\"errorDetail\":${detail_json}"
+}
+
+priv fn write_tool_reply(mut proc: std.sys.PipeChild, id_val: std.json.Value, result_json: str) -> () needs { std.sys.Process } {
+    let id_text: str = model_value(id_val)
+    let reply: str = "{\"id\":${id_text},\"result\":${result_json}}\n"
+    let _ = write_proc_line(mut proc, reply)
+}
+
+priv fn tool_call_response(
+    app: omega_notes.app.runtime.AppContext,
+    active_busy: bool,
+    active_cancelled: bool,
+    active_vault: str,
+    tool_name: str,
+    tool_args: std.json.Value,
+) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    if !active_busy || active_cancelled {
+        return "{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":\"AI_CANCELLED\"}]}"
+    }
+    let called = omega_notes.ai.run_note_tool(app, active_vault, tool_name, tool_args)
+    match called {
+        .Ok(data) => {
+            let encoded: str = std.json.Value.encode(data)
+            let text_json: str = std.json.encode<str>(encoded)
+            "{\"success\":true,\"contentItems\":[{\"type\":\"inputText\",\"text\":${text_json}}]}"
+        },
+        .Err(error) => "{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":${std.json.encode<str>(error)}}]}",
+    }
+}
+
+priv fn send_rpc(mut proc: std.sys.PipeChild, id: u64, method: str, params_json: str) -> bool needs { std.sys.Process } {
+    let line: str = "{\"id\":${id},\"method\":${std.json.encode<str>(method)},\"params\":${params_json}}\n"
+    write_proc_line(mut proc, line)
+}
+
+priv fn thread_start_params(model: Option<str>, cwd: str) -> str {
+    let model_json: str = match model {
+        .Some(m) => std.json.encode<str>(m),
+        .None => "null",
+    }
+    "{\"model\":${model_json},\"ephemeral\":true,\"environments\":[],\"selectedCapabilityRoots\":[],\"approvalPolicy\":\"never\",\"sandbox\":\"read-only\",\"cwd\":${std.json.encode<str>(cwd)},\"developerInstructions\":${std.json.encode<str>(omega_notes.ai.CODEX_DEVELOPER_INSTRUCTIONS)},\"dynamicTools\":${omega_notes.ai.ai_tool_definitions_json()}}"
+}
+
+pub fn codex_event_loop(
+    move proc: std.sys.PipeChild,
+    app: omega_notes.app.runtime.AppContext,
+    requests: Shared<Mutex<Vec<str>>>,
+    responses: Shared<Mutex<Vec<str>>>,
+    stop: Shared<Mutex<u64>>,
+    connection_id: str,
+    already_pending_cmd: Option<str>,
+) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random } {
+    let pending: std.bytes.Bytes = std.bytes.Bytes.new()
+    let next_rpc: u64 = 100u64
+    let pending_rpc_id: u64 = 0u64
+    let pending_kind: str = ""
+    let pending_cmd_id: u64 = 0u64
+    let pending_vault: str = ""
+    let pending_request: str = ""
+    let pending_text: str = ""
+    let pending_model: Option<str> = .None
+    let pending_effort: Option<str> = .None
+    let pending_fast: bool = false
+    let pending_cwd: str = ""
+    let pending_expected_turn: str = ""
+    let pending_clear: bool = false
+    let models_json: Vec<str> = Vec.new()
+    let active_busy: bool = false
+    let active_cancelled: bool = false
+    let active_vault: str = ""
+    let active_request: str = ""
+    let active_thread: str = ""
+    let active_turn: str = ""
+    let last_thread_vault: str = ""
+    let last_thread_id: str = ""
+    let connected: bool = true
+
+    // If connect is already in progress, resolve it first.
+    match already_pending_cmd {
+        .Some(raw) => {
+            let parsed_opt: Option<SessionRequest> = try { .Some(std.json.decode<SessionRequest>(raw)?) } catch { std.json.Bad { .. } => .None }
+            pending_cmd_id = match parsed_opt {
+                .Some(req) => req.id,
+                .None => 0u64,
+            }
+        },
+        .None => {},
+    }
+
+    while connected {
+        if stop_requested(stop) {
+            connected = false
+            break
+        }
+        // Drain one queued protocol command.
+        let cmd_opt: Option<str> = queue_pop(requests)
+        if cmd_opt is .Some(raw_cmd) {
+            let line: str = raw_cmd.clone()
+            let parsed_opt: Option<SessionRequest> = try { .Some(std.json.decode<SessionRequest>(line)?) } catch { std.json.Bad { .. } => .None }
+            if parsed_opt is .Some(request) {
+                if request.command == "ai_disconnect" {
+                    queue_push(responses, request_line(request.id, "null"))
+                    connected = false
+                    break
+                } else if request.command == "ai_status" || request.command == "ai_connect" {
+                    if pending_rpc_id != 0u64 {
+                        queue_push(responses, error_line(request.id, "AI_BUSY"))
+                    } else {
+                        next_rpc += 1u64
+                        pending_rpc_id = next_rpc
+                        pending_kind = "status"
+                        pending_cmd_id = request.id
+                        let sent: bool = send_rpc(mut proc, next_rpc, "account/read", "{\"refreshToken\":false}")
+                        if !sent {
+                            queue_push(responses, error_line(request.id, "AI_DISCONNECTED"))
+                            connected = false
+                            break
+                        }
+                    }
+                } else if request.command == "ai_login" {
+                    if pending_rpc_id != 0u64 {
+                        queue_push(responses, error_line(request.id, "AI_BUSY"))
+                    } else {
+                        next_rpc += 1u64
+                        pending_rpc_id = next_rpc
+                        pending_kind = "login"
+                        pending_cmd_id = request.id
+                        let sent: bool = send_rpc(mut proc, next_rpc, "account/login/start", "{\"type\":\"chatgpt\"}")
+                        if !sent {
+                            queue_push(responses, error_line(request.id, "AI_DISCONNECTED"))
+                            connected = false
+                            break
+                        }
+                    }
+                } else if request.command == "ai_models" {
+                    if pending_rpc_id != 0u64 {
+                        queue_push(responses, error_line(request.id, "AI_BUSY"))
+                    } else {
+                        models_json.clear()
+                        next_rpc += 1u64
+                        pending_rpc_id = next_rpc
+                        pending_kind = "models"
+                        pending_cmd_id = request.id
+                        let sent: bool = send_rpc(mut proc, next_rpc, "model/list", "{\"limit\":100,\"cursor\":null,\"includeHidden\":false}")
+                        if !sent {
+                            queue_push(responses, error_line(request.id, "AI_DISCONNECTED"))
+                            connected = false
+                            break
+                        }
+                    }
+                } else if request.command == "ai_send" {
+                    let vault_id: str = omega_notes.ai.field_str(request.args.clone(), "vaultId")
+                    let request_id: str = omega_notes.ai.field_str(request.args.clone(), "requestId")
+                    let text: str = omega_notes.ai.field_str(request.args.clone(), "text")
+                    let model: Option<str> = optional_str_arg(request.args.clone(), "model")
+                    let effort: Option<str> = optional_str_arg(request.args.clone(), "effort")
+                    let fast: bool = bool_arg(request.args.clone(), "fast")
+                    if text.trim().is_empty() || text.len() > 32_000 || !omega_notes.ai.canonical_uuid(request_id.clone()) {
+                        queue_push(responses, error_line(request.id, "AI_INVALID_MESSAGE"))
+                    } else if active_busy {
+                        queue_push(responses, error_line(request.id, "AI_BUSY"))
+                    } else if pending_rpc_id != 0u64 {
+                        queue_push(responses, error_line(request.id, "AI_BUSY"))
+                    } else {
+                        let dir_opt: Option<str> = omega_notes.ai.resolve_vault_dir_for_ai(app.clone(), vault_id.clone())
+                        if dir_opt is .None {
+                            queue_push(responses, error_line(request.id, "AI_INVALID_VAULT"))
+                        } else {
+                            let notes_dir: str = dir_opt ?? ""
+                            let vault_root: str = try { std.path.parent(notes_dir)? } catch { NotFound { .. } => "" }
+                            pending_vault = vault_id.clone()
+                            pending_request = request_id.clone()
+                            pending_text = text.trim().clone()
+                            pending_model = model.clone()
+                            pending_effort = effort.clone()
+                            pending_fast = fast
+                            pending_cwd = vault_root
+                            pending_clear = false
+                            if !last_thread_id.is_empty() && last_thread_vault == vault_id {
+                                active_thread = last_thread_id.clone()
+                                active_vault = vault_id.clone()
+                                active_request = request_id.clone()
+                                active_cancelled = false
+                                next_rpc += 1u64
+                                pending_rpc_id = next_rpc
+                                pending_kind = "turn_start"
+                                pending_cmd_id = request.id
+                                let model_json: str = option_str_json(model.clone())
+                                let effort_json: str = option_str_json(effort.clone())
+                                let tier: str = if fast { "fast" } else { "default" }
+                                let input_text: str = std.json.encode<str>(text.trim().clone())
+                                let turn_params: str = "{\"threadId\":${std.json.encode<str>(active_thread.clone())},\"model\":${model_json},\"effort\":${effort_json},\"serviceTierForTurn\":\"${tier}\",\"input\":[{\"type\":\"text\",\"text\":${input_text}}]}"
+                                let sent: bool = send_rpc(mut proc, next_rpc, "turn/start", turn_params)
+                                if !sent {
+                                    pending_rpc_id = 0u64
+                                    queue_push(responses, error_line(request.id, "AI_DISCONNECTED"))
+                                    connected = false
+                                    break
+                                }
+                            } else {
+                                next_rpc += 1u64
+                                pending_rpc_id = next_rpc
+                                pending_kind = "thread_start"
+                                pending_cmd_id = request.id
+                                let sent: bool = send_rpc(mut proc, next_rpc, "thread/start", thread_start_params(model.clone(), vault_root.clone()))
+                                if !sent {
+                                    pending_rpc_id = 0u64
+                                    queue_push(responses, error_line(request.id, "AI_DISCONNECTED"))
+                                    connected = false
+                                    break
+                                }
+                            }
+                        }
+                    }
+                } else if request.command == "ai_steer" {
+                    let vault_id: str = omega_notes.ai.field_str(request.args.clone(), "vaultId")
+                    let request_id: str = omega_notes.ai.field_str(request.args.clone(), "requestId")
+                    let text: str = omega_notes.ai.field_str(request.args.clone(), "text")
+                    if text.trim().is_empty() || text.len() > 32_000 || !omega_notes.ai.canonical_uuid(request_id.clone()) {
+                        queue_push(responses, error_line(request.id, "AI_INVALID_MESSAGE"))
+                    } else if !active_busy || active_cancelled {
+                        queue_push(responses, error_line(request.id, "AI_TURN_FINISHED"))
+                    } else if active_vault != vault_id || active_request != request_id {
+                        queue_push(responses, error_line(request.id, "AI_TURN_FINISHED"))
+                    } else if pending_rpc_id != 0u64 || active_turn.is_empty() {
+                        queue_push(responses, error_line(request.id, "AI_TURN_FINISHED"))
+                    } else {
+                        next_rpc += 1u64
+                        pending_rpc_id = next_rpc
+                        pending_kind = "steer"
+                        pending_cmd_id = request.id
+                        pending_expected_turn = active_turn.clone()
+                        let input_text: str = std.json.encode<str>(text.trim().clone())
+                        let steer_params: str = "{\"threadId\":${std.json.encode<str>(active_thread.clone())},\"expectedTurnId\":${std.json.encode<str>(active_turn.clone())},\"input\":[{\"type\":\"text\",\"text\":${input_text}}]}"
+                        let sent: bool = send_rpc(mut proc, next_rpc, "turn/steer", steer_params)
+                        if !sent {
+                            pending_rpc_id = 0u64
+                            queue_push(responses, error_line(request.id, "AI_DISCONNECTED"))
+                            connected = false
+                            break
+                        }
+                    }
+                } else if request.command == "ai_cancel" {
+                    let vault_id: str = omega_notes.ai.field_str(request.args.clone(), "vaultId")
+                    let clear: bool = bool_arg(request.args.clone(), "clear")
+                    let request_filter_opt: Option<str> = optional_str_arg(request.args.clone(), "requestId")
+                    let matches: bool = active_busy && active_vault == vault_id && match request_filter_opt {
+                        .Some(filter) => filter == active_request,
+                        .None => true,
+                    }
+                    if matches {
+                        active_cancelled = true
+                        if !active_turn.is_empty() && pending_rpc_id == 0u64 {
+                            next_rpc += 1u64
+                            pending_rpc_id = next_rpc
+                            pending_kind = "interrupt"
+                            pending_cmd_id = request.id
+                            pending_clear = clear
+                            let interrupt_params: str = "{\"threadId\":${std.json.encode<str>(active_thread.clone())},\"turnId\":${std.json.encode<str>(active_turn.clone())}}"
+                            let sent: bool = send_rpc(mut proc, next_rpc, "turn/interrupt", interrupt_params)
+                            if !sent {
+                                pending_rpc_id = 0u64
+                                queue_push(responses, error_line(request.id, "AI_DISCONNECTED"))
+                                connected = false
+                                break
+                            }
+                        } else {
+                            if clear {
+                                active_busy = false
+                                active_turn = ""
+                            }
+                            queue_push(responses, request_line(request.id, "null"))
+                        }
+                    } else {
+                        queue_push(responses, request_line(request.id, "null"))
+                    }
+                } else {
+                    queue_push(responses, error_line(request.id, "AI_PROTOCOL_ERROR"))
+                }
+            }
+        }
+
+        // Read one chunk of app-server stdout.
+        let got: u64 = try {
+            proc.read_within(mut pending, 5_000_000)?
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .TimedOut { 0u64 } else { 1u64 }
+            },
+        }
+        if got > 0 {
+            let lines_done: bool = false
+            while !lines_done {
+                let split = take_line(move pending)
+                pending = split.1
+                let extracted: Option<str> = split.0
+                match extracted {
+                    .None => lines_done = true,
+                    .Some(line_text) => {
+                        let parsed_opt: Option<std.json.Value> = try { .Some(std.json.Value.parse(line_text)?) } catch { std.json.Bad { .. } => .None }
+                        match parsed_opt {
+                            .None => {},
+                            .Some(message) => {
+                                let method: str = omega_notes.ai.field_str(message.clone(), "method")
+                                let id_val: std.json.Value = omega_notes.ai.field_value(message.clone(), "id")
+                                let params_val: std.json.Value = omega_notes.ai.field_value(message.clone(), "params")
+                                let has_id: bool = !id_val.is_null()
+                                if !method.is_empty() {
+                                    if has_id {
+                                        if method == "item/tool/call" {
+                                            let tool_name: str = omega_notes.ai.field_str(params_val.clone(), "tool")
+                                            let tool_args: std.json.Value = omega_notes.ai.field_value(params_val.clone(), "arguments")
+                                            let tool_result: str = tool_call_response(app.clone(), active_busy, active_cancelled, active_vault.clone(), tool_name, tool_args)
+                                            let id_text: str = model_value(id_val)
+                                            let reply: str = "{\"id\":${id_text},\"result\":${tool_result}}\n"
+                                            let _ = write_proc_line(mut proc, reply)
+                                        } else if method.ends_with("requestApproval") {
+                                            write_tool_reply(mut proc, id_val, "{\"decision\":\"decline\"}")
+                                        } else {
+                                            let id_text: str = model_value(id_val)
+                                            let reply: str = "{\"id\":${id_text},\"error\":{\"code\":-32601,\"message\":\"Unsupported host request\"}}\n"
+                                            let _ = write_proc_line(mut proc, reply)
+                                        }
+                                    } else {
+                                        // Notification from app-server.
+                                        if method == "account/login/completed" || method == "account/updated" {
+                                            emit_account_event(connection_id, params_val)
+                                        } else {
+                                            let thread_id: str = omega_notes.ai.field_str(params_val.clone(), "threadId")
+                                            if active_busy && (thread_id.is_empty() || thread_id == active_thread) {
+                                                if method == "turn/started" {
+                                                    let turn: std.json.Value = omega_notes.ai.field_value(params_val.clone(), "turn")
+                                                    let tid: str = omega_notes.ai.field_str(turn, "id")
+                                                    if !tid.is_empty() { active_turn = tid }
+                                                } else if method == "item/agentMessage/delta" {
+                                                    let item_id: str = omega_notes.ai.field_str(params_val.clone(), "itemId")
+                                                    let delta: str = omega_notes.ai.field_str(params_val.clone(), "delta")
+                                                    let extra: str = "\"itemId\":${std.json.encode<str>(item_id)},\"text\":${std.json.encode<str>(delta)}"
+                                                    emit_codex_event(connection_id, active_vault.clone(), active_request.clone(), "delta", extra)
+                                                } else if method == "item/completed" {
+                                                    let item: std.json.Value = omega_notes.ai.field_value(params_val.clone(), "item")
+                                                    let item_type: str = omega_notes.ai.field_str(item.clone(), "type")
+                                                    if item_type == "agentMessage" {
+                                                        let item_id: str = omega_notes.ai.field_str(item.clone(), "id")
+                                                        let text: str = omega_notes.ai.field_str(item, "text")
+                                                        let extra: str = "\"itemId\":${std.json.encode<str>(item_id)},\"text\":${std.json.encode<str>(text)}"
+                                                        emit_codex_event(connection_id, active_vault.clone(), active_request.clone(), "message", extra)
+                                                    }
+                                                } else if method == "turn/completed" {
+                                                    let turn: std.json.Value = omega_notes.ai.field_value(params_val.clone(), "turn")
+                                                    let status: str = omega_notes.ai.field_str(turn.clone(), "status")
+                                                    let err_val: std.json.Value = omega_notes.ai.field_value(turn.clone(), "error")
+                                                    let failed: bool = !err_val.is_null()
+                                                    let detail_opt: Option<str> = turn_error_detail(err_val)
+                                                    let detail_json: str = match detail_opt {
+                                                        .Some(text) => std.json.encode<str>(text),
+                                                        .None => "null",
+                                                    }
+                                                    let extra: str = "\"status\":${std.json.encode<str>(status)},\"failed\":${failed},\"errorDetail\":${detail_json}"
+                                                    emit_codex_event(connection_id, active_vault.clone(), active_request.clone(), "completed", extra)
+                                                    active_busy = false
+                                                    active_turn = ""
+                                                    active_thread = ""
+                                                    active_vault = ""
+                                                    active_request = ""
+                                                    active_cancelled = false
+                                                } else if method == "error" {
+                                                    let retry_val: std.json.Value = omega_notes.ai.field_value(params_val.clone(), "willRetry")
+                                                    let retrying: bool = match retry_val.as_bool() {
+                                                        .Some(v) => v,
+                                                        .None => false,
+                                                    }
+                                                    let err_val: std.json.Value = omega_notes.ai.field_value(params_val.clone(), "error")
+                                                    let detail_opt: Option<str> = turn_error_detail(err_val)
+                                                    let detail_json: str = match detail_opt {
+                                                        .Some(text) => std.json.encode<str>(text),
+                                                        .None => "null",
+                                                    }
+                                                    let extra: str = "\"retrying\":${retrying},\"errorDetail\":${detail_json}"
+                                                    emit_codex_event(connection_id, active_vault.clone(), active_request.clone(), "error", extra)
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else if has_id {
+                                    let resp_id_opt: Option<u64> = id_val.as_u64()
+                                    let matches_pending: bool = match resp_id_opt {
+                                        .Some(resp_id) => pending_rpc_id != 0u64 && resp_id == pending_rpc_id,
+                                        .None => false,
+                                    }
+                                    if matches_pending {
+                                        let err_val: std.json.Value = omega_notes.ai.field_value(message.clone(), "error")
+                                        let result: std.json.Value = omega_notes.ai.field_value(message.clone(), "result")
+                                        let had_error: bool = !err_val.is_null()
+                                        let detail: str = omega_notes.ai.field_str(err_val.clone(), "message")
+                                        let error_message: str = if had_error {
+                                            if detail.is_empty() { "AI_REQUEST_FAILED".clone() } else { detail }
+                                        } else { "" }
+                                        if pending_kind == "status" {
+                                            if had_error {
+                                                queue_push(responses, error_line(pending_cmd_id, error_message))
+                                            } else {
+                                                let account: std.json.Value = omega_notes.ai.field_value(result, "account")
+                                                queue_push(responses, request_line(pending_cmd_id, account_status_json(connection_id, account)))
+                                            }
+                                            pending_rpc_id = 0u64
+                                            pending_kind = ""
+                                        } else if pending_kind == "login" {
+                                            if had_error {
+                                                queue_push(responses, error_line(pending_cmd_id, error_message))
+                                            } else {
+                                                let url: str = omega_notes.ai.field_str(result, "authUrl")
+                                                if url.starts_with("https://auth.openai.com/") || url.starts_with("https://chatgpt.com/") {
+                                                    queue_push(responses, request_line(pending_cmd_id, std.json.encode<str>(url)))
+                                                } else {
+                                                    queue_push(responses, error_line(pending_cmd_id, "AI_PROTOCOL_ERROR"))
+                                                }
+                                            }
+                                            pending_rpc_id = 0u64
+                                            pending_kind = ""
+                                        } else if pending_kind == "models" {
+                                            if had_error {
+                                                queue_push(responses, error_line(pending_cmd_id, error_message))
+                                                pending_rpc_id = 0u64
+                                                pending_kind = ""
+                                            } else {
+                                                let data: std.json.Value = omega_notes.ai.field_value(result.clone(), "data")
+                                                match data {
+                                                    std.json.Value.List { items } => {
+                                                        let idx: u64 = 0u64
+                                                        let count: u64 = items.len()
+                                                        while idx < count {
+                                                            let item: std.json.Value = items.get(idx)
+                                                            idx += 1u64
+                                                            let hidden: bool = match omega_notes.ai.field_value(item.clone(), "hidden").as_bool() {
+                                                                .Some(v) => v,
+                                                                .None => false,
+                                                            }
+                                                            if !hidden {
+                                                                let entry_opt: Option<str> = models_entry(item)
+                                                                match entry_opt {
+                                                                    .Some(entry) => models_json.push(entry),
+                                                                    .None => {},
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    _ => {},
+                                                }
+                                                let cursor_val: std.json.Value = omega_notes.ai.field_value(result, "nextCursor")
+                                                let cursor_text: str = match cursor_val.as_str() {
+                                                    .Some(c) => c,
+                                                    .None => "",
+                                                }
+                                                if !cursor_text.is_empty() && models_json.len() < 500 {
+                                                    next_rpc += 1u64
+                                                    pending_rpc_id = next_rpc
+                                                    let cursor_json: str = std.json.encode<str>(cursor_text)
+                                                    let params: str = "{\"limit\":100,\"cursor\":${cursor_json},\"includeHidden\":false}"
+                                                    let sent: bool = send_rpc(mut proc, next_rpc, "model/list", params)
+                                                    if !sent {
+                                                        queue_push(responses, error_line(pending_cmd_id, "AI_DISCONNECTED"))
+                                                        pending_rpc_id = 0u64
+                                                        pending_kind = ""
+                                                    }
+                                                } else {
+                                                    let joined: str = std.text.join(models_json.clone(), ",")
+                                                    queue_push(responses, request_line(pending_cmd_id, "[${joined}]"))
+                                                    pending_rpc_id = 0u64
+                                                    pending_kind = ""
+                                                }
+                                            }
+                                        } else if pending_kind == "thread_start" {
+                                            if had_error {
+                                                queue_push(responses, error_line(pending_cmd_id, error_message))
+                                                pending_rpc_id = 0u64
+                                                pending_kind = ""
+                                            } else {
+                                                let thread: std.json.Value = omega_notes.ai.field_value(result, "thread")
+                                                let tid: str = omega_notes.ai.field_str(thread, "id")
+                                                if tid.is_empty() {
+                                                    queue_push(responses, error_line(pending_cmd_id, "AI_PROTOCOL_ERROR"))
+                                                    pending_rpc_id = 0u64
+                                                    pending_kind = ""
+                                                } else {
+                                                    active_thread = tid.clone()
+                                                    last_thread_vault = pending_vault.clone()
+                                                    last_thread_id = tid.clone()
+                                                    active_vault = pending_vault.clone()
+                                                    active_request = pending_request.clone()
+                                                    active_cancelled = false
+                                                    next_rpc += 1u64
+                                                    pending_rpc_id = next_rpc
+                                                    pending_kind = "turn_start"
+                                                    let model_json: str = match pending_model {
+                                                        .Some(m) => std.json.encode<str>(m),
+                                                        .None => "null",
+                                                    }
+                                                    let effort_json: str = match pending_effort {
+                                                        .Some(e) => std.json.encode<str>(e),
+                                                        .None => "null",
+                                                    }
+                                                    let tier: str = if pending_fast { "fast" } else { "default" }
+                                                    let input_text: str = std.json.encode<str>(pending_text.clone())
+                                                    let turn_params: str = "{\"threadId\":${std.json.encode<str>(tid)},\"model\":${model_json},\"effort\":${effort_json},\"serviceTierForTurn\":\"${tier}\",\"input\":[{\"type\":\"text\",\"text\":${input_text}}]}"
+                                                    let sent: bool = send_rpc(mut proc, next_rpc, "turn/start", turn_params)
+                                                    if !sent {
+                                                        queue_push(responses, error_line(pending_cmd_id, "AI_DISCONNECTED"))
+                                                        pending_rpc_id = 0u64
+                                                        pending_kind = ""
+                                                        connected = false
+                                                    }
+                                                }
+                                            }
+                                        } else if pending_kind == "turn_start" {
+                                            if had_error {
+                                                queue_push(responses, error_line(pending_cmd_id, error_message))
+                                                pending_rpc_id = 0u64
+                                                pending_kind = ""
+                                                active_thread = ""
+                                                active_vault = ""
+                                                active_request = ""
+                                            } else {
+                                                let turn: std.json.Value = omega_notes.ai.field_value(result, "turn")
+                                                let turn_id: str = omega_notes.ai.field_str(turn, "id")
+                                                if turn_id.is_empty() {
+                                                    queue_push(responses, error_line(pending_cmd_id, "AI_PROTOCOL_ERROR"))
+                                                    pending_rpc_id = 0u64
+                                                    pending_kind = ""
+                                                } else {
+                                                    active_turn = turn_id
+                                                    active_busy = true
+                                                    active_cancelled = false
+                                                    let result_json: str = "{\"threadId\":${std.json.encode<str>(active_thread.clone())}}"
+                                                    queue_push(responses, request_line(pending_cmd_id, result_json))
+                                                    pending_rpc_id = 0u64
+                                                    pending_kind = ""
+                                                }
+                                            }
+                                        } else if pending_kind == "steer" {
+                                            if had_error {
+                                                queue_push(responses, error_line(pending_cmd_id, error_message))
+                                            } else {
+                                                let returned_turn: str = omega_notes.ai.field_str(result, "turnId")
+                                                if returned_turn == pending_expected_turn {
+                                                    queue_push(responses, request_line(pending_cmd_id, model_value(result)))
+                                                } else {
+                                                    queue_push(responses, error_line(pending_cmd_id, "AI_PROTOCOL_ERROR"))
+                                                }
+                                            }
+                                            pending_rpc_id = 0u64
+                                            pending_kind = ""
+                                        } else if pending_kind == "interrupt" {
+                                            if had_error {
+                                                queue_push(responses, error_line(pending_cmd_id, error_message))
+                                            } else {
+                                                if pending_clear {
+                                                    active_busy = false
+                                                    active_turn = ""
+                                                    active_thread = ""
+                                                    active_vault = ""
+                                                    active_request = ""
+                                                }
+                                                queue_push(responses, request_line(pending_cmd_id, "null"))
+                                            }
+                                            pending_clear = false
+                                            pending_rpc_id = 0u64
+                                            pending_kind = ""
+                                        }
+                                    }
+                                }
+                            },
+                        }
+                    },
+                }
+            }
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 })
+    }
+    proc.abort()
+}
+
+pub fn codex_worker(
+    documents: str,
+    cache: str,
+    codex_program: Option<str>,
+    requests: Shared<Mutex<Vec<str>>>,
+    responses: Shared<Mutex<Vec<str>>>,
+    stop: Shared<Mutex<u64>>,
+) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random } {
+    let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context(documents, cache)
+    let alive: bool = true
+    while alive {
+        if stop_requested(stop) {
+            alive = false
+            break
+        }
+        let cmd_opt: Option<str> = queue_pop(requests)
+        if cmd_opt is .Some(raw_cmd) {
+            let line: str = raw_cmd.clone()
+            let parsed_opt: Option<SessionRequest> = try { .Some(std.json.decode<SessionRequest>(line)?) } catch { std.json.Bad { .. } => .None }
+            if parsed_opt is .Some(request) {
+                if request.command == "ai_connect" {
+                    let program_opt: Option<str> = codex_program.clone()
+                    if program_opt is .None {
+                        queue_push(responses, error_line(request.id, "AI_NOT_FOUND"))
+                    } else {
+                        let cache_dir: str = std.path.join(app.cache.clone(), "codex")
+                        let made: bool = try {
+                            std.sys.Fs.make_dir_all(cache_dir.clone())?
+                            true
+                        } catch {
+                            std.sys.IoError { .. } => false,
+                        }
+                        if !made {
+                            queue_push(responses, error_line(request.id, "AI_START_FAILED"))
+                        } else {
+                            let command: std.sys.Command = std.sys.command(program_opt ?? "")
+                            let command_args: Vec<str> = Vec.new()
+                            command_args.push("app-server")
+                            command_args.push("--listen")
+                            command_args.push("stdio://")
+                            command_args.push("-c")
+                            command_args.push("forced_login_method=\"chatgpt\"")
+                            command_args.push("-c")
+                            command_args.push("model_provider=\"openai\"")
+                            command.args = command_args
+                            command.cwd = cache_dir
+                            let spawned: Option<std.sys.PipeChild> = try { .Some(std.sys.spawn_stdin(command)?) } catch {
+                                std.sys.IoError { .. } => .None,
+                            }
+                            match spawned {
+                                .None => {
+                                    queue_push(responses, error_line(request.id, "AI_START_FAILED"))
+                                },
+                                .Some(proc) => {
+                                let init_line: str = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"omega_notes\",\"title\":\"Ômega Notes\",\"version\":\"0.8.15\"},\"capabilities\":{\"experimentalApi\":true}}}\n"
+                                let ready_line: str = "{\"method\":\"initialized\",\"params\":{}}\n"
+                                let acct_line: str = "{\"id\":2,\"method\":\"account/read\",\"params\":{\"refreshToken\":false}}\n"
+                                let wrote: bool = try {
+                                    proc.write_all(std.bytes.of_str(init_line))?
+                                    proc.write_all(std.bytes.of_str(ready_line))?
+                                    proc.write_all(std.bytes.of_str(acct_line))?
+                                    true
+                                } catch {
+                                    std.sys.IoError { .. } => false,
+                                }
+                                if !wrote {
+                                    proc.abort()
+                                    queue_push(responses, error_line(request.id, "AI_START_FAILED"))
+                                } else {
+                                    let pending: std.bytes.Bytes = std.bytes.Bytes.new()
+                                    let attempts: u64 = 0
+                                    let account_opt: Option<std.json.Value> = .None
+                                    let failure_opt: Option<str> = .None
+                                    while account_opt is .None && failure_opt is .None && attempts < 2000 {
+                                        attempts += 1
+                                        let got: u64 = try {
+                                            proc.read_within(mut pending, 20_000_000)?
+                                        } catch {
+                                            std.sys.IoError { kind, .. } => if kind is .TimedOut { 0u64 } else { 1u64 },
+                                        }
+                                        if got > 0 {
+                                            let done: bool = false
+                                            while !done {
+                                                let split = take_line(move pending)
+                                                pending = split.1
+                                                let extracted: Option<str> = split.0
+                                                match extracted {
+                                                    .None => done = true,
+                                                    .Some(line_text) => {
+                                                        let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(line_text)?) } catch { std.json.Bad { .. } => .None }
+                                                        if parsed is .Some(message) {
+                                                            let id_val: std.json.Value = omega_notes.ai.field_value(message.clone(), "id")
+                                                            let id_u: Option<u64> = id_val.as_u64()
+                                                            let is_acct: bool = match id_u {
+                                                                .Some(v) => v == 2u64,
+                                                                .None => false,
+                                                            }
+                                                            if is_acct {
+                                                                let err_val: std.json.Value = omega_notes.ai.field_value(message.clone(), "error")
+                                                                if !err_val.is_null() {
+                                                                    let detail: str = omega_notes.ai.field_str(err_val, "message")
+                                                                    failure_opt = .Some(if detail.is_empty() { "AI_REQUEST_FAILED".clone() } else { detail })
+                                                                } else {
+                                                                    let result: std.json.Value = omega_notes.ai.field_value(message, "result")
+                                                                    account_opt = .Some(omega_notes.ai.field_value(result, "account"))
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                }
+                                            }
+                                        }
+                                        if got == 0 {
+                                            std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 })
+                                        }
+                                    }
+                                    let failed: bool = match failure_opt { .Some(_) => true, .None => false }
+                                    let missing_account: bool = match account_opt { .Some(_) => false, .None => true }
+                                    if failed || missing_account {
+                                        let message: str = match failure_opt {
+                                            .Some(error_text) => error_text.clone(),
+                                            .None => "AI_TIMEOUT".clone(),
+                                        }
+                                        proc.abort()
+                                        queue_push(responses, error_line(request.id, message))
+                                    } else {
+                                        let account: std.json.Value = account_opt ?? std.json.Value.Null
+                                        let connection_opt: Option<str> = try {
+                                            .Some(std.Uuid.v7()?.text())
+                                        } catch {
+                                            std.os.Errno { .. } => .None,
+                                        }
+                                        if connection_opt is .None {
+                                            proc.abort()
+                                            queue_push(responses, error_line(request.id, "AI_START_FAILED"))
+                                        } else {
+                                            let connection_id: str = connection_opt ?? ""
+                                            queue_push(responses, request_line(request.id, account_status_json(connection_id.clone(), account)))
+                                            codex_event_loop(move proc, app.clone(), requests, responses, stop, connection_id, .None)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    }
+                } else if request.command == "ai_disconnect" || request.command == "ai_cancel" {
+                    queue_push(responses, request_line(request.id, "null"))
+                } else {
+                    queue_push(responses, error_line(request.id, "AI_DISCONNECTED"))
+                }
+            }
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 })
+    }
+}

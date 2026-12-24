@@ -53,13 +53,20 @@ python3 scripts/parity.py
 
 - AI: `ai_installed_providers` usa `std.sys.which`; `ai_cli_connect/status/models`
   e `ai_cli_send` one-shot executam os CLIs reais (`claude`/`opencode`/`agy`) via
-  processo. O cliente Codex app-server JSON-RPC cobre `initialize`/`initialized`/
-  `account/read`/`model/list`/`account/login/start` e `ai_send` faz
-  `thread/start` + `turn/start` com leitura contínua de notificações e emissão de
-  eventos `delta`/`message`/`completed`/`error` em `{"event":"ai-event","payload":...}`
-  (validado por `scripts/ai_codex_smoke.py` com fake `codex`). Ainda faltam
-  `turn/steer`/`turn/interrupt` persistentes, processo persistente entre chamadas,
-  MCP e ferramentas de notas (`ai_steer` retorna `AI_TURN_FINISHED`).
+  processo. O cliente Codex app-server JSON-RPC agora é **persistente**: um worker
+  dedicado (`ai_session.codex_worker`, task em `scope`) é dono do `PipeChild` do
+  `codex app-server`, mantém um único processo entre chamadas e um loop contínuo de
+  leitura/escrita. Cobre `initialize`/`initialized`/`account/read`/`model/list`/
+  `account/login/start`, `thread/start` reutilizando thread por vault, `turn/start`
+  com retorno imediato, notificações contínuas em `{"event":"ai-event","payload":...}`
+  (`delta`/`message`/`completed`/`error`/`account`), `turn/steer` e
+  `turn/interrupt` via `ai_cancel`, além de `item/tool/call` executando as
+  ferramentas de notas (`list_notes`, `search_notes`, `read_note`) e
+  `dynamicTools`/`developerInstructions` no `thread/start`. Validado por
+  `scripts/ai_codex_smoke.py` (fake `codex` persistente: connect/status/models/login,
+  tool call, steer, cancel/interrupt, eventos). Ainda faltam MCP completo, as demais
+  ferramentas de notas (estrutura/links/kanban/estudo) e histórico de conversa por
+  vault no envio.Codex.
 - Journal persistente de rename (`.rename-in-progress` + `manifest.json`) foi
   portado com rollback/recover/commit.
 - Observer incremental de mudanças externas portado (snapshot por observer, TTL,
