@@ -216,32 +216,149 @@ pub fn restore_deleted_note(
     }
 }
 
-// External-observer change detection placeholder: report a full resync until the
-// observer baseline port lands.
 pub fn notes_changes(
-    app: omega_notes.app.runtime.AppContext,
+    mut app: omega_notes.app.runtime.AppContext,
     _vault_id: str,
     observer_id: str,
 ) -> omega_notes.notes.NoteChangeSet
-    needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError }
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
 {
     if observer_id.is_empty() || observer_id.len() > 128 {
         fail cerr("NOTE_READ_FAILED")
     }
-    let _ = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+    let (directory, backups) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+    let current: Map<str, omega_notes.notes.ExternalFileStamp> = try {
+        omega_notes.notes.scan_external_snapshot(directory.clone())?
+    } catch { omega_notes.notes.NoteError { .. } => fail cerr("NOTE_READ_FAILED") }
+    let diff: Option<(Vec<str>, Vec<str>, bool)> = omega_notes.notes.external_snapshot_diff(
+        mut app.observers,
+        observer_id.clone(),
+        directory.clone(),
+        current.clone(),
+    )
+    if diff is .None {
+        let token: str = try {
+            omega_notes.notes.stage_external_snapshot(mut app.observers, observer_id, directory, current, true)?
+        } catch { omega_notes.notes.NoteError { .. } => fail cerr("NOTE_READ_FAILED") }
+        return omega_notes.notes.NoteChangeSet {
+            full_resync: true,
+            change_token: .Some(token),
+            changed_ids: [],
+            removed_ids: [],
+            notes: [],
+            issues: [],
+            reference_titles: Map.new<str, str>(),
+        }
+    }
+    let (changed_files, removed_files, reconcile_due) = diff ?? ([], [], false)
+    if reconcile_due || changed_files.len() + removed_files.len() > 256 {
+        let changed_ids: Vec<str> = Vec.new()
+        for name in changed_files {
+            if omega_notes.notes.external_id(name) is .Some(id) {
+                changed_ids.push(id)
+            }
+        }
+        changed_ids.sort()
+        let token: str = try {
+            omega_notes.notes.stage_external_snapshot(mut app.observers, observer_id, directory, current, true)?
+        } catch { omega_notes.notes.NoteError { .. } => fail cerr("NOTE_READ_FAILED") }
+        return omega_notes.notes.NoteChangeSet {
+            full_resync: true,
+            change_token: .Some(token),
+            changed_ids,
+            removed_ids: [],
+            notes: [],
+            issues: [],
+            reference_titles: Map.new<str, str>(),
+        }
+    }
+    let changed_ids: Vec<str> = Vec.new()
+    let removed_set: Set<str> = Set.new<str>()
+    let full_resync: bool = false
+    for name in changed_files {
+        if omega_notes.notes.external_id(name) is .Some(id) {
+            changed_ids.push(id)
+        } else {
+            full_resync = true
+        }
+    }
+    for name in removed_files {
+        if omega_notes.notes.external_id(name) is .Some(id) {
+            removed_set.insert(id.clone())
+        } else {
+            full_resync = true
+        }
+    }
+    if full_resync {
+        changed_ids.sort()
+        let removed_ids: Vec<str> = removed_set.items()
+        removed_ids.sort()
+        let token: str = try {
+            omega_notes.notes.stage_external_snapshot(mut app.observers, observer_id, directory, current, true)?
+        } catch { omega_notes.notes.NoteError { .. } => fail cerr("NOTE_READ_FAILED") }
+        return omega_notes.notes.NoteChangeSet {
+            full_resync: true,
+            change_token: .Some(token),
+            changed_ids,
+            removed_ids,
+            notes: [],
+            issues: [],
+            reference_titles: Map.new<str, str>(),
+        }
+    }
+    if changed_ids.is_empty() && removed_set.len() == 0 {
+        return omega_notes.notes.NoteChangeSet {
+            full_resync: false,
+            change_token: .None,
+            changed_ids: [],
+            removed_ids: [],
+            notes: [],
+            issues: [],
+            reference_titles: Map.new<str, str>(),
+        }
+    }
+    let changed_set: Set<str> = Set.new<str>()
+    for id in changed_ids.clone() { changed_set.insert(id.clone()) }
+    let (summaries, issues, reference_titles) = try {
+        omega_notes.app.library.collect_note_summaries(directory, backups)?
+    } catch { omega_notes.notes.NoteError { message } => fail cerr(message) }
+    let notes: Vec<omega_notes.notes.NoteSummary> = Vec.new()
+    let emitted: Set<str> = Set.new<str>()
+    for summary in summaries {
+        if changed_set.contains(summary.id.clone()) {
+            emitted.insert(summary.id.clone())
+            notes.push(summary.clone())
+        }
+    }
+    for id in changed_ids.clone() {
+        if !emitted.contains(id.clone()) {
+            removed_set.insert(id.clone())
+        }
+    }
+    let removed_ids: Vec<str> = removed_set.items()
+    removed_ids.sort()
+    changed_ids.sort()
+    let token: str = try {
+        omega_notes.notes.stage_external_snapshot(mut app.observers, observer_id, directory, current, false)?
+    } catch { omega_notes.notes.NoteError { .. } => fail cerr("NOTE_READ_FAILED") }
     omega_notes.notes.NoteChangeSet {
-        full_resync: true,
-        change_token: .None,
-        changed_ids: [],
-        removed_ids: [],
-        notes: [],
-        issues: [],
-        reference_titles: Map.new<str, str>(),
+        full_resync: false,
+        change_token: .Some(token),
+        changed_ids,
+        removed_ids,
+        notes,
+        issues,
+        reference_titles,
     }
 }
 
-pub fn acknowledge_note_changes(observer_id: str, _change_token: str) -> () fails { omega_notes.app.runtime.RuntimeError } {
+pub fn acknowledge_note_changes(
+    mut app: omega_notes.app.runtime.AppContext,
+    observer_id: str,
+    change_token: str,
+) -> () needs { std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
     if observer_id.is_empty() || observer_id.len() > 128 {
         fail cerr("NOTE_READ_FAILED")
     }
+    omega_notes.notes.acknowledge_external_snapshot(mut app.observers, observer_id, change_token)
 }

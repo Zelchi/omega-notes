@@ -28,10 +28,11 @@ pub struct AppContext {
     pub updates: omega_notes.updates.UpdateState
     pub terminal: omega_notes.terminal.TerminalState
     pub ai: omega_notes.ai.AiState
+    pub observers: omega_notes.notes.ExternalObserverState
 }
 
 pub fn new_app_context(documents: str, cache: str) -> AppContext {
-    AppContext { documents: documents.clone(), cache: cache.clone(), active: .None, pomodoro: omega_notes.pomodoro.new_timer(), updates: omega_notes.updates.new_update_state(), terminal: omega_notes.terminal.new_terminal_state(), ai: omega_notes.ai.new_ai_state() }
+    AppContext { documents: documents.clone(), cache: cache.clone(), active: .None, pomodoro: omega_notes.pomodoro.new_timer(), updates: omega_notes.updates.new_update_state(), terminal: omega_notes.terminal.new_terminal_state(), ai: omega_notes.ai.new_ai_state(), observers: omega_notes.notes.new_external_observer_state() }
 }
 
 const DATA_DIRECTORY_NAME: str = "Ômega Notes"

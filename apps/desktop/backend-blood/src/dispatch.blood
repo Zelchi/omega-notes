@@ -151,12 +151,12 @@ pub fn dispatch(
     }
     if command == "notes_changes" {
         let result: omega_notes.notes.NoteChangeSet = try {
-            omega_notes.notes.commands.notes_changes(app, arg_str(args, "vaultId")?, arg_str(args, "observerId")?)?
+            omega_notes.notes.commands.notes_changes(mut app, arg_str(args, "vaultId")?, arg_str(args, "observerId")?)?
         } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
         return to_value(result)?
     }
     if command == "acknowledge_note_changes" {
-        try { omega_notes.notes.commands.acknowledge_note_changes(arg_str(args, "observerId")?, arg_str(args, "changeToken")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        try { omega_notes.notes.commands.acknowledge_note_changes(mut app, arg_str(args, "observerId")?, arg_str(args, "changeToken")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
         return null_value()
     }
     if command == "get_note" {
