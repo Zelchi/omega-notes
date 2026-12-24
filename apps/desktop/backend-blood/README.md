@@ -41,7 +41,7 @@ blood build -o ./omega-notes-backend
 
 `scripts/parity.py` executa o binário Rust (`apps/desktop/backend/target/debug/omega-notes-backend`)
 e o binário Blood lado a lado, com diretórios temporários separados, comparando as
-respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 46 comandos base + 39 comandos administrativos/secundários + 5 eventos de canal + fluxo AI/eventos + 8 respostas/11 eventos CLI + 6 respostas MCP: vaults, notas
+respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 46 comandos base + 39 comandos administrativos/secundários + 5 eventos de canal + fluxo AI/eventos + 8 respostas/11 eventos CLI + 6 respostas/4 eventos OpenCode + 6 respostas MCP: vaults, notas
 (texto/canvas), save/conflito, rename, delete/restore, erros, kanban/pomodoro,
 importação de áudio, URL de streaming, ciclo completo de PDF/highlights, e fluxo
 AI Codex com fake app-server (connect/status/models/login/send com histórico/cancel/

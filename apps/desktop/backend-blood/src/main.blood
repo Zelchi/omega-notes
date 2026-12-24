@@ -222,7 +222,7 @@ priv fn process_line(
     }
     if request.command == "ai_cli_send" || request.command == "ai_cli_cancel" || request.command == "ai_cli_disconnect" {
         let provider: str = omega_notes.ai.field_str(request.args.clone(), "providerId")
-        if provider == "claude" || provider == "antigravity" {
+        if provider == "claude" || provider == "antigravity" || provider == "opencode" {
             if request.command == "ai_cli_send" {
                 let conn_opt = app.ai.cli_connections.lookup(provider.clone())
                 if conn_opt is .None {
@@ -411,7 +411,7 @@ pub fn main() -> u8 needs {
     }
     let media_token: str = token_opt ?? ""
     provide { std.tasks.PoolTasks, std.sys.Host } {
-        provide { http.ClientFetch(http.ClientFetchConfig.default().with_allow_http(true)), http.DnsLookup } {
+        provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }), http.DnsLookup } {
                 let bound = omega_notes.media.stream.bind_loopback_listener()?
                 let (listener, media_port) = bound
                 std.sys.Net.set_nonblocking(listener, true) catch {
@@ -432,6 +432,7 @@ pub fn main() -> u8 needs {
                 let cli_responses: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new())
                 let claude_program: Option<str> = std.sys.which("claude", .BinaryOnly)
                 let agy_program: Option<str> = std.sys.which("agy", .BinaryOnly)
+                let opencode_program: Option<str> = std.sys.which("opencode", .BinaryOnly)
                 let self_exe: str = try { std.sys.Process.self_path()? } catch { std.sys.IoError { .. } => "" }
                 let failed: bool = false
                 scope {
@@ -442,7 +443,7 @@ pub fn main() -> u8 needs {
                         omega_notes.ai_session.codex_worker(documents_dir.clone(), cache_dir.clone(), codex_program.clone(), ai_requests, ai_responses, ai_link_answers, stop)
                     }
                     let cli_worker = fork {
-                        omega_notes.cli_session.cli_worker(documents_dir.clone(), cache_dir.clone(), claude_program.clone(), agy_program.clone(), self_exe.clone(), cli_requests, cli_responses, ai_link_answers, stop)
+                        omega_notes.cli_session.cli_worker(documents_dir.clone(), cache_dir.clone(), claude_program.clone(), agy_program.clone(), opencode_program.clone(), self_exe.clone(), cli_requests, cli_responses, ai_link_answers, stop)
                     }
                     run_protocol(mut app, ai_requests, ai_responses, ai_link_answers, cli_requests, cli_responses) catch {
                         std.sys.IoError { .. } => failed = true,

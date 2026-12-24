@@ -92,6 +92,74 @@ for line in sys.stdin:
 '''
 
 
+FAKE_OPENCODE = r'''#!/usr/bin/env python3
+import sys, json, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+if "--version" in sys.argv:
+    print("2.0.1")
+    sys.exit(0)
+if len(sys.argv) >= 3 and sys.argv[1] == "models":
+    print("opencode/gpt-test\nopencode/big-pickle")
+    sys.exit(0)
+if len(sys.argv) >= 2 and sys.argv[1] == "debug":
+    print(json.dumps([{"type":"document","info":{}}]))
+    sys.exit(0)
+if len(sys.argv) >= 2 and sys.argv[1] == "serve":
+    port = int(sys.argv[sys.argv.index("--port") + 1])
+    host = sys.argv[sys.argv.index("--hostname") + 1]
+    lock = threading.Lock(); clients = []; sse_ready = threading.Event(); stop = threading.Event()
+    def broadcast(events):
+        payload = "".join("data: " + json.dumps(ev) + "\n\n" for ev in events).encode()
+        with lock:
+            for wfile in list(clients):
+                try:
+                    wfile.write(payload); wfile.flush()
+                except Exception:
+                    clients.remove(wfile)
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        def log_message(self, fmt, *args): pass
+        def reply(self, code, obj):
+            body = json.dumps(obj).encode()
+            self.send_response(code); self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body))); self.send_header("Connection", "close")
+            self.end_headers(); self.wfile.write(body); self.close_connection = True
+        def do_GET(self):
+            if self.path == "/api/info": self.reply(200, {})
+            elif self.path == "/api/event":
+                self.send_response(200); self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache"); self.send_header("Connection", "keep-alive")
+                self.end_headers(); self.wfile.flush()
+                with lock: clients.append(self.wfile)
+                sse_ready.set()
+                while not stop.is_set():
+                    try: self.wfile.write(b": ping\n\n"); self.wfile.flush()
+                    except Exception: break
+                    time.sleep(0.1)
+            elif self.path.startswith("/api/session/"): self.reply(200, {})
+            else: self.reply(404, {"error":"not found"})
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length) if length else b""
+            try: body = json.loads(raw.decode() or "{}")
+            except Exception: body = {}
+            if self.path == "/api/session": self.reply(200, {"data":{"id":"ses_parity"}})
+            elif self.path.endswith("/model"): self.reply(200, {})
+            elif self.path.endswith("/interrupt"): self.reply(200, {})
+            elif self.path.endswith("/prompt"):
+                self.reply(200, {}); sse_ready.wait(2)
+                sid = "ses_parity"
+                broadcast([{"type":"message.updated","properties":{"sessionID":sid,"info":{"id":"msg_assistant","role":"assistant","sessionID":sid}}},
+                    {"type":"message.part.delta","properties":{"sessionID":sid,"field":"text","messageID":"msg_assistant","partID":"part_1","delta":"opencode world"}},
+                    {"type":"session.idle","properties":{"sessionID":sid}}])
+            else: self.reply(404, {"error":"not found"})
+        def do_DELETE(self): self.reply(200, {})
+    try: ThreadingHTTPServer((host, port), Handler).serve_forever()
+    except Exception: pass
+    sys.exit(0)
+'''
+
 def norm(value):
     if isinstance(value, dict):
         out = {}
@@ -361,6 +429,21 @@ def run_cli_flow(backend, vault_id):
     responses.append(backend.call_with_events("ai_cli_status", {"providerId": "claude"})[0])
     return responses, event_groups
 
+def run_opencode_flow(backend, vault_id):
+    responses = []
+    event_groups = []
+    responses.append(backend.call("ai_cli_connect", {"providerId": "opencode"}))
+    responses.append(backend.call("ai_cli_models", {"providerId": "opencode"}))
+    req1 = "abababab-abab-7bab-8bab-abababababab"
+    r, events = backend.call_with_events("ai_cli_send", {"providerId": "opencode", "vaultId": vault_id, "requestId": req1, "text": "oi", "model": "opencode/gpt-test", "effort": None, "purpose": "chat"}, until_event="completed")
+    responses.append(r); event_groups.append(events)
+    req2 = "cdcdcdcd-cdcd-7dcd-8dcd-cdcdcdcdcdcd"
+    r, events = backend.call_with_events("ai_cli_send", {"providerId": "opencode", "vaultId": vault_id, "requestId": req2, "text": "de novo", "model": "opencode/gpt-test", "effort": None, "purpose": "chat"}, until_event="completed")
+    responses.append(r); event_groups.append(events)
+    responses.append(backend.call_with_events("ai_cli_disconnect", {"providerId": "opencode"})[0])
+    responses.append(backend.call_with_events("ai_cli_status", {"providerId": "opencode"})[0])
+    return responses, event_groups
+
 def run_mcp(binary, app_dir, vault_id):
     proc = subprocess.Popen([str(binary), "--ai-mcp", str(app_dir), vault_id], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     def ask(payload):
@@ -401,6 +484,9 @@ def main():
         claude = fakebin / "claude"
         claude.write_text(FAKE_CLAUDE)
         claude.chmod(0o755)
+        opencode = fakebin / "opencode"
+        opencode.write_text(FAKE_OPENCODE)
+        opencode.chmod(0o755)
         env = dict(os.environ)
         env["PATH"] = f"{fakebin}:{env.get('PATH', '')}"
         rust = Backend(RUST, base / "rust", env=env)
@@ -421,6 +507,10 @@ def main():
             aib, aieb = run_ai_flow(blood, blood_vault)
             clir, clie = run_cli_flow(rust, rust_vault)
             clib, clieb = run_cli_flow(blood, blood_vault)
+            ocr, oce = run_opencode_flow(rust, rust_vault)
+            ocb, oceb = run_opencode_flow(blood, blood_vault)
+            ocr, oce = run_opencode_flow(rust, rust_vault)
+            ocb, oceb = run_opencode_flow(blood, blood_vault)
             rust_app_dir = base / "rust" / "docs" / "Ômega Notes Dev"
             blood_app_dir = base / "blood" / "docs" / "Ômega Notes"
             mcp_rust = run_mcp(RUST, rust_app_dir, rust_vault)
@@ -428,9 +518,9 @@ def main():
         finally:
             rust.close(); blood.close()
         mismatches = 0
-        if len(rr) != len(br) or len(rse) != len(bse) or len(air) != len(aib) or len(aie) != len(aieb) or len(clir) != len(clib) or len(clie) != len(clieb):
+        if len(rr) != len(br) or len(rse) != len(bse) or len(air) != len(aib) or len(aie) != len(aieb) or len(clir) != len(clib) or len(clie) != len(clieb) or len(ocr) != len(ocb) or len(oce) != len(oceb):
             mismatches += 1
-            print(f"COUNT MISMATCH: flows={len(rr)}/{len(br)} stream={len(rse)}/{len(bse)} ai={len(air)}/{len(aib)} events={len(aie)}/{len(aieb)} cli={len(clir)}/{len(clib)} cli_events={len(clie)}/{len(clieb)}")
+            print(f"COUNT MISMATCH: flows={len(rr)}/{len(br)} stream={len(rse)}/{len(bse)} ai={len(air)}/{len(aib)} events={len(aie)}/{len(aieb)} cli={len(clir)}/{len(clib)} cli_events={len(clie)}/{len(clieb)} opencode={len(ocr)}/{len(ocb)} oc_events={len(oce)}/{len(oceb)}")
         for i, (a, b) in enumerate(zip(rr, br)):
             na, nb = norm(a), norm(b)
             if na != nb:
@@ -466,13 +556,23 @@ def main():
             if na != nb:
                 mismatches += 1
                 print(f"CLI EVENT MISMATCH #{i}\n  rust:  {json.dumps(na, ensure_ascii=False)}\n  blood: {json.dumps(nb, ensure_ascii=False)}")
+        for i, (a, b) in enumerate(zip(ocr, ocb)):
+            na, nb = norm(a), norm(b)
+            if na != nb:
+                mismatches += 1
+                print(f"OPENCODE MISMATCH #{i}\n  rust:  {json.dumps(na, ensure_ascii=False)}\n  blood: {json.dumps(nb, ensure_ascii=False)}")
+        for i, (ea, eb) in enumerate(zip(oce, oceb)):
+            na, nb = norm(ea), norm(eb)
+            if na != nb:
+                mismatches += 1
+                print(f"OPENCODE EVENT MISMATCH #{i}\n  rust:  {json.dumps(na, ensure_ascii=False)}\n  blood: {json.dumps(nb, ensure_ascii=False)}")
         for i, (a, b) in enumerate(zip(mcp_rust, mcp_blood)):
             if a != b:
                 mismatches += 1
                 print(f"MCP MISMATCH #{i}\n  rust:  {json.dumps(a, ensure_ascii=False)}\n  blood: {json.dumps(b, ensure_ascii=False)}")
         if mismatches:
             sys.exit(1)
-        print(f"parity ok: {len(rr)} base commands + {len(admin_r)} admin commands + {len(rse)} channel events + {len(air)} AI responses + {sum(len(x) for x in aie)} AI events + {len(clir)} CLI responses + {sum(len(x) for x in clie)} CLI events + {len(mcp_rust)} MCP responses matched")
+        print(f"parity ok: {len(rr)} base commands + {len(admin_r)} admin commands + {len(rse)} channel events + {len(air)} AI responses + {sum(len(x) for x in aie)} AI events + {len(clir)} CLI responses + {sum(len(x) for x in clie)} CLI events + {len(ocr)} OpenCode responses + {sum(len(x) for x in oce)} OpenCode events + {len(mcp_rust)} MCP responses matched")
     finally:
         shutil.rmtree(base, ignore_errors=True)
 

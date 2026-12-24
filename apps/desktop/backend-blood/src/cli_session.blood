@@ -396,12 +396,13 @@ pub fn cli_worker(
     cache: str,
     claude_program: Option<str>,
     agy_program: Option<str>,
+    opencode_program: Option<str>,
     self_exe: str,
     requests: Shared<Mutex<Vec<str>>>,
     responses: Shared<Mutex<Vec<str>>>,
     link_answers: Shared<Mutex<Vec<str>>>,
     stop: Shared<Mutex<u64>>,
-) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net } {
+) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net, http.Client, http.ClientFetchCtrl } {
     let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context(documents, cache)
     let listener: std.os.Fd = try { std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})? } catch {
         std.sys.IoError { .. } => return,
@@ -424,10 +425,10 @@ pub fn cli_worker(
                         if request.command == "ai_cli_cancel" || request.command == "ai_cli_disconnect" {
                             queue_push(responses, request_line(request.id, "null"))
                         } else if request.command == "ai_cli_send" {
-                            if provider_id != "claude" && provider_id != "antigravity" {
+                            if provider_id != "claude" && provider_id != "antigravity" && provider_id != "opencode" {
                                 queue_push(responses, error_line(request.id, "AI_INVALID_PROVIDER".clone()))
                             } else {
-                                let program_opt: Option<str> = if provider_id == "claude" { claude_program.clone() } else { agy_program.clone() }
+                                let program_opt: Option<str> = if provider_id == "claude" { claude_program.clone() } else if provider_id == "opencode" { opencode_program.clone() } else { agy_program.clone() }
                                 if program_opt is .None {
                                     queue_push(responses, error_line(request.id, "AI_NOT_FOUND".clone()))
                                 } else {
@@ -447,6 +448,16 @@ pub fn cli_worker(
                                         } else {
                                             let notes_dir: str = notes_opt ?? ""
                                             let root: str = try { std.path.parent(notes_dir)? } catch { NotFound { .. } => "" }
+                                            if provider_id == "opencode" {
+                                                if !opencode_model_valid(model_opt.clone()) {
+                                                    queue_push(responses, error_line(request.id, "AI_OPENCODE_MODELS_UNAVAILABLE".clone()))
+                                                } else if text.trim().is_empty() || text.len() > 32_000u64 || !omega_notes.ai.canonical_uuid(request_id.clone()) {
+                                                    queue_push(responses, error_line(request.id, "AI_INVALID_MESSAGE".clone()))
+                                                } else {
+                                                    let workspace: str = std.path.join(cache.clone(), "opencode-${vault_id}")
+                                                    listener = spawn_opencode_session(move listener, program_opt ?? "", self_exe.clone(), app_dir.clone(), vault_id.clone(), connection_id.clone(), workspace, model_opt.clone(), request.id, request_id.clone(), text.trim().clone(), app.clone(), requests, responses, link_answers, bridge_port, bridge_token.clone(), stop)
+                                                }
+                                            } else {
                                             let command: std.sys.Command = std.sys.command(program_opt ?? "")
                                             let args: Vec<str> = Vec.new()
                                             if provider_id == "claude" {
@@ -499,6 +510,7 @@ pub fn cli_worker(
                                                     queue_push(responses, request_line(request.id, "{\"threadId\":${std.json.encode<str>(request_id.clone())}}"))
                                                     listener = cli_session_loop(move listener, move proc, provider_id, vault_id, connection_id, model_opt, effort_opt, request_id, text, app.clone(), requests, responses, link_answers, bridge_token.clone(), stop)
                                                 },
+                                            }
                                             }
                                         }
                                     }

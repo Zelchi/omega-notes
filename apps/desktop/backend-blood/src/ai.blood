@@ -2338,11 +2338,39 @@ pub fn ai_cli_models(
     if !ok {
         fail aerr("AI_OPENCODE_CLI_FAILED")
     }
-    let parsed: std.json.Value = json_value(output)
-    if parsed is .Null {
-        fail aerr("AI_PROTOCOL_ERROR")
+    let models: Vec<str> = Vec.new()
+    let seen: Set<str> = Set.new<str>()
+    let len: u64 = output.len()
+    let pos: u64 = 0u64
+    while pos <= len {
+        let nl: Option<u64> = try { .Some(output.find_from("\n", pos)?) } catch { NotFound { .. } => .None }
+        let next: u64 = match nl { .Some(v) => v, .None => len }
+        let line: str = output[pos..next].trim().clone()
+        if !line.is_empty() {
+            let slash_opt: Option<u64> = try { .Some(line.find_from("/", 0u64)?) } catch { NotFound { .. } => .None }
+            match slash_opt {
+                .Some(slash) => {
+                    let provider_part: str = line[0..slash].clone()
+                    let name: str = line[slash + 1u64..].clone()
+                    let supported: bool = !name.is_empty() && (provider_part == "opencode-go" || (provider_part == "opencode" && !name.ends_with("-free") && name != "big-pickle"))
+                    if supported && !seen.contains(line.clone()) {
+                        seen.insert(line.clone())
+                        models.push(line.clone())
+                    }
+                },
+                .None => {},
+            }
+        }
+        if nl is .None { break }
+        pos = next + 1u64
     }
-    parsed
+    if models.len() == 0u64 { fail aerr("AI_OPENCODE_MODELS_UNAVAILABLE") }
+    let items: Vec<str> = Vec.new()
+    for id in models {
+        let id_json: str = std.json.encode<str>(id)
+        items.push("{\"id\":${id_json},\"name\":${id_json},\"isDefault\":false,\"defaultEffort\":\"\",\"efforts\":[],\"serviceTiers\":[]}")
+    }
+    json_value("[${std.text.join(items, ",")}]")
 }
 
 pub fn ai_cli_login(
