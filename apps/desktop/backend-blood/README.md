@@ -38,5 +38,5 @@ blood build -o ./omega-notes-backend
   `AI_DISCONNECTED`; o armazenamento e o dispatch já existem.
 - Terminal ainda não abre PTY real (`pkg/pty`), apenas valida e mantém a sessão.
 - Servidor de streaming de mídia/PDF e rádio remota ainda não foi portado.
-- Cache `.note-summaries.json`, journal persistente de rename e observer de
-  mudanças externas estão simplificados (resync completo).
+- Cache `.note-summaries.json` já foi portado (versão 7, stamps, stats e atualização/remoção);
+  journal persistente de rename e observer incremental de mudanças externas seguem simplificados.

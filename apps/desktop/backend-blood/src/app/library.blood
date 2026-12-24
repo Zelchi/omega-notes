@@ -194,23 +194,23 @@ pub fn list_notes(notes_directory: str, backups_directory: str) -> omega_notes.n
         }
         let _ = loaded
     }
+    update_cached_note_summaries(notes_directory, notes.clone())
     omega_notes.notes.NoteLibrary { notes, issues, reference_titles }
 }
 
 pub fn update_cached_note_summaries(notes_directory: str, notes: Vec<omega_notes.notes.StudyNote>) -> () needs { std.sys.Fs } {
-    // The Rust backend keeps a `.note-summaries.json` cache. The Blood port computes
-    // summaries directly; this hook stays for call-site parity.
-    let _ = notes_directory
-    let _ = notes
+    omega_notes.app.summary_index.update_cached(notes_directory, notes)
 }
 
 pub fn remove_cached_note_summary(notes_directory: str, note_id: str) -> () needs { std.sys.Fs } {
-    let _ = notes_directory
-    let _ = note_id
+    omega_notes.app.summary_index.remove_cached(notes_directory, note_id)
 }
 
 pub fn content_stats_from_index(notes_directory: str) -> omega_notes.notes.NoteContentStats needs { std.sys.Fs } fails { omega_notes.notes.NoteError } {
-    omega_notes.notes.scan_content_stats(notes_directory)?
+    match omega_notes.app.summary_index.content_stats(notes_directory) {
+        .Some(stats) => stats,
+        .None => omega_notes.notes.scan_content_stats(notes_directory)?,
+    }
 }
 
 pub fn create_note(

@@ -41,7 +41,10 @@ pub fn scan_content_stats(notes_directory: str) -> NoteContentStats needs { std.
 }
 
 pub fn content_stats(notes_directory: str) -> NoteContentStats needs { std.sys.Fs } fails { NoteError } {
-    scan_content_stats(notes_directory)?
+    match omega_notes.app.summary_index.content_stats(notes_directory) {
+        .Some(stats) => stats,
+        .None => scan_content_stats(notes_directory)?,
+    }
 }
 
 pub fn referenced_image_ids(

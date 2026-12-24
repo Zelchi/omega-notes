@@ -1,0 +1,238 @@
+namespace omega_notes.app.summary_index
+
+pub const SUMMARY_INDEX_FILE: str = ".note-summaries.json"
+pub const SUMMARY_INDEX_VERSION: u8 = 7
+priv const SUMMARY_INDEX_MAX_BYTES: u64 = 64 * 1024 * 1024
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct FileStamp {
+    pub path: str
+    pub length: u64
+    pub modified_nanos: u64
+    @std.Json(omit_empty: true) pub identity: Option<str> = .None
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct IndexedContentStats {
+    pub character_count: u64
+    pub image_ids: Vec<str>
+    pub audio_ids: Vec<str> = []
+    pub video_ids: Vec<str> = []
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct SummaryEntry {
+    pub file_name: str
+    pub stamp: FileStamp
+    pub summary: Option<omega_notes.notes.NoteSummary> = .None
+    pub content_stats: Option<IndexedContentStats> = .None
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct SummaryIndex {
+    pub version: u8
+    pub entries: Vec<SummaryEntry>
+}
+
+fn serr(message: str) -> omega_notes.app.runtime.RuntimeError {
+    omega_notes.app.runtime.error(message)
+}
+
+fn canonical_note_id(id: str) -> bool {
+    try { omega_notes.notes.validate_note_id(id)?; true } catch { omega_notes.notes.NoteError { .. } => false }
+}
+
+pub fn read_summary_index(directory: str) -> Option<SummaryIndex> needs { std.sys.Fs } {
+    let path: str = std.path.join(directory, SUMMARY_INDEX_FILE)
+    if !omega_notes.storage.is_safe_regular_file(path) {
+        return .None
+    }
+    let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch { std.sys.IoError { .. } => .None }
+    if st is .None {
+        return .None
+    }
+    let info: std.sys.Stat = st ?? std.sys.Stat { kind: .File, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 }
+    if info.len > SUMMARY_INDEX_MAX_BYTES {
+        return .None
+    }
+    let text: str = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None,
+    }
+    let index: SummaryIndex = try { std.json.decode<SummaryIndex>(text)? } catch { std.json.Bad { .. } => return .None }
+    if index.version != SUMMARY_INDEX_VERSION {
+        return .None
+    }
+    let filenames: Set<str> = Set.new<str>()
+    for entry in index.entries {
+        if !entry.file_name.ends_with(".omega") {
+            return .None
+        }
+        let id: str = entry.file_name[0..entry.file_name.len() - 6].clone()
+        if !canonical_note_id(id.clone()) || entry.stamp.path != entry.file_name || filenames.contains(entry.file_name.clone()) {
+            return .None
+        }
+        if entry.summary is .Some(summary) {
+            if summary.id != id {
+                return .None
+            }
+            for link in summary.links {
+                if link.trim().is_empty() {
+                    return .None
+                }
+            }
+        }
+        if (entry.summary is .Some(_)) != (entry.content_stats is .Some(_)) {
+            return .None
+        }
+        filenames.insert(entry.file_name.clone())
+    }
+    .Some(index)
+}
+
+pub fn write_summary_index(directory: str, index: SummaryIndex) needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let encoded: str = std.json.encode<SummaryIndex>(index.clone())
+    let text: str = try { std.json.format_pretty(encoded)? } catch { std.json.Bad { .. } => fail serr("Índice de resumos inválido.") }
+    if text.len() > SUMMARY_INDEX_MAX_BYTES {
+        fail serr("Índice de resumos excede o limite permitido.")
+    }
+    let path: str = std.path.join(directory, SUMMARY_INDEX_FILE)
+    try { omega_notes.storage.atomic_write(path, std.bytes.of_str(text))? } catch { omega_notes.storage.StorageError { .. } => fail serr("Não foi possível gravar o índice de resumos.") }
+}
+
+pub fn file_stamp(path: str) -> Option<FileStamp> needs { std.sys.Fs } {
+    if !omega_notes.storage.is_safe_regular_file(path) {
+        return .None
+    }
+    let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch { std.sys.IoError { .. } => .None }
+    if st is .None {
+        return .None
+    }
+    let info: std.sys.Stat = st ?? std.sys.Stat { kind: .File, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 }
+    let file_name: str = try { std.path.file_name(path)? } catch { NotFound { .. } => return .None }
+    let ns: i64 = info.modified.ns
+    let modified_nanos: u64 = if ns <= 0 { 0 } else { ns.to_u64() }
+    .Some(FileStamp {
+        path: file_name,
+        length: info.len,
+        modified_nanos,
+        identity: .Some("${info.dev}:${info.inode}"),
+    })
+}
+
+pub fn indexed_content_stats(note: omega_notes.notes.StudyNote) -> IndexedContentStats {
+    let images: Set<str> = omega_notes.notes.image_ids_in_document(note.document.clone())
+    let audio: Set<str> = omega_notes.notes.audio_ids_in_document(note.document.clone())
+    let video: Set<str> = omega_notes.notes.video_ids_in_document(note.document.clone())
+    let image_ids: Vec<str> = images.items()
+    image_ids.sort()
+    let audio_ids: Vec<str> = audio.items()
+    audio_ids.sort()
+    let video_ids: Vec<str> = video.items()
+    video_ids.sort()
+    let characters: u64 = 0
+    for _c in omega_notes.notes.document_text(note.document.clone()).chars() {
+        characters += 1
+    }
+    IndexedContentStats { character_count: characters, image_ids, audio_ids, video_ids }
+}
+
+pub fn update_cached(directory: str, notes: Vec<omega_notes.notes.StudyNote>) -> () needs { std.sys.Fs } {
+    let index_opt: Option<SummaryIndex> = read_summary_index(directory)
+    let index: SummaryIndex = match index_opt {
+        .Some(found) => found,
+        .None => SummaryIndex { version: SUMMARY_INDEX_VERSION, entries: [] },
+    }
+    let entries: Vec<SummaryEntry> = index.entries
+    for note in notes {
+        let path: str = omega_notes.notes.note_path(directory, note.id)
+        let stamp_opt: Option<FileStamp> = file_stamp(path)
+        if stamp_opt is .None {
+            continue
+        }
+        let stamp: FileStamp = stamp_opt ?? FileStamp { path: "", length: 0, modified_nanos: 0 }
+        let file_name: str = "${note.id}.omega"
+        // Remove any previous entry for this file.
+        let kept: Vec<SummaryEntry> = Vec.new()
+        for entry in entries {
+            if entry.file_name != file_name {
+                kept.push(entry.clone())
+            }
+        }
+        entries.clear()
+        for entry in kept { entries.push(entry.clone()) }
+        entries.push(SummaryEntry {
+            file_name,
+            stamp,
+            summary: .Some(omega_notes.app.library.summary_from_note(note.clone())),
+            content_stats: .Some(indexed_content_stats(note)),
+        })
+    }
+    entries.sort_by { a, b => a.file_name.cmp(b.file_name) }
+    let out: SummaryIndex = SummaryIndex { version: SUMMARY_INDEX_VERSION, entries }
+    let _ = try { write_summary_index(directory, out)? } catch { omega_notes.app.runtime.RuntimeError { .. } => () }
+}
+
+pub fn remove_cached(directory: str, note_id: str) -> () needs { std.sys.Fs } {
+    let index_opt: Option<SummaryIndex> = read_summary_index(directory)
+    if index_opt is .None {
+        return
+    }
+    let index: SummaryIndex = index_opt ?? SummaryIndex { version: SUMMARY_INDEX_VERSION, entries: [] }
+    let kept: Vec<SummaryEntry> = Vec.new()
+    for entry in index.entries {
+        let matches: bool = false
+        if entry.summary is .Some(summary) {
+            if summary.id == note_id { matches = true }
+        }
+        if !matches { kept.push(entry.clone()) }
+    }
+    let out: SummaryIndex = SummaryIndex { version: SUMMARY_INDEX_VERSION, entries: kept }
+    let _ = try { write_summary_index(directory, out)? } catch { omega_notes.app.runtime.RuntimeError { .. } => () }
+}
+
+pub fn content_stats(directory: str) -> Option<omega_notes.notes.NoteContentStats> needs { std.sys.Fs } {
+    let index_opt: Option<SummaryIndex> = read_summary_index(directory)
+    if index_opt is .None {
+        return .None
+    }
+    let index: SummaryIndex = index_opt ?? SummaryIndex { version: SUMMARY_INDEX_VERSION, entries: [] }
+    let by_name: Map<str, IndexedContentStats> = Map.new<str, IndexedContentStats>()
+    for entry in index.entries {
+        if entry.content_stats is .Some(stats) {
+            by_name.insert(entry.file_name.clone(), stats.clone())
+        }
+    }
+    let (paths, errors) = try { omega_notes.notes.note_paths(directory)? } catch { omega_notes.notes.NoteError { .. } => return .None }
+    if errors.len() > 0 { return .None }
+    let note_count: u64 = 0
+    let images: Set<str> = Set.new<str>()
+    let audio: Set<str> = Set.new<str>()
+    let video: Set<str> = Set.new<str>()
+    let characters: u64 = 0
+    for path in paths {
+        if omega_notes.notes.note_file_extension(path) != .Some("omega") { continue }
+        note_count += 1
+        let file_name: str = try { std.path.file_name(path)? } catch { NotFound { .. } => continue }
+        match by_name.lookup(file_name) {
+            .Some(stats) => {
+                characters += stats.character_count
+                for id in stats.image_ids { images.insert(id.clone()) }
+                for id in stats.audio_ids { audio.insert(id.clone()) }
+                for id in stats.video_ids { video.insert(id.clone()) }
+            }
+            .None => {}
+        }
+    }
+    .Some(omega_notes.notes.NoteContentStats {
+        note_count,
+        image_count: images.len(),
+        audio_count: audio.len(),
+        video_count: video.len(),
+        character_count: characters,
+    })
+}
