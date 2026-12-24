@@ -70,12 +70,35 @@ priv fn arg_bool_result(args: std.json.Value, key: str) -> Result<bool, str> {
     }
 }
 
+priv fn dispatch_to_worker(
+    requests: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
+    responses: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
+    line: str,
+) -> str needs { std.sys.Clock } {
+    std.sync.Shared.with_mutex(requests, { mut queue => queue.push(line.clone()) })
+    let waiting: bool = true
+    let result: str = ""
+    while waiting {
+        let response_opt: Option<str> = std.sync.Shared.with_mutex(responses, { mut queue => queue.try_remove(0) })
+        match response_opt {
+            .Some(response) => {
+                result = response
+                waiting = false
+            },
+            .None => std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 }),
+        }
+    }
+    result
+}
+
 priv fn process_line(
     mut app: omega_notes.app.runtime.AppContext,
     line: str,
     ai_requests: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
     ai_responses: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
     ai_link_answers: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
+    cli_requests: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
+    cli_responses: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
 ) -> () needs {
     std.sys.Fs,
     std.sys.Env,
@@ -197,6 +220,34 @@ priv fn process_line(
             },
         }
     }
+    if request.command == "ai_cli_send" || request.command == "ai_cli_cancel" || request.command == "ai_cli_disconnect" {
+        let provider: str = omega_notes.ai.field_str(request.args.clone(), "providerId")
+        if provider == "claude" || provider == "antigravity" {
+            if request.command == "ai_cli_send" {
+                let conn_opt = app.ai.cli_connections.lookup(provider.clone())
+                if conn_opt is .None {
+                    write_error(request.id, "AI_DISCONNECTED") catch { std.sys.IoError { .. } => {} }
+                    return
+                }
+                let connection_id: str = conn_opt ?? ""
+                let vault_id: str = omega_notes.ai.field_str(request.args.clone(), "vaultId")
+                let request_id: str = omega_notes.ai.field_str(request.args.clone(), "requestId")
+                let text: str = omega_notes.ai.field_str(request.args.clone(), "text")
+                let model_val: std.json.Value = omega_notes.ai.field_value(request.args.clone(), "model")
+                let effort_val: std.json.Value = omega_notes.ai.field_value(request.args.clone(), "effort")
+                let line: str = "{\"id\":${request.id},\"command\":\"ai_cli_send\",\"args\":{\"providerId\":${std.json.encode<str>(provider)},\"vaultId\":${std.json.encode<str>(vault_id)},\"requestId\":${std.json.encode<str>(request_id)},\"text\":${std.json.encode<str>(text)},\"model\":${std.json.Value.encode(model_val)},\"effort\":${std.json.Value.encode(effort_val)},\"connectionId\":${std.json.encode<str>(connection_id)}}}"
+                let response: str = dispatch_to_worker(cli_requests, cli_responses, line)
+                write_line("${response}\n") catch { std.sys.IoError { .. } => {} }
+                return
+            }
+            if request.command == "ai_cli_disconnect" {
+                let _ = app.ai.cli_connections.remove(provider.clone())
+            }
+            let response: str = dispatch_to_worker(cli_requests, cli_responses, trimmed.clone())
+            write_line("${response}\n") catch { std.sys.IoError { .. } => {} }
+            return
+        }
+    }
     if request.command == "complete_ai_link_request" {
         std.sync.Shared.with_mutex(ai_link_answers, { mut queue => queue.push(trimmed.clone()) })
         write_result(request.id, std.json.Value.Null) catch { std.sys.IoError { .. } => {} }
@@ -235,6 +286,8 @@ priv fn run_protocol(
     ai_requests: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
     ai_responses: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
     ai_link_answers: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
+    cli_requests: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
+    cli_responses: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
 ) -> () needs {
     std.sys.Fs,
     std.sys.Env,
@@ -260,7 +313,7 @@ priv fn run_protocol(
         } else if (read_res ?? 0) == 0 {
             let rest: str = pending.to_str() catch { std.Malformed { .. } => "" }
             if !rest.trim().is_empty() {
-                process_line(mut app, rest.clone(), ai_requests, ai_responses, ai_link_answers)
+                process_line(mut app, rest.clone(), ai_requests, ai_responses, ai_link_answers, cli_requests, cli_responses)
             }
             stop = true
         } else {
@@ -286,7 +339,7 @@ priv fn run_protocol(
                     }
                     pending.clear()
                     pending.push_bytes(tail.view_of())
-                    process_line(mut app, line.clone(), ai_requests, ai_responses, ai_link_answers)
+                    process_line(mut app, line.clone(), ai_requests, ai_responses, ai_link_answers, cli_requests, cli_responses)
                 }
             }
         }
@@ -375,6 +428,11 @@ pub fn main() -> u8 needs {
                 let ai_requests: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new())
                 let ai_responses: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new())
                 let ai_link_answers: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new())
+                let cli_requests: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new())
+                let cli_responses: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new())
+                let claude_program: Option<str> = std.sys.which("claude", .BinaryOnly)
+                let agy_program: Option<str> = std.sys.which("agy", .BinaryOnly)
+                let self_exe: str = try { std.sys.Process.self_path()? } catch { std.sys.IoError { .. } => "" }
                 let failed: bool = false
                 scope {
                     let worker = fork {
@@ -383,18 +441,24 @@ pub fn main() -> u8 needs {
                     let codex_worker = fork {
                         omega_notes.ai_session.codex_worker(documents_dir.clone(), cache_dir.clone(), codex_program.clone(), ai_requests, ai_responses, ai_link_answers, stop)
                     }
-                    run_protocol(mut app, ai_requests, ai_responses, ai_link_answers) catch {
+                    let cli_worker = fork {
+                        omega_notes.cli_session.cli_worker(documents_dir.clone(), cache_dir.clone(), claude_program.clone(), agy_program.clone(), self_exe.clone(), cli_requests, cli_responses, stop)
+                    }
+                    run_protocol(mut app, ai_requests, ai_responses, ai_link_answers, cli_requests, cli_responses) catch {
                         std.sys.IoError { .. } => failed = true,
                     }
                     std.sync.Shared.with_mutex(stop, { mut flag => flag = 1u64 })
                     std.tasks.Task.join_ok(move worker)
                     std.tasks.Task.join_ok(move codex_worker)
+                    std.tasks.Task.join_ok(move cli_worker)
                 }
                 std.sys.Net.close_quiet(move listener)
                 std.sync.Shared.release_mutex(move stop)
                 std.sync.Shared.release_mutex(move ai_requests)
                 std.sync.Shared.release_mutex(move ai_responses)
                 std.sync.Shared.release_mutex(move ai_link_answers)
+                std.sync.Shared.release_mutex(move cli_requests)
+                std.sync.Shared.release_mutex(move cli_responses)
                 if failed {
                     return 1
                 }

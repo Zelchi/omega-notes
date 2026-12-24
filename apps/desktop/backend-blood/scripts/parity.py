@@ -50,6 +50,34 @@ while True:
         send({"method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": tid, "status": "completed", "error": None}}})
 '''
 
+FAKE_CLAUDE = r'''#!/usr/bin/env python3
+import sys, json
+
+def send(obj):
+    print(json.dumps(obj), flush=True)
+
+if "--version" in sys.argv:
+    print("2.1.248 (Claude Code)")
+    sys.exit(0)
+if "auth" in sys.argv and "status" in sys.argv:
+    print(json.dumps({"loggedIn": True}))
+    sys.exit(0)
+
+for line in sys.stdin:
+    try:
+        msg = json.loads(line)
+    except Exception:
+        continue
+    if msg.get("type") != "user":
+        continue
+    send({"type":"system","subtype":"init","mcp_servers":[{"name":"omega","status":"connected"}]})
+    send({"type":"stream_event","parent_tool_use_id":None,"index":0,"event":{"type":"message_start","message":{"id":"msg-1"}}})
+    send({"type":"stream_event","parent_tool_use_id":None,"index":0,"event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"hello "}}})
+    send({"type":"assistant","parent_tool_use_id":None,"message":{"id":"msg-1","content":[{"type":"text","text":"hello world"}]}})
+    send({"type":"result","is_error":False,"result":"hello world"})
+'''
+
+
 def norm(value):
     if isinstance(value, dict):
         out = {}
@@ -229,6 +257,23 @@ def run_ai_flow(backend, vault_id):
     responses.append(backend.call_with_events("ai_status")[0])
     return responses, event_groups
 
+def run_cli_flow(backend, vault_id):
+    responses = []
+    event_groups = []
+    r, _ = backend.call_with_events("ai_cli_connect", {"providerId": "claude"})
+    responses.append(r)
+    req1 = "55555555-5555-7555-8555-555555555555"
+    r, events = backend.call_with_events("ai_cli_send", {"providerId": "claude", "vaultId": vault_id, "requestId": req1, "text": "oi", "model": None, "effort": None, "purpose": "chat"}, until_event="completed")
+    responses.append(r)
+    event_groups.append(events)
+    req2 = "66666666-6666-7666-8666-666666666666"
+    r, events = backend.call_with_events("ai_cli_send", {"providerId": "claude", "vaultId": vault_id, "requestId": req2, "text": "de novo", "model": None, "effort": None, "purpose": "chat"}, until_event="completed")
+    responses.append(r)
+    event_groups.append(events)
+    responses.append(backend.call_with_events("ai_cli_disconnect", {"providerId": "claude"})[0])
+    responses.append(backend.call_with_events("ai_cli_status", {"providerId": "claude"})[0])
+    return responses, event_groups
+
 def run_mcp(binary, app_dir, vault_id):
     proc = subprocess.Popen([str(binary), "--ai-mcp", str(app_dir), vault_id], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     def ask(payload):
@@ -266,6 +311,9 @@ def main():
         codex = fakebin / "codex"
         codex.write_text(FAKE_CODEX)
         codex.chmod(0o755)
+        claude = fakebin / "claude"
+        claude.write_text(FAKE_CLAUDE)
+        claude.chmod(0o755)
         env = dict(os.environ)
         env["PATH"] = f"{fakebin}:{env.get('PATH', '')}"
         rust = Backend(RUST, base / "rust", env=env)
@@ -281,6 +329,8 @@ def main():
             blood_vault = blood_vaults["result"]["vaults"][0]["id"] if blood_vaults.get("result") else None
             air, aie = run_ai_flow(rust, rust_vault)
             aib, aieb = run_ai_flow(blood, blood_vault)
+            clir, clie = run_cli_flow(rust, rust_vault)
+            clib, clieb = run_cli_flow(blood, blood_vault)
             rust_app_dir = base / "rust" / "docs" / "Ômega Notes Dev"
             blood_app_dir = base / "blood" / "docs" / "Ômega Notes"
             mcp_rust = run_mcp(RUST, rust_app_dir, rust_vault)
@@ -288,9 +338,9 @@ def main():
         finally:
             rust.close(); blood.close()
         mismatches = 0
-        if len(rr) != len(br) or len(rse) != len(bse) or len(air) != len(aib) or len(aie) != len(aieb):
+        if len(rr) != len(br) or len(rse) != len(bse) or len(air) != len(aib) or len(aie) != len(aieb) or len(clir) != len(clib) or len(clie) != len(clieb):
             mismatches += 1
-            print(f"COUNT MISMATCH: flows={len(rr)}/{len(br)} stream={len(rse)}/{len(bse)} ai={len(air)}/{len(aib)} events={len(aie)}/{len(aieb)}")
+            print(f"COUNT MISMATCH: flows={len(rr)}/{len(br)} stream={len(rse)}/{len(bse)} ai={len(air)}/{len(aib)} events={len(aie)}/{len(aieb)} cli={len(clir)}/{len(clib)} cli_events={len(clie)}/{len(clieb)}")
         for i, (a, b) in enumerate(zip(rr, br)):
             na, nb = norm(a), norm(b)
             if na != nb:
@@ -311,13 +361,23 @@ def main():
             if na != nb:
                 mismatches += 1
                 print(f"AI EVENT MISMATCH #{i}\n  rust:  {json.dumps(na, ensure_ascii=False)}\n  blood: {json.dumps(nb, ensure_ascii=False)}")
+        for i, (a, b) in enumerate(zip(clir, clib)):
+            na, nb = norm(a), norm(b)
+            if na != nb:
+                mismatches += 1
+                print(f"CLI MISMATCH #{i}\n  rust:  {json.dumps(na, ensure_ascii=False)}\n  blood: {json.dumps(nb, ensure_ascii=False)}")
+        for i, (ea, eb) in enumerate(zip(clie, clieb)):
+            na, nb = norm(ea), norm(eb)
+            if na != nb:
+                mismatches += 1
+                print(f"CLI EVENT MISMATCH #{i}\n  rust:  {json.dumps(na, ensure_ascii=False)}\n  blood: {json.dumps(nb, ensure_ascii=False)}")
         for i, (a, b) in enumerate(zip(mcp_rust, mcp_blood)):
             if a != b:
                 mismatches += 1
                 print(f"MCP MISMATCH #{i}\n  rust:  {json.dumps(a, ensure_ascii=False)}\n  blood: {json.dumps(b, ensure_ascii=False)}")
         if mismatches:
             sys.exit(1)
-        print(f"parity ok: {len(rr)} command responses + {len(rse)} channel events + {len(air)} AI responses + {sum(len(x) for x in aie)} AI events + {len(mcp_rust)} MCP responses matched")
+        print(f"parity ok: {len(rr)} command responses + {len(rse)} channel events + {len(air)} AI responses + {sum(len(x) for x in aie)} AI events + {len(clir)} CLI responses + {sum(len(x) for x in clie)} CLI events + {len(mcp_rust)} MCP responses matched")
     finally:
         shutil.rmtree(base, ignore_errors=True)
 

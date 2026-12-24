@@ -1,0 +1,428 @@
+namespace omega_notes.cli_session
+
+@derive(std.Json)
+priv struct SessionRequest {
+    id: u64
+    command: str
+    args: std.json.Value = std.json.Value.Null
+}
+
+priv fn queue_push(queue: Shared<Mutex<Vec<str>>>, value: str) -> () {
+    std.sync.Shared.with_mutex(queue, { mut items => items.push(value.clone()) })
+}
+
+priv fn queue_pop(queue: Shared<Mutex<Vec<str>>>) -> Option<str> {
+    std.sync.Shared.with_mutex(queue, { mut items =>
+        match items.try_remove(0) {
+            .Some(value) => .Some(value),
+            .None => .None,
+        }
+    })
+}
+
+priv fn stop_requested(stop: Shared<Mutex<u64>>) -> bool {
+    let value: u64 = std.sync.Shared.with_mutex(stop, { mut flag => flag.clone() })
+    value != 0u64
+}
+
+priv fn request_line(id: u64, result_json: str) -> str {
+    "{\"id\":${id},\"result\":${result_json}}"
+}
+
+priv fn error_line(id: u64, message: str) -> str {
+    "{\"id\":${id},\"error\":${std.json.encode<str>(message)}}"
+}
+
+priv fn option_str_json(value: Option<str>) -> str {
+    match value {
+        .Some(text) => std.json.encode<str>(text),
+        .None => "null".clone(),
+    }
+}
+
+priv fn write_proc_line(mut proc: std.sys.PipeChild, line: str) -> bool needs { std.sys.Process } {
+    try {
+        proc.write_all(std.bytes.of_str(line))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn emit_event(connection_id: str, vault_id: str, request_id: str, kind: str, extra_json: str) -> () needs { std.sys.Stdio } {
+    let tail: str = if extra_json.is_empty() { "" } else { ",${extra_json}" }
+    let payload: str = "{\"kind\":${std.json.encode<str>(kind)},\"connectionId\":${std.json.encode<str>(connection_id)},\"vaultId\":${std.json.encode<str>(vault_id)},\"requestId\":${std.json.encode<str>(request_id)}${tail}}"
+    let line: str = "{\"event\":\"ai-event\",\"payload\":${payload}}\n"
+    std.sys.Stdio.write_out(std.bytes.of_str(line)) catch { std.sys.IoError { .. } => () }
+}
+
+priv fn emit_completed(connection_id: str, vault_id: str, request_id: str, status: str, failed: bool, error_code: str, error_detail: str) -> () needs { std.sys.Stdio } {
+    let code_json: str = if error_code.is_empty() { "null".clone() } else { std.json.encode<str>(error_code) }
+    let detail_json: str = if error_detail.is_empty() { "null".clone() } else { std.json.encode<str>(error_detail) }
+    emit_event(connection_id, vault_id, request_id, "completed", "\"status\":${std.json.encode<str>(status)},\"failed\":${failed},\"errorCode\":${code_json},\"errorDetail\":${detail_json}")
+}
+
+priv fn take_line(move pending: std.bytes.Bytes) -> (Option<str>, std.bytes.Bytes) {
+    let view: [u8] = pending.view_of()
+    let nl: Option<u64> = .None
+    for i in 0..view.len() {
+        if view[i] == '\n' { nl = .Some(i); break }
+    }
+    match nl {
+        .None => (.None, pending),
+        .Some(cut) => {
+            let line_text: str = std.text.from_utf8_lossy(view[0..cut])
+            let tail: std.bytes.Bytes = std.bytes.Bytes.new()
+            if cut + 1u64 < view.len() { tail.push_bytes(view[cut + 1u64..]) }
+            (.Some(line_text), tail)
+        },
+    }
+}
+
+priv fn user_line(provider: str, text: str) -> str {
+    let text_json: str = std.json.encode<str>(text)
+    if provider == "claude" {
+        "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":${text_json}}]}}\n"
+    } else {
+        "{\"event\":\"user\",\"message\":{\"content\":${text_json}}}\n"
+    }
+}
+
+priv fn cli_session_loop(
+    move proc: std.sys.PipeChild,
+    provider: str,
+    vault_id: str,
+    connection_id: str,
+    model: Option<str>,
+    effort: Option<str>,
+    first_request: str,
+    first_text: str,
+    requests: Shared<Mutex<Vec<str>>>,
+    responses: Shared<Mutex<Vec<str>>>,
+    stop: Shared<Mutex<u64>>,
+) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random } {
+    let active: bool = true
+    let active_request: str = first_request.clone()
+    let answered: bool = false
+    let failed: bool = false
+    let completed: bool = false
+    let error_code: str = ""
+    let error_detail: str = ""
+    let message_id: str = "answer".clone()
+    let pending: std.bytes.Bytes = std.bytes.Bytes.new()
+    let wrote: bool = write_proc_line(mut proc, user_line(provider.clone(), first_text.clone()))
+    if !wrote {
+        queue_push(responses, error_line(1u64, "AI_SEND_FAILED".clone()))
+        proc.abort()
+        return
+    }
+    while active && !stop_requested(stop) {
+        while active {
+            let cmd_opt: Option<str> = queue_pop(requests)
+            match cmd_opt {
+                .Some(raw) => {
+                    let parsed_opt: Option<SessionRequest> = try { .Some(std.json.decode<SessionRequest>(raw)?) } catch { std.json.Bad { .. } => .None }
+                    match parsed_opt {
+                        .Some(request) => {
+                            if request.command == "ai_cli_send" {
+                                let req_provider: str = omega_notes.ai.field_str(request.args.clone(), "providerId")
+                                let req_vault: str = omega_notes.ai.field_str(request.args.clone(), "vaultId")
+                                let req_id: str = omega_notes.ai.field_str(request.args.clone(), "requestId")
+                                let text: str = omega_notes.ai.field_str(request.args.clone(), "text")
+                                let req_model_opt: Option<str> = match omega_notes.ai.field_value(request.args.clone(), "model").as_str() { .Some(v) => .Some(v), .None => .None }
+                                let req_effort_opt: Option<str> = match omega_notes.ai.field_value(request.args.clone(), "effort").as_str() { .Some(v) => .Some(v), .None => .None }
+                                if req_provider != provider || req_vault != vault_id {
+                                    queue_push(responses, error_line(request.id, "AI_BUSY".clone()))
+                                } else if text.trim().is_empty() || text.len() > 32_000u64 || !omega_notes.ai.canonical_uuid(req_id.clone()) {
+                                    queue_push(responses, error_line(request.id, "AI_INVALID_MESSAGE".clone()))
+                                } else if req_model_opt != model || req_effort_opt != effort {
+                                    queue_push(responses, error_line(request.id, "AI_BUSY".clone()))
+                                } else {
+                                    let wrote_turn: bool = write_proc_line(mut proc, user_line(provider.clone(), text.trim().clone()))
+                                    if !wrote_turn {
+                                        queue_push(responses, error_line(request.id, "AI_SEND_FAILED".clone()))
+                                        active = false
+                                    } else {
+                                        active_request = req_id.clone()
+                                        answered = false
+                                        failed = false
+                                        completed = false
+                                        error_code = ""
+                                        error_detail = ""
+                                        message_id = "answer".clone()
+                                        queue_push(responses, request_line(request.id, "{\"threadId\":${std.json.encode<str>(req_id)}}"))
+                                    }
+                                }
+                            } else if request.command == "ai_cli_cancel" {
+                                let req_id_opt: Option<str> = match omega_notes.ai.field_value(request.args.clone(), "requestId").as_str() { .Some(v) => .Some(v), .None => .None }
+                                let matches: bool = !active_request.is_empty() && match req_id_opt { .Some(id) => id == active_request, .None => true }
+                                if matches && !completed {
+                                    emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), "interrupted", false, "", "")
+                                    queue_push(responses, request_line(request.id, "null"))
+                                    active = false
+                                } else {
+                                    queue_push(responses, request_line(request.id, "null"))
+                                }
+                            } else if request.command == "ai_cli_disconnect" {
+                                queue_push(responses, request_line(request.id, "null"))
+                                active = false
+                            } else {
+                                queue_push(responses, error_line(request.id, "AI_UNKNOWN_COMMAND".clone()))
+                            }
+                        },
+                        .None => {},
+                    }
+                },
+                .None => break,
+            }
+        }
+        if !active || stop_requested(stop) { break }
+        let got: u64 = try {
+            proc.read_within(mut pending, 5_000_000)?
+        } catch {
+            std.sys.IoError { kind, .. } => if kind is .TimedOut { 0u64 } else { 2u64 },
+        }
+        if got == 2u64 {
+            if !completed && !active_request.is_empty() {
+                emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), "failed", true, "AI_REQUEST_FAILED", "")
+            }
+            active = false
+            break
+        }
+        if got > 0u64 {
+            let lines_done: bool = false
+            while !lines_done {
+                let split = take_line(move pending)
+                pending = split.1
+                match split.0 {
+                    .None => lines_done = true,
+                    .Some(line_text) => {
+                        let parsed_opt: Option<std.json.Value> = try { .Some(std.json.Value.parse(line_text)?) } catch { std.json.Bad { .. } => .None }
+                        match parsed_opt {
+                            .Some(value) => {
+                                if provider == "claude" {
+                                    let vtype: str = omega_notes.ai.field_str(value.clone(), "type")
+                                    if vtype == "stream_event" {
+                                        if omega_notes.ai.field_value(value.clone(), "parent_tool_use_id").is_null() {
+                                            let event_val: std.json.Value = omega_notes.ai.field_value(value.clone(), "event")
+                                            let et: str = omega_notes.ai.field_str(event_val.clone(), "type")
+                                            if et == "message_start" {
+                                                let msg: std.json.Value = omega_notes.ai.field_value(event_val.clone(), "message")
+                                                let mid: str = omega_notes.ai.field_str(msg, "id")
+                                                message_id = if mid.is_empty() { "answer".clone() } else { mid }
+                                            }
+                                            let delta_val: std.json.Value = omega_notes.ai.field_value(event_val.clone(), "delta")
+                                            if omega_notes.ai.field_str(delta_val.clone(), "type") == "text_delta" {
+                                                let text: str = omega_notes.ai.field_str(delta_val, "text")
+                                                if !text.is_empty() { answered = true }
+                                                let index: u64 = match omega_notes.ai.field_value(event_val, "index").as_u64() { .Some(v) => v, .None => 0u64 }
+                                                let item_id: str = "${message_id}:${index}"
+                                                emit_event(connection_id.clone(), vault_id.clone(), active_request.clone(), "delta", "\"itemId\":${std.json.encode<str>(item_id)},\"text\":${std.json.encode<str>(text)}")
+                                            }
+                                        }
+                                    } else if vtype == "assistant" {
+                                        if omega_notes.ai.field_value(value.clone(), "parent_tool_use_id").is_null() {
+                                            let err_val: std.json.Value = omega_notes.ai.field_value(value.clone(), "error")
+                                            if let_error(err_val.clone()) {
+                                                failed = true
+                                                error_code = "AI_CLAUDE_REQUEST_FAILED".clone()
+                                                error_detail = omega_notes.ai.field_str(value.clone(), "error")
+                                            } else {
+                                                let msg: std.json.Value = omega_notes.ai.field_value(value.clone(), "message")
+                                                let mid: str = omega_notes.ai.field_str(msg.clone(), "id")
+                                                let id_use: str = if mid.is_empty() { "answer".clone() } else { mid }
+                                                let content: std.json.Value = omega_notes.ai.field_value(msg, "content")
+                                                match content {
+                                                    std.json.Value.List { items } => {
+                                                        let ci: u64 = 0u64
+                                                        while ci < items.len() {
+                                                            let block: std.json.Value = items.get(ci)
+                                                            if omega_notes.ai.field_str(block.clone(), "type") == "text" {
+                                                                let text: str = omega_notes.ai.field_str(block, "text")
+                                                                if !text.is_empty() { answered = true }
+                                                                let item_id: str = "${id_use}:${ci}"
+                                                                emit_event(connection_id.clone(), vault_id.clone(), active_request.clone(), "message", "\"itemId\":${std.json.encode<str>(item_id)},\"text\":${std.json.encode<str>(text)}")
+                                                            }
+                                                            ci += 1u64
+                                                        }
+                                                    },
+                                                    _ => {},
+                                                }
+                                            }
+                                        }
+                                    } else if vtype == "result" {
+                                        completed = true
+                                        if omega_notes.ai.field_value(value.clone(), "is_error").as_bool() == .Some(true) {
+                                            failed = true
+                                            let subtype: str = omega_notes.ai.field_str(value.clone(), "subtype")
+                                            error_code = "AI_CLAUDE_REQUEST_FAILED".clone()
+                                            let detail: str = omega_notes.ai.field_str(value.clone(), "result")
+                                            error_detail = if detail.is_empty() { subtype } else { detail }
+                                        } else if !answered && !failed {
+                                            let text: str = omega_notes.ai.field_str(value.clone(), "result")
+                                            if !text.is_empty() {
+                                                answered = true
+                                                emit_event(connection_id.clone(), vault_id.clone(), active_request.clone(), "message", "\"itemId\":\"answer\",\"text\":${std.json.encode<str>(text)}")
+                                            }
+                                        }
+                                        let failed_final: bool = failed || (omega_notes.ai.field_value(value.clone(), "is_error").as_bool() == .Some(true))
+                                        let ec: str = if failed_final { if error_code.is_empty() { "AI_CLAUDE_REQUEST_FAILED".clone() } else { error_code.clone() } } else { "".clone() }
+                                        emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), if failed_final { "failed".clone() } else { "completed".clone() }, failed_final, ec, error_detail.clone())
+                                    }
+                                } else {
+                                    let event_type: str = omega_notes.ai.field_str(value.clone(), "event")
+                                    if event_type == "step_update" {
+                                        let step: std.json.Value = omega_notes.ai.field_value(value.clone(), "step_update")
+                                        if omega_notes.ai.field_str(step.clone(), "step_type") == "agent_response" {
+                                            let text: str = omega_notes.ai.field_str(step, "text_delta")
+                                            if !text.trim().is_empty() { answered = true }
+                                            emit_event(connection_id.clone(), vault_id.clone(), active_request.clone(), "delta", "\"itemId\":\"answer\",\"text\":${std.json.encode<str>(text)}")
+                                        }
+                                    } else if event_type == "result" {
+                                        completed = true
+                                        let result_val: std.json.Value = omega_notes.ai.field_value(value.clone(), "result")
+                                        let status: str = omega_notes.ai.field_str(result_val.clone(), "status")
+                                        if status != "SUCCESS" {
+                                            failed = true
+                                            error_code = "AI_ANTIGRAVITY_REQUEST_FAILED".clone()
+                                            let msg: str = omega_notes.ai.field_str(result_val, "error")
+                                            error_detail = if msg.is_empty() { "Antigravity request failed".clone() } else { msg }
+                                        } else {
+                                            let text: str = omega_notes.ai.field_str(result_val, "response")
+                                            answered = !text.trim().is_empty()
+                                            emit_event(connection_id.clone(), vault_id.clone(), active_request.clone(), "message", "\"itemId\":\"answer\",\"text\":${std.json.encode<str>(text)}")
+                                        }
+                                        let ec: str = if failed { if error_code.is_empty() { "AI_ANTIGRAVITY_REQUEST_FAILED".clone() } else { error_code.clone() } } else { "".clone() }
+                                        emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), if failed { "failed".clone() } else { "completed".clone() }, failed, ec, error_detail.clone())
+                                    }
+                                }
+                            },
+                            .None => {},
+                        }
+                    },
+                }
+            }
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 })
+    }
+    proc.abort()
+}
+
+priv fn let_error(value: std.json.Value) -> bool {
+    !value.is_null()
+}
+
+pub fn cli_worker(
+    documents: str,
+    cache: str,
+    claude_program: Option<str>,
+    agy_program: Option<str>,
+    self_exe: str,
+    requests: Shared<Mutex<Vec<str>>>,
+    responses: Shared<Mutex<Vec<str>>>,
+    stop: Shared<Mutex<u64>>,
+) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random } {
+    let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context(documents, cache)
+    let alive: bool = true
+    while alive && !stop_requested(stop) {
+        let cmd_opt: Option<str> = queue_pop(requests)
+        match cmd_opt {
+            .None => std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 }),
+            .Some(raw) => {
+                let parsed_opt: Option<SessionRequest> = try { .Some(std.json.decode<SessionRequest>(raw)?) } catch { std.json.Bad { .. } => .None }
+                match parsed_opt {
+                    .None => {},
+                    .Some(request) => {
+                        let provider_id: str = omega_notes.ai.field_str(request.args.clone(), "providerId")
+                        if request.command == "ai_cli_cancel" || request.command == "ai_cli_disconnect" {
+                            queue_push(responses, request_line(request.id, "null"))
+                        } else if request.command == "ai_cli_send" {
+                            if provider_id != "claude" && provider_id != "antigravity" {
+                                queue_push(responses, error_line(request.id, "AI_INVALID_PROVIDER".clone()))
+                            } else {
+                                let program_opt: Option<str> = if provider_id == "claude" { claude_program.clone() } else { agy_program.clone() }
+                                if program_opt is .None {
+                                    queue_push(responses, error_line(request.id, "AI_NOT_FOUND".clone()))
+                                } else {
+                                    let vault_id: str = omega_notes.ai.field_str(request.args.clone(), "vaultId")
+                                    let request_id: str = omega_notes.ai.field_str(request.args.clone(), "requestId")
+                                    let text: str = omega_notes.ai.field_str(request.args.clone(), "text")
+                                    let connection_id: str = omega_notes.ai.field_str(request.args.clone(), "connectionId")
+                                    let model_opt: Option<str> = match omega_notes.ai.field_value(request.args.clone(), "model").as_str() { .Some(v) => if v.is_empty() { .None } else { .Some(v) }, .None => .None }
+                                    let effort_opt: Option<str> = match omega_notes.ai.field_value(request.args.clone(), "effort").as_str() { .Some(v) => if v.is_empty() { .None } else { .Some(v) }, .None => .None }
+                                    if text.trim().is_empty() || text.len() > 32_000u64 || !omega_notes.ai.canonical_uuid(request_id.clone()) {
+                                        queue_push(responses, error_line(request.id, "AI_INVALID_MESSAGE".clone()))
+                                    } else {
+                                        let app_dir: str = try { omega_notes.app.runtime.app_directory(app.clone())? } catch { omega_notes.app.runtime.RuntimeError { .. } => "" }
+                                        let notes_opt: Option<str> = omega_notes.ai.resolve_vault_directory_in(app_dir.clone(), vault_id.clone())
+                                        if notes_opt is .None {
+                                            queue_push(responses, error_line(request.id, "AI_INVALID_VAULT".clone()))
+                                        } else {
+                                            let notes_dir: str = notes_opt ?? ""
+                                            let root: str = try { std.path.parent(notes_dir)? } catch { NotFound { .. } => "" }
+                                            let command: std.sys.Command = std.sys.command(program_opt ?? "")
+                                            let args: Vec<str> = Vec.new()
+                                            if provider_id == "claude" {
+                                                let mcp: str = "{\"mcpServers\":{\"omega\":{\"command\":${std.json.encode<str>(self_exe.clone())},\"args\":[\"--ai-mcp\",${std.json.encode<str>(app_dir)},\"${vault_id}\"]}}}"
+                                                args.push("--restricted")
+                                                args.push("--setting-sources")
+                                                args.push("")
+                                                args.push("--disable-slash-commands")
+                                                args.push("--settings")
+                                                args.push("{\"disableAllHooks\":true,\"autoMemoryEnabled\":false}")
+                                                args.push("--print")
+                                                args.push("--output-format")
+                                                args.push("stream-json")
+                                                args.push("--verbose")
+                                                args.push("--include-partial-messages")
+                                                args.push("--no-session-persistence")
+                                                args.push("--input-format")
+                                                args.push("stream-json")
+                                                args.push("--tools")
+                                                args.push("")
+                                                args.push("--strict-mcp-config")
+                                                args.push("--permission-mode")
+                                                args.push("dontAsk")
+                                                args.push("--mcp-config")
+                                                args.push(mcp)
+                                                match model_opt.clone() { .Some(m) => { args.push("--model"); args.push(m) }, .None => {} }
+                                                match effort_opt.clone() { .Some(e) => { args.push("--effort"); args.push(e) }, .None => {} }
+                                            } else {
+                                                args.push("--input-format")
+                                                args.push("stream-json")
+                                                args.push("--output-format")
+                                                args.push("stream-json")
+                                                args.push("--agent")
+                                                args.push("omega")
+                                                args.push("--disable-slash-commands")
+                                                args.push("--print-timeout")
+                                                args.push("15m")
+                                                args.push("--gemini_dir")
+                                                args.push(std.path.join(root.clone(), "state"))
+                                                match model_opt.clone() { .Some(m) => { args.push("--model"); args.push(m) }, .None => {} }
+                                            }
+                                            command.args = args
+                                            command.cwd = root.clone()
+                                            let spawned: Option<std.sys.PipeChild> = try { .Some(std.sys.spawn_stdin(command)?) } catch {
+                                                std.sys.IoError { .. } => .None,
+                                            }
+                                            match spawned {
+                                                .None => queue_push(responses, error_line(request.id, "AI_START_FAILED".clone())),
+                                                .Some(proc) => {
+                                                    queue_push(responses, request_line(request.id, "{\"threadId\":${std.json.encode<str>(request_id.clone())}}"))
+                                                    cli_session_loop(move proc, provider_id, vault_id, connection_id, model_opt, effort_opt, request_id, text, requests, responses, stop)
+                                                },
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            queue_push(responses, error_line(request.id, "AI_UNKNOWN_COMMAND".clone()))
+                        }
+                    },
+                }
+            },
+        }
+    }
+}
