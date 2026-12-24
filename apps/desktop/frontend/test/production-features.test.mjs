@@ -419,11 +419,10 @@ test('Pomodoro and Kanban shortcuts are configurable and Kanban is available in 
 	assert.match(settings, /value=\{props\.kanbanShortcut\} onChange=\{props\.onKanbanShortcutChange\}/);
 });
 
-test('Features settings toggle Pomodoro, Kanban, and PDF and long-press AI settings for Gambiarra', async () => {
-	const [settings, aiToggle, longPress, controller, titlebar, tray, electron, tauri, pt, en] = await Promise.all([
+test('Features settings toggle Pomodoro, Kanban, PDF and AI features', async () => {
+	const [settings, aiToggle, controller, titlebar, tray, electron, tauri, pt, en] = await Promise.all([
 		source('../src/features/change-preferences/ui/settings-dialog/index.tsx'),
 		source('../src/features/change-preferences/ui/settings-dialog/ai-features-toggle.tsx'),
-		source('../src/features/change-preferences/model/long-press.ts'),
 		source('../src/app/controller.ts'),
 		source('../src/app/ui/window-titlebar/index.tsx'),
 		source('../src/app/api/tray.repository.ts'),
@@ -440,12 +439,8 @@ test('Features settings toggle Pomodoro, Kanban, and PDF and long-press AI setti
 	assert.match(settings, /pdfFeature/);
 	assert.match(settings, /onPdfEnabledChange/);
 	assert.match(settings, /<AiFeaturesToggle/);
-	assert.doesNotMatch(settings, /props\.t\("gambiarra"\)/);
-	assert.match(settings, /onGambiarraLongPress=\{\(\) => props\.setConfirmGambiarra\(true\)\}/);
-	assert.match(settings, /props\.onAiFeaturesEnabledChange\(false\);\s*props\.onGambiarraEnabledChange\(true\)/);
-	assert.match(aiToggle, /createLongPress\(props\.onGambiarraLongPress\)/);
-	assert.match(aiToggle, /onPointerDown/);
-	assert.match(longPress, /delayMs = 3000/);
+	assert.doesNotMatch(settings, /gambiarra/i);
+	assert.doesNotMatch(aiToggle, /gambiarra|LongPress/i);
 	assert.match(controller, /if \(!preferences\.kanbanEnabled\(\)\) kanban\.setOpen\(false\)/);
 	assert.match(controller, /if \(!preferences\.pomodoroEnabled\(\)\) \{/);
 	assert.match(titlebar, /<Show when=\{props\.kanbanEnabled\}>/);

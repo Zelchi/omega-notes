@@ -8,7 +8,6 @@ mod notes;
 mod pomodoro;
 mod runtime;
 mod storage;
-mod terminal;
 mod updates;
 mod vaults;
 mod web;
@@ -69,7 +68,7 @@ struct Request {
 
 pub fn run() -> Result<(), String> {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    if ai::run_if_requested() || terminal::run_if_requested() {
+    if ai::run_if_requested() {
         return Ok(());
     }
     let verify_args: Vec<_> = std::env::args_os().skip(1).collect();

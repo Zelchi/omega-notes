@@ -14,8 +14,6 @@ import { registerVisibilityAnimation } from "@/shared/ui/visibility-animation";
 import { cx } from "@/shared/lib/classes";
 import type { StudiesController } from "../model/controller";
 import { styles } from "./style.css.ts";
-import StudyRequestNotice from "@/features/gambiarra-terminal/ui/study-request-notice";
-import type { CliStudyRequest } from "@/features/gambiarra-terminal/model/study-bridge";
 import AsciiBackdrop from "@/shared/ui/ascii-backdrop";
 
 const CorrectionExercise = lazy(() => import("./correction-exercise"));
@@ -26,8 +24,6 @@ const AnswerResults = lazy(() => import("./written-answer").then(module => ({ de
 const StudyDialog: Component<{
 	study: StudiesController; notes: NoteSummary[]; referenceTitles: Record<string, string>;
 	canGenerate: boolean; aiBusy: boolean; chatBusy: boolean; connected: boolean;
-	normalAiMode: boolean;
-	cliRequest?: CliStudyRequest; onOpenCli?: () => void;
 	t: (key: TranslationKey) => string; onConnect: () => void; onOpenNote: (note: NoteSummary) => void;
 }> = props => {
 	const study = props.study, presence = createPresence(study.open, 210), headingId = createUniqueId();
@@ -124,7 +120,6 @@ const StudyDialog: Component<{
 				</header>
 				<div class={styles.content}>
 					<CustomScrollArea centerContentVertically={centerSetupPage()} zeroVerticalPadding={centerSetupPage()} viewportStyle={study.stage() !== "setup" ? { "padding-top": "32px", "padding-bottom": "20px" } : undefined} viewportRef={element => { viewport = element; }} onScroll={element => { if (study.open()) study.setScrollTop(element.scrollTop); }}><div class={cx(styles.body, study.stage() === "setup" && styles.setupBody)}>
-						<Show when={props.cliRequest}>{request => <StudyRequestNotice request={request()} t={props.t} onOpenCli={props.onOpenCli} />}</Show>
 						<Show when={study.error()}><p class={styles.error} role="alert">{study.error()}</p></Show>
 						<Show when={study.review.failed()}>
 							<For each={study.review.responses().filter(value => value.status === "failed")}>{value => <p class={styles.error} role="alert">{value.error}</p>}</For>
@@ -210,8 +205,7 @@ const StudyDialog: Component<{
 								</div></Show>
 							</Match>
 							<Match when={study.stage() === "generating"}>
-								<Show when={props.normalAiMode}>
-									<div class={styles.generationRingCenter}>
+								<div class={styles.generationRingCenter}>
 										<svg class={cx(styles.generationRing, generationPercent() === undefined && styles.generationRingIndeterminate)} viewBox={`0 0 ${generationRingSize} ${generationRingSize}`}
 											role="progressbar" aria-label={props.t("studyGenerating")} aria-valuemin="0" aria-valuemax="100"
 											aria-valuenow={generationPercent()} aria-valuetext={generationPercent() === undefined ? props.t("studyGenerationFirst") : props.t("studyGenerationProgress").replace("{percent}", String(generationPercent()))}>
@@ -222,8 +216,7 @@ const StudyDialog: Component<{
 											<circle class={styles.generationRingEdge} cx={generationRingCenter} cy={generationRingCenter} r={24 * generationSvgScale} />
 										</svg>
 										<span class={styles.generationRingTime} aria-hidden="true">{generationTimeText()}</span>
-									</div>
-								</Show>
+								</div>
 							</Match>
 							<Match when={study.stage() === "running"}>
 								<div class={styles.status} aria-live="polite"><span>{study.index() + 1} / {study.sessionIndices().length}</span>

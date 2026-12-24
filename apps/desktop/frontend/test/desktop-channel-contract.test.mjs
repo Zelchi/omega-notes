@@ -26,7 +26,7 @@ test('desktop channels preserve late stream events and close on exit, ordinary c
 		deliver(stream.id, { kind: 'batch' });
 		assert.deepEqual(received.map(message => message.kind), ['batch', 'exit']);
 
-		for (const command of ['terminal_open', 'stream_note_summaries', 'read_studies']) {
+		for (const command of ['stream_note_summaries', 'read_studies']) {
 			const persistent = new Channel();
 			const events = [];
 			persistent.onmessage = message => events.push(message);
@@ -52,11 +52,10 @@ test('desktop channels preserve late stream events and close on exit, ordinary c
 });
 
 test('persistent stream commands are wired through consumers, Rust dispatch, and both desktop hosts', async () => {
-	const [desktop, notes, studies, terminal, dispatch, electronPreload, electronMain, tauriAdapter, tauriMain] = await Promise.all([
+	const [desktop, notes, studies, dispatch, electronPreload, electronMain, tauriAdapter, tauriMain] = await Promise.all([
 		source('../src/shared/lib/desktop.ts'),
 		source('../src/entities/note/api/desktop-notes.repository.ts'),
 		source('../src/entities/study/api/studies.repository.ts'),
-		source('../src/features/gambiarra-terminal/api/terminal.repository.ts'),
 		source('../../backend/src/dispatch.rs'),
 		source('../../bridge/electron/preload.cjs'),
 		source('../../bridge/electron/main.mjs'),
@@ -66,7 +65,6 @@ test('persistent stream commands are wired through consumers, Rust dispatch, and
 	const contracts = [
 		{ command: 'stream_note_summaries', field: 'onItem', consumer: notes },
 		{ command: 'read_studies', field: 'onItem', consumer: studies },
-		{ command: 'terminal_open', field: 'output', consumer: terminal },
 	];
 	for (const { command, field, consumer } of contracts) {
 		assert.ok(consumer.includes(`"${command}"`), `${command} consumer`);

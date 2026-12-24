@@ -1,6 +1,5 @@
 import { isTerminalTarget } from "@/shared/lib/terminal-focus";
-import { isDesktopRuntime, withCancellableReadsPaused } from "@/shared/lib/desktop";
-import type { CliStudyBridge } from "@/features/gambiarra-terminal/model/study-bridge";
+import { withCancellableReadsPaused } from "@/shared/lib/desktop";
 import { useCreateNoteFromLink } from "@/features/create-note-from-link";
 import type { StudiesController } from "@/features/study-notes/model/controller";
 import type { StudyKind } from "@/entities/study";
@@ -27,8 +26,6 @@ import { useKanban } from "@/features/manage-kanban/model/controller";
 import { usePdfLibrary } from "@/features/manage-pdfs/model/controller";
 import { usePomodoro } from "@/features/pomodoro/model/controller";
 import { useLofiPlayer } from "@/features/lofi-player/model/player";
-import { useGambiarraTerminal } from "@/features/gambiarra-terminal/model/controller";
-import { syncTerminalInstructions } from "@/features/gambiarra-terminal/api/terminal.repository";
 import type { SettingsCategory } from "@/features/change-preferences/model/preferences";
 import { createLazyController } from "./model/lazy-controller";
 import { createSaveCheckpoints } from "./model/save-checkpoints";
@@ -61,7 +58,7 @@ export const useAppController = () => {
 		}
 	});
 	createEffect(() => lofiPlayer.setPomodoroMuted(pomodoro.muteLofi()));
-	const notes = useNotes(vaults.activeVaultId, preferences.gambiarraEnabled);
+	const notes = useNotes(vaults.activeVaultId);
 	const t = (key: TranslationKey) => translate(preferences.language(), key);
 	let saveNoteTitle: (() => Promise<boolean>) | undefined;
 	let saveAiChats: (() => Promise<boolean>) | undefined;
@@ -163,19 +160,12 @@ export const useAppController = () => {
 			};
 		},
 	});
-	const [gambiarraChatOpen, setGambiarraChatOpen] = createSignal(false);
-	const gambiarraTerminal = useGambiarraTerminal({
-		vaultId: vaults.activeVaultId,
-		enabled: preferences.gambiarraEnabled,
-		onCliExit: () => setGambiarraChatOpen(false),
-	});
-	const chatAvailable = () => preferences.aiFeaturesEnabled() || preferences.gambiarraEnabled();
-	const chatOpen = () => preferences.gambiarraEnabled() ? gambiarraChatOpen() : aiChat.open();
+	const chatAvailable = () => preferences.aiFeaturesEnabled();
+	const chatOpen = () => aiChat.open();
 	const setChatOpen = (value: boolean | ((open: boolean) => boolean)) => {
 		const open = typeof value === "function" ? value(chatOpen()) : value;
 		if (open) hideOtherWindows("chat");
-		if (preferences.gambiarraEnabled()) setGambiarraChatOpen(open && !!vaults.activeVaultId());
-		else aiChat.setOpen(open);
+		aiChat.setOpen(open);
 	};
 	const toggleKanban = () => {
 		if (!preferences.kanbanEnabled() || !vaults.activeVaultId()) return;
@@ -192,50 +182,17 @@ export const useAppController = () => {
 		if (!pomodoro.open()) hideOtherWindows("pomodoro");
 		pomodoro.setOpen((open) => !open);
 	};
-	let terminalVault = vaults.activeVaultId(), terminalMode = preferences.gambiarraEnabled(), terminalSyncRevision = 0;
-	createEffect(() => {
-		const vault = vaults.activeVaultId(), mode = preferences.gambiarraEnabled();
-		const revision = ++terminalSyncRevision;
-		if (vault !== terminalVault || mode !== terminalMode) { setGambiarraChatOpen(false); aiChat.setOpen(false); }
-		terminalVault = vault; terminalMode = mode;
-		if (isDesktopRuntime()) void Promise.resolve().then(() => {
-			if (revision !== terminalSyncRevision) return;
-			return syncTerminalInstructions(vault, mode);
-		}).catch(error => console.warn("Could not update vault AI instructions", error));
-	});
-	const cliStudiesLazy = createLazyController<CliStudyBridge>(() =>
-		import("@/features/gambiarra-terminal/model/study-bridge").then(({ useCliStudyBridge }) => () => useCliStudyBridge({
-			vaultId: vaults.activeVaultId, enabled: preferences.gambiarraEnabled, beforeSend: beforeAiRequest,
-		})),
-	);
-	createEffect(() => {
-		if (preferences.gambiarraEnabled()) void cliStudiesLazy.load().catch(error => console.warn("Could not load CLI study support", error));
-	});
-	const cliStudies = new Proxy({} as CliStudyBridge, {
-		get: (_target, property) => {
-			const current = cliStudiesLazy.controller();
-			if (current) {
-				const value = Reflect.get(current, property, current);
-				return typeof value === "function" ? value.bind(current) : value;
-			}
-			if (property === "request") return () => undefined;
-			if (property === "busy") return () => false;
-			if (property === "requestText") return (...args: Parameters<CliStudyBridge["requestText"]>) =>
-				cliStudiesLazy.load().then(controller => controller ? controller.requestText(...args) : Promise.reject(Error("AI_DISCONNECTED")));
-			return undefined;
-		},
-	});
-	const studyConnected = () => preferences.gambiarraEnabled() || (aiChat.status().connected && aiChat.status().authenticated);
-	const studyAiBusy = () => preferences.gambiarraEnabled() ? cliStudies.busy() : aiChat.pending() || aiChat.sending() || aiChat.chat().busy;
+	const studyConnected = () => aiChat.status().connected && aiChat.status().authenticated;
+	const studyAiBusy = () => aiChat.pending() || aiChat.sending() || aiChat.chat().busy;
 	const canGenerateStudy = () => chatAvailable() && !notes.loading() && !vaultActionPending() && !studyAiBusy() &&
-		(preferences.gambiarraEnabled() ? isDesktopRuntime() : aiChat.ready() && studyConnected());
+		aiChat.ready() && studyConnected();
 	const studiesLazy = createLazyController<StudiesController>(() =>
 		import("@/features/study-notes/model/controller").then(({ useStudies }) => () => useStudies({
 			vaultId: vaults.activeVaultId, noteSummaries: notes.notes,
 			currentNote: () => navigation.route() === "note" ? navigation.selectedNote() : undefined,
-			aiEnabled: chatAvailable, normalAiMode: () => !preferences.gambiarraEnabled(), canGenerate: canGenerateStudy,
+			aiEnabled: chatAvailable, canGenerate: canGenerateStudy,
 			aiConnected: studyConnected,
-			requestText: (...args) => preferences.gambiarraEnabled() ? cliStudies.requestText(...args) : aiChat.requestText(...args),
+			requestText: (...args) => aiChat.requestText(...args),
 			describeAiError: failure => aiChat.describeError(failure),
 			onOpenNote: navigation.openNote, t,
 		})),
@@ -273,26 +230,10 @@ export const useAppController = () => {
 			return undefined;
 		},
 	});
-	const [cliStudyReturn, setCliStudyReturn] = createSignal<StudyKind>();
-	let cliStudyVault = vaults.activeVaultId();
-	createEffect(() => {
-		const vault = vaults.activeVaultId(), mode = preferences.gambiarraEnabled();
-		const request = cliStudies.request(), kind = studies.activeRequestKind();
-		if (!mode || vault !== cliStudyVault) setCliStudyReturn(undefined);
-		cliStudyVault = vault;
-		if (mode && request && kind) setCliStudyReturn(kind);
-	});
-	const confirmCliStudy = () => {
-		const kind = cliStudyReturn();
-		if (!preferences.gambiarraEnabled() || !vaults.activeVaultId() || !kind) return;
-		setChatOpen(false);
-		studies.show(kind);
-	};
 	saveAiChats = () => aiChat.flushSave();
 	saveStudies = () => studies.flushSave();
 	const [settingsOpen, setSettingsOpen] = createSignal(false);
 	const [settingsCategory, setSettingsCategory] = createSignal<SettingsCategory>("preferences");
-	const [confirmGambiarra, setConfirmGambiarra] = createSignal(false);
 	const toggleSettings = () => {
 		if (settingsOpen()) {
 			setSettingsOpen(false);
@@ -586,7 +527,7 @@ export const useAppController = () => {
 		}
 	};
 	return {
-		studies, canGenerateStudy, studyConnected, studyAiBusy, cliStudies, cliStudyReturn, confirmCliStudy, openStudyNote, gambiarraTerminal,
+		studies, canGenerateStudy, studyConnected, studyAiBusy, openStudyNote,
 		noteDeletion, requestDeleteNote,
 		noteReferences,
 		canvasHistory,
@@ -605,8 +546,6 @@ export const useAppController = () => {
 		setSettingsOpen,
 		settingsCategory,
 		setSettingsCategory,
-		confirmGambiarra,
-		setConfirmGambiarra,
 		toggleSettings,
 		vaultActionPending,
 		deleteMediaFromAllVaults,

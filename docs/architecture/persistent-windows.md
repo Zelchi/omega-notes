@@ -6,7 +6,7 @@ A implementação guarda os fluxos de trabalho nos controladores do app e desmon
 
 ## Objetivo
 
-Fechar uma janela ou modal de trabalho deve escondê-la como uma janela minimizada. Reabri-la deve restaurar o mesmo ponto de trabalho, enquanto timers, geração, respostas de IA, processos de terminal e operações iniciadas continuam ativos durante a execução do app.
+Fechar uma janela ou modal de trabalho deve escondê-la como uma janela minimizada. Reabri-la deve restaurar o mesmo ponto de trabalho, enquanto timers, geração, respostas de IA, operações iniciadas continuam ativos durante a execução do app.
 
 O escopo é a interface interna do Ômega Notes. Fechar a janela principal mantém o comportamento atual de encerramento do app; este documento não propõe execução em bandeja nem persistência de processos entre reinicializações.
 
@@ -18,7 +18,7 @@ O escopo é a interface interna do Ômega Notes. Fechar a janela principal mant�
 - Ao reabrir, o fluxo volta ao ponto salvo no controlador. Rascunhos, item selecionado, etapa e outras informações necessárias para retomar não dependem de manter componentes ou elementos DOM montados.
 - Timers continuam contando enquanto a superfície está oculta. Uma expiração pode avançar o fluxo em segundo plano; o resultado aparece quando a janela é reaberta.
 - A troca de vault, a desativação da IA ou a troca de modo continuam aplicando as regras de invalidação e limpeza já existentes. Esses atos mudam o contexto ou encerram explicitamente uma funcionalidade; não são simples minimizações.
-- Encerrar o aplicativo continua salvando o que for possível e destruindo as janelas e processos, incluindo a sessão do terminal.
+- Encerrar o aplicativo continua salvando o que for possível e destruindo as janelas e processos, 
 
 ## Ações explícitas
 
@@ -28,7 +28,7 @@ Alertas informativos que só apresentam um aviso e são encerrados por **Fechar/
 
 ## Superfícies incluídas
 
-- Chat normal e terminal CLI do modo Gambiarra.
+- Chat normal.
 - Métodos de estudo, incluindo geração, avaliação, timer e resultado.
 - Kanban e Pomodoro.
 - Configurações e gerenciamento de vault.
@@ -39,7 +39,7 @@ Controles transitórios, como menus suspensos, menus de contexto e toolbars que 
 
 ## Implementação
 
-As janelas são remontadas a partir dos controladores de longa duração criados por `useAppController`. O catálogo de mídia mantém seu controlador no editor da nota, o chat mantém a posição de leitura por vault e o terminal reconstrói a tela a partir da saída recente da sessão.
+As janelas são remontadas a partir dos controladores de longa duração criados por `useAppController`. O catálogo de mídia mantém seu controlador no editor da nota, o chat mantém a posição de leitura por vault.
 
 O estado de visibilidade é separado do estado do fluxo. Fechar um modal não limpa alvo, rascunho ou progresso; Cancelar e conclusão continuam sendo ações explícitas. Operações iniciadas continuam depois de a janela ser escondida.
 
@@ -48,7 +48,7 @@ Os pontos principais de integração são `App` e seus controladores, o helper d
 ## Critérios de aceitação
 
 1. Fechar e reabrir cada janela incluída restaura o conteúdo e o estado de trabalho necessário para continuar; a árvore de interface pode ser criada novamente.
-2. Ocultar Chat, Gambiarra, Pomodoro ou Estudo não cancela, pausa ou reinicia o trabalho em andamento.
+2. Ocultar Chat, Pomodoro ou Estudo não cancela, pausa ou reinicia o trabalho em andamento.
 3. A interface oculta não recebe foco, teclado ou interação acessível e continua respeitando `prefers-reduced-motion`.
 4. Cancelar, parar, concluir, selecionar, trocar vault/modo, desativar IA e fechar o app preservam as respectivas regras explícitas de encerramento e limpeza.
 5. Menus e toolbars transitórios continuam fechando e limpando seu estado como hoje.

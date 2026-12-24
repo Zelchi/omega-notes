@@ -8,7 +8,6 @@ export type StudyEnvironment = {
 	noteSummaries: Accessor<NoteSummary[]>;
 	currentNote: Accessor<StudyNote | undefined>;
 	aiEnabled: Accessor<boolean>;
-	normalAiMode: Accessor<boolean>;
 	aiConnected: Accessor<boolean>;
 	canGenerate: Accessor<boolean>;
 	requestText: (prompt: string, signal: AbortSignal, context?: StudyContext, purpose?: Exclude<AiTaskPurpose, "chat">) => Promise<string>;

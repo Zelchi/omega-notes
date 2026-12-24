@@ -19,7 +19,6 @@ serde_json = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 html5ever = "0.39"
-portable-pty = "0.9"
 uuid = { version = "1.27", features = ["v4", "v7"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "io-util", "sync", "macros"] }
 base64 = "0.22"

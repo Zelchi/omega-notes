@@ -63,8 +63,6 @@ pub(crate) async fn delete_vault(
     vault_id: String,
 ) -> Result<VaultDeleteResult, String> {
     crate::runtime::spawn_blocking(move || {
-        app.state::<crate::terminal::TerminalState>()
-            .close_vault(&vault_id)?;
         service::delete_vault(
             &|| runtime::app_directory(&app),
             &|directory, vault_id, message| {
@@ -74,7 +72,7 @@ pub(crate) async fn delete_vault(
         )
     })
     .await
-    .map_err(|_| "TERMINAL_FAILED".to_string())?
+    .map_err(|_| "VAULT_DELETE_FAILED".to_string())?
 }
 
 pub(crate) async fn reorder_vaults(

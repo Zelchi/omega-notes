@@ -83,19 +83,10 @@ pub(crate) fn set_active_vault(
         .transpose()?;
     let state = app.state::<ActiveVault>();
     let mut active = state.0.lock().map_err(|_| failure_message.to_string())?;
-    let next_active = vault_id
-        .as_ref()
-        .zip(directories.as_ref())
-        .map(|(id, (notes, _))| (id, notes));
-    let changed = active.as_ref().map(|value| (&value.id, &value.notes)) != next_active;
     *active = directories.map(|(notes, backups)| ActiveVaultDirectories {
         id: vault_id.expect("validated active vault id"),
         notes,
         backups,
     });
-    drop(active);
-    if changed {
-        app.state::<crate::terminal::TerminalState>().shutdown();
-    }
     Ok(())
 }

@@ -23,7 +23,6 @@ const DeleteConfirmationDialog = lazy(() => import("@/shared/ui/delete-confirmat
 const NoteLoadIssuesDialog = lazy(() => import("./ui/note-load-issues-dialog"));
 const NoteNameDialog = lazy(() => import("./ui/note-name-dialog"));
 const AiChatPanel = lazy(() => import("@/features/chat-with-ai/ui/ai-chat-panel"));
-const GambiarraPanel = lazy(() => import("@/features/gambiarra-terminal/ui/terminal-panel"));
 const CheckForUpdatesButton = lazy(() => import("@/features/check-for-updates/ui/check-for-updates-button").then((module) => ({ default: module.CheckForUpdatesButton })));
 const KanbanPanel = lazy(() => import("@/features/manage-kanban/ui/kanban-panel"));
 const PdfPanel = lazy(() => import("@/features/manage-pdfs/ui/pdf-panel"));
@@ -238,9 +237,7 @@ const AppView: Component = () => {
 						<Suspense fallback={null}>
 							<StudyDialog study={app.studies} t={app.t} notes={app.notes.notes()} referenceTitles={app.notes.referenceTitles()}
 								canGenerate={app.canGenerateStudy()} connected={app.studyConnected()}
-								normalAiMode={!app.preferences.gambiarraEnabled()}
-								aiBusy={app.studyAiBusy()} cliRequest={app.cliStudies.request()}
-								onOpenCli={() => { app.studies.close(); app.setChatOpen(true); }}
+								aiBusy={app.studyAiBusy()}
 								chatBusy={app.aiChat.sending() || app.aiChat.chat().busy}
 								onConnect={() => app.aiChat.setOpen(true)} onOpenNote={app.openStudyNote} />
 						</Suspense>
@@ -258,7 +255,6 @@ const AppView: Component = () => {
 						<Suspense fallback={null}>
 							<SettingsDialog
 								category={app.settingsCategory} onCategoryChange={app.setSettingsCategory}
-								confirmGambiarra={app.confirmGambiarra} setConfirmGambiarra={app.setConfirmGambiarra}
 								soundVolume={app.preferences.soundVolume()}
 								onSoundVolumeChange={app.preferences.setSoundVolume}
 								muteLofiDuringBreaks={app.pomodoro.muteLofiDuringBreaks()}
@@ -289,7 +285,6 @@ const AppView: Component = () => {
 								noteLockShortcut={app.preferences.noteLockShortcut()}
 								onNoteLockShortcutChange={app.preferences.setNoteLockShortcut}
 								onAiFeaturesEnabledChange={app.preferences.setAiFeaturesEnabled}
-								onGambiarraEnabledChange={app.preferences.setGambiarraEnabled}
 								versionControl={() => <CheckForUpdatesButton t={app.t} updates={app.updates} />}
 								open={app.settingsOpen()}
 								centerCanvasOnLaunch={app.preferences.centerCanvasOnLaunch()}
@@ -358,12 +353,8 @@ const AppView: Component = () => {
 					</Show>
 					<Show when={chatMounted()}>
 						<Suspense fallback={null}>
-							<Show when={app.preferences.gambiarraEnabled()} fallback={<Show when={app.aiChatLoaded()}>
+							<Show when={app.aiChatLoaded()}>
 								<AiChatPanel aiChat={app.aiChat} notes={app.notes.notes()} onOpenNote={(note) => void app.openAiNote(note)} t={app.t} />
-							</Show>}>
-								<GambiarraPanel open={app.chatOpen()} vaultId={app.vaults.activeVaultId()} terminal={app.gambiarraTerminal}
-									onClose={() => app.setChatOpen(false)} t={app.t} studyRequest={app.cliStudies.request()}
-									canConfirmStudy={!!app.cliStudyReturn()} onConfirmStudy={app.confirmCliStudy} />
 							</Show>
 						</Suspense>
 					</Show>

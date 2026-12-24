@@ -321,12 +321,9 @@ const useStudySession = (options: StudyEnvironment, library: StudyLibrary, initi
 		if (!plan.length) { setError(options.t("studyNoContent")); setGenerationLoopEnabled(false); return; }
 		const token = new AbortController(); abort = token;
 		const requestRevision = revision, requestedKind = kind();
-		const normalAiMode = options.normalAiMode();
 		const generationTimes = readStudyGenerationTimes(requestedKind);
-		if (normalAiMode) {
-			setGenerationElapsed(0);
-			setGenerationAverage(generationTimes.length ? generationTimes.reduce((sum, time) => sum + time, 0) / generationTimes.length : undefined);
-		} else stopGenerationClock(undefined, true);
+		setGenerationElapsed(0);
+		setGenerationAverage(generationTimes.length ? generationTimes.reduce((sum, time) => sum + time, 0) / generationTimes.length : undefined);
 		setError(undefined); setScrollTop(0); setStage("generating");
 		let continueAfterGeneration = false;
 		const itemStartedAt = new Map<string, number>();
@@ -349,7 +346,7 @@ const useStudySession = (options: StudyEnvironment, library: StudyLibrary, initi
 					if (itemStartedAt.has(assignment.itemId)) return;
 					const startedAt = performance.now();
 					itemStartedAt.set(assignment.itemId, startedAt);
-					if (normalAiMode) startGenerationClock(token, startedAt, readStudyGenerationTimes(requestedKind));
+					startGenerationClock(token, startedAt, readStudyGenerationTimes(requestedKind));
 				},
 				onItem: async material => {
 					const value: StudyDeck = {
@@ -363,7 +360,7 @@ const useStudySession = (options: StudyEnvironment, library: StudyLibrary, initi
 					if (disposed || vaultId !== options.vaultId() || requestRevision !== revision || token.signal.aborted) throw Error("AI_CANCELLED");
 					setDecks(previous => [studySummary(value), ...previous.filter(entry => entry.id !== value.id)]);
 					const startedAt = itemStartedAt.get(material.assignment.itemId);
-					if (normalAiMode && options.normalAiMode() && startedAt !== undefined) {
+					if (startedAt !== undefined) {
 						saveStudyGenerationTime(requestedKind, performance.now() - startedAt);
 						const times = readStudyGenerationTimes(requestedKind);
 						setGenerationAverage(times.reduce((sum, time) => sum + time, 0) / times.length);

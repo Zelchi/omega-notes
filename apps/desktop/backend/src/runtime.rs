@@ -57,7 +57,6 @@ impl AppContext {
         }
         manage!(crate::app::runtime::ActiveVault(Mutex::new(None)));
         manage!(crate::ai::AiState::default());
-        manage!(crate::terminal::TerminalState::default());
         manage!(crate::pomodoro::PomodoroTimer::default());
         manage!(crate::ai::link_requests::LinkRequests::default());
         manage!(crate::updates::UpdateState::default());
@@ -98,7 +97,6 @@ impl AppContext {
     }
     pub(crate) fn shutdown(&self) {
         self.state::<crate::ai::AiState>().shutdown();
-        self.state::<crate::terminal::TerminalState>().shutdown();
     }
 }
 

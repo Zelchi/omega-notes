@@ -16,11 +16,11 @@ Electron no Linux    Tauri no Windows
 
 No Linux, `apps/desktop/bridge/electron/preload.cjs` implementa o contrato por IPC. O processo principal inicia `apps/desktop/backend` como subprocesso Rust e encaminha respostas, eventos e canais por stdin/stdout.
 
-No Windows, `apps/desktop/bridge/tauri` implementa o mesmo contrato com APIs Tauri e chama `DesktopBackend` do crate compartilhado em processo. O crate contém os serviços de notas, vaults, estudos, IA, timer, terminal e updates. O host fornece diretórios e eventos; a lógica de domínio permanece no backend.
+No Windows, `apps/desktop/bridge/tauri` implementa o mesmo contrato com APIs Tauri e chama `DesktopBackend` do crate compartilhado em processo. O crate contém os serviços de notas, vaults, estudos, IA, timer e updates. O host fornece diretórios e eventos; a lógica de domínio permanece no backend.
 
 Os nomes e campos de argumentos dos 90 comandos do backend são conferidos entre os consumidores frontend, `backend/src/dispatch.rs` e `bridge/electron/backend-commands.json`. O Electron aplica a lista como allowlist; o caminho padrão do Tauri encaminha comando e argumentos sem tradução a `desktop_dispatch`. `desktop-command-contract.test.mjs` cobre esse contrato, e `desktop-channel-contract.test.mjs` cobre os streams persistentes e seus transports. Comandos específicos do host continuam implementados nos respectivos adapters.
 
-Os canais de `terminal_open`, `stream_note_summaries` e `read_studies` podem continuar emitindo eventos depois da resposta RPC; `shared/lib/desktop.ts` os mantém registrados até o evento `exit`. Electron e Tauri encaminham esses eventos pelo contrato `omega:channel`, e `backend/src/dispatch.rs` associa cada comando ao argumento de canal correspondente.
+Os canais de `stream_note_summaries` e `read_studies` podem continuar emitindo eventos depois da resposta RPC; `shared/lib/desktop.ts` os mantém registrados até o evento `exit`. Electron e Tauri encaminham esses eventos pelo contrato `omega:channel`, e `backend/src/dispatch.rs` associa cada comando ao argumento de canal correspondente.
 
 O app valida comandos, argumentos e URLs na fronteira da bridge. O WebView não recebe acesso Node. Navegação externa, seletores de arquivo, comandos de janela e bandeja são responsabilidade do host.
 
@@ -64,7 +64,7 @@ A CSP é injetada no documento apenas no build, pelo plugin em `apps/desktop/fro
 
 ### Limites da ponte Electron
 
-`apps/desktop/bridge/electron/backend.mjs` limita cada mensagem a 256 MiB e cada requisição a 15 minutos. Os maiores payloads legítimos hoje são documentos de nota (texto e, em formatos legados, `dataUrl` de mídia) e respostas longas de IA; streams (`stream_note_summaries`, `read_studies`, terminal) trafegam por canais, não em uma única resposta. Decisão: manter 256 MiB como teto de segurança contra mensagem corrompida e 15 min para operações longas de IA; revisitar se algum comando passar a devolver documentos com mídia embutida em uma única resposta.
+`apps/desktop/bridge/electron/backend.mjs` limita cada mensagem a 256 MiB e cada requisição a 15 minutos. Os maiores payloads legítimos hoje são documentos de nota (texto e, em formatos legados, `dataUrl` de mídia) e respostas longas de IA; streams (`stream_note_summaries`, `read_studies`) trafegam por canais, não em uma única resposta. Decisão: manter 256 MiB como teto de segurança contra mensagem corrompida e 15 min para operações longas de IA; revisitar se algum comando passar a devolver documentos com mídia embutida em uma única resposta.
 
 ## Desenvolvimento e builds
 

@@ -8,7 +8,6 @@ Ao selecionar um vault, `useNotes` pede ao backend um fluxo de resumos: ID, tít
 
 Edições atualizam o documento em memória e entram numa fila de autosave. Antes de navegar, trocar vault, excluir ou encerrar, o app descarrega o título e a fila. No desktop, o Rust compara o documento atual do disco com a versão esperada; conflito externo bloqueia a sobrescrita até a pessoa escolher como resolver. Gravações usam arquivo temporário/backup e atualização do índice de resumos.
 
-Com Gambiarra habilitada, o app também observa alterações externas e reconcilia os documentos carregados. Ao desabilitar o modo ou trocar vault, a observação anterior deixa de valer.
 
 ## Áudio e vídeo
 

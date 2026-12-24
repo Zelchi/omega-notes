@@ -161,7 +161,7 @@ pub(crate) async fn list_notes(
             return Err("NOTE_LOAD_VAULT_CHANGED".into());
         }
         if let Some(id) = vault_id.as_deref() {
-            if crate::ai::terminal_vault_directory(&app, id)
+            if crate::ai::vault_directory(&app, id)
                 .map_err(|error| vault_operation_error(error, "NOTE_LOAD_VAULT_CHANGED"))?
                 != directories.0
             {
@@ -221,7 +221,7 @@ pub(crate) async fn stream_note_summaries(
             return Err("NOTE_READ_FAILED".into());
         }
         let directories = runtime::notes_and_backups_dirs(&app)?;
-        if crate::ai::terminal_vault_directory(&app, &vault_id)
+        if crate::ai::vault_directory(&app, &vault_id)
             .map_err(|error| vault_operation_error(error, "NOTE_LOAD_VAULT_CHANGED"))?
             != directories.0
         {
@@ -284,7 +284,7 @@ pub(crate) async fn notes_changes(
             return Err("NOTE_READ_FAILED".into());
         }
         let directories = runtime::notes_and_backups_dirs(&app)?;
-        if crate::ai::terminal_vault_directory(&app, &vault_id)
+        if crate::ai::vault_directory(&app, &vault_id)
             .map_err(|error| vault_operation_error(error, "NOTE_SCAN_VAULT_CHANGED"))?
             != directories.0
         {
@@ -462,7 +462,7 @@ pub(crate) async fn get_note(
         let _operation = operation;
         check_cancelled(&cancelled)?;
         super::validate_note_id(&note_id).map_err(|_| "NOTE_READ_FAILED")?;
-        let directory = crate::ai::terminal_vault_directory(&app, &vault_id)
+        let directory = crate::ai::vault_directory(&app, &vault_id)
             .map_err(|error| vault_operation_error(error, "NOTE_LOAD_VAULT_CHANGED"))?;
         if runtime::notes_dir(&app)? != directory {
             return Err("NOTE_LOAD_VAULT_MISMATCH".into());
@@ -516,7 +516,7 @@ pub(crate) async fn list_deleted_note_ids(
     crate::runtime::spawn_blocking(move || {
         let _operation = operation;
         check_cancelled(&cancelled)?;
-        let directory = crate::ai::terminal_vault_directory(&app, &vault_id)
+        let directory = crate::ai::vault_directory(&app, &vault_id)
             .map_err(|error| vault_operation_error(error, "NOTE_LOAD_VAULT_CHANGED"))?;
         if runtime::notes_dir(&app)? != directory {
             return Err("NOTE_LOAD_VAULT_MISMATCH".into());
@@ -607,7 +607,7 @@ pub(crate) async fn save_note(
     expected_note: ExpectedNote,
 ) -> Result<NoteSaveResult, String> {
     crate::runtime::spawn_blocking(move || {
-        let directory = crate::ai::terminal_vault_directory(&app, &vault_id)
+        let directory = crate::ai::vault_directory(&app, &vault_id)
             .map_err(|error| vault_operation_error(error, "NOTE_SAVE_VAULT_CHANGED"))?;
         super::validate_note_id(&note_id)?;
         let path = super::note_path(&directory, &note_id);

@@ -8,8 +8,6 @@ import { isCanvasLayoutShortcut, type CanvasLayoutShortcut } from "./canvas-layo
 import { isNoteLockShortcut, type NoteLockShortcut } from "./note-lock-shortcut";
 import {
 	readAiFeaturesEnabled,
-	readGambiarraEnabled,
-	saveGambiarraEnabled,
 	readPomodoroEnabled,
 	savePomodoroEnabled,
 	readKanbanEnabled,
@@ -68,7 +66,6 @@ export const usePreferences = () => {
 	const [soundVolume, setSoundVolume] = createSignal(readSoundVolume());
 	applySoundVolume(soundVolume());
 	const [aiFeaturesEnabled, setAiFeaturesEnabled] = createSignal(readAiFeaturesEnabled());
-	const [gambiarraEnabled, setGambiarraEnabled] = createSignal(!aiFeaturesEnabled() && readGambiarraEnabled());
 	const [pomodoroEnabled, setPomodoroEnabled] = createSignal(readPomodoroEnabled());
 	const [kanbanEnabled, setKanbanEnabled] = createSignal(readKanbanEnabled());
 	const [pdfEnabled, setPdfEnabled] = createSignal(readPdfEnabled());
@@ -128,7 +125,6 @@ export const usePreferences = () => {
 			setPdfEnabled(value);
 			savePdfEnabled(value);
 		},
-		gambiarraEnabled,
 		aiChatShortcut,
 		pomodoroShortcut,
 		setPomodoroShortcut: (value: KeyboardShortcut) => {
@@ -184,12 +180,7 @@ export const usePreferences = () => {
 			return true;
 		},
 		setAiFeaturesEnabled: (value: boolean) => {
-			if (value) { setGambiarraEnabled(false); saveGambiarraEnabled(false); }
 			setAiFeaturesEnabled(value); saveAiFeaturesEnabled(value);
-		},
-		setGambiarraEnabled: (value: boolean) => {
-			if (value && aiFeaturesEnabled()) return;
-			setGambiarraEnabled(value); saveGambiarraEnabled(value);
 		},
 		canvasLayout,
 		backgroundTheme,

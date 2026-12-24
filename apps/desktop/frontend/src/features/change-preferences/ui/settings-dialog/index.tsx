@@ -11,7 +11,6 @@ import Dropdown from "@/shared/ui/dropdown";
 import AiChatShortcutInput from "./ai-chat-shortcut-input";
 import KeyboardShortcutInput from "./keyboard-shortcut-input";
 import AiFeaturesToggle from "./ai-features-toggle";
-import GambiarraWarningDialog from "./gambiarra-warning-dialog";
 import type { AiChatShortcut } from "../../model/ai-chat-shortcut";
 import type { SearchShortcut } from "../../model/search-shortcut";
 import type { CanvasLayoutShortcut } from "../../model/canvas-layout-shortcut";
@@ -32,13 +31,10 @@ type Props = {
 	open: boolean;
 	category: Accessor<SettingsCategory>;
 	onCategoryChange: (value: SettingsCategory) => void;
-	confirmGambiarra: Accessor<boolean>;
-	setConfirmGambiarra: (value: boolean) => void;
 	aiFeaturesEnabled: boolean;
 	pomodoroEnabled: boolean;
 	kanbanEnabled: boolean;
 	pdfEnabled: boolean;
-	onGambiarraEnabledChange: (value: boolean) => void;
 	aiChatShortcut: AiChatShortcut;
 	onAiChatShortcutChange: (value: AiChatShortcut) => boolean;
 	pomodoroShortcut: KeyboardShortcut;
@@ -232,8 +228,7 @@ const SettingsDialog: Component<Props> = (props) => {
 										onChange={(event) => props.onPdfEnabledChange(event.currentTarget.checked)} />
 								</label>
 								<AiFeaturesToggle aiEnabled={props.aiFeaturesEnabled} disabled={props.aiResetting}
-									onAiChange={props.onAiFeaturesEnabledChange}
-									onGambiarraLongPress={() => props.setConfirmGambiarra(true)} t={props.t} />
+									onAiChange={props.onAiFeaturesEnabledChange} t={props.t} />
 								<Show when={props.aiCleanupError}>{(error) => <p role="alert" class={styles.error}>{error()}</p>}</Show>
 							</Show>
 						</div>
@@ -251,13 +246,6 @@ const SettingsDialog: Component<Props> = (props) => {
 						</nav>
 					</footer>
 				</section>
-				<Show when={props.confirmGambiarra()}>
-					<GambiarraWarningDialog t={props.t} onCancel={() => props.setConfirmGambiarra(false)} onConfirm={() => {
-						props.onAiFeaturesEnabledChange(false);
-						props.onGambiarraEnabledChange(true);
-						props.setConfirmGambiarra(false);
-					}} />
-				</Show>
 			</div>
 		</Show>
 	);

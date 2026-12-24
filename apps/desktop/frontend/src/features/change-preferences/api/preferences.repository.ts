@@ -21,7 +21,6 @@ const BACKGROUND_INTENSITY_KEY = "omega-notes.settings.background-intensity";
 const LANGUAGE_KEY = "omega-notes.settings.language";
 const TEXT_CURSOR_KEY = "omega-notes.settings.text-cursor";
 const AI_FEATURES_KEY = "omega-notes.settings.ai-features-enabled";
-const GAMBIARRA_KEY = "omega-notes.settings.gambiarra-enabled";
 const POMODORO_ENABLED_KEY = "omega-notes.settings.pomodoro-enabled";
 const KANBAN_ENABLED_KEY = "omega-notes.settings.kanban-enabled";
 const PDF_ENABLED_KEY = "omega-notes.settings.pdf-enabled";
@@ -147,8 +146,6 @@ export const readCenterCanvasOnLaunch = (): boolean => readBoolean(CENTER_CANVAS
 export const readHideCanvasControls = (): boolean => readBoolean(HIDE_CANVAS_CONTROLS_KEY, false);
 export const readAiFeaturesEnabled = (): boolean => readBoolean(AI_FEATURES_KEY, false);
 export const saveAiFeaturesEnabled = (value: boolean): void => writeBoolean(AI_FEATURES_KEY, value);
-export const readGambiarraEnabled = (): boolean => readBoolean(GAMBIARRA_KEY, false);
-export const saveGambiarraEnabled = (value: boolean): void => writeBoolean(GAMBIARRA_KEY, value);
 export const readPomodoroEnabled = (): boolean => readBoolean(POMODORO_ENABLED_KEY, true);
 export const savePomodoroEnabled = (value: boolean): void => writeBoolean(POMODORO_ENABLED_KEY, value);
 export const readKanbanEnabled = (): boolean => readBoolean(KANBAN_ENABLED_KEY, true);

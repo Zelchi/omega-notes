@@ -372,7 +372,28 @@ fn note_content_available(note: omega_notes.notes.StudyNote) -> bool {
     !omega_notes.notes.document_text(note.document).trim().is_empty()
 }
 
-fn tool_excerpt_json(text: str, offset: u64, limit: u64, id: str, title: str, reference: str, updated_at: u64) -> Option<str> {
+pub fn ai_note_revision(note: omega_notes.notes.StudyNote) -> str {
+    let doc_json: str = std.json.encode<omega_notes.notes.NoteDocument>(note.document.clone())
+    let hash: u64 = 14695981039346656037u64
+    let title_text: str = note.title.clone()
+    let i: u64 = 0u64
+    while i < title_text.len() {
+        hash = hash ^ title_text.byte(i).to_u64()
+        hash = std.u64.wrapping_mul(hash, 1099511628211u64)
+        i += 1u64
+    }
+    let j: u64 = 0u64
+    while j < doc_json.len() {
+        hash = hash ^ doc_json.byte(j).to_u64()
+        hash = std.u64.wrapping_mul(hash, 1099511628211u64)
+        j += 1u64
+    }
+    let out: str = ""
+    std.text.push_hex_u64(mut out, hash, 16u64)
+    out
+}
+
+fn tool_excerpt_json(text: str, offset: u64, limit: u64, id: str, title: str, reference: str, updated_at: u64, revision: str) -> Option<str> {
     if text.trim().is_empty() { return .None }
     let total: u64 = 0
     for _c in text.chars() { total += 1 }
@@ -389,8 +410,8 @@ fn tool_excerpt_json(text: str, offset: u64, limit: u64, id: str, title: str, re
     }
     let end: u64 = offset + taken
     let next_json: str = if end < total { "${end}" } else { "null" }
-    let trimmed: str = text.clone()
-    .Some("{\"id\":${std.json.encode<str>(id)},\"title\":${std.json.encode<str>(title)},\"reference\":${std.json.encode<str>(reference)},\"updatedAt\":${updated_at},\"revision\":null,\"text\":${std.json.encode<str>(out)},\"totalCharacters\":${total},\"nextOffset\":${next_json}}")
+    let revision_json: str = if revision.is_empty() { "null".clone() } else { std.json.encode<str>(revision) }
+    .Some("{\"id\":${std.json.encode<str>(id)},\"title\":${std.json.encode<str>(title)},\"reference\":${std.json.encode<str>(reference)},\"updatedAt\":${updated_at},\"revision\":${revision_json},\"text\":${std.json.encode<str>(out)},\"totalCharacters\":${total},\"nextOffset\":${next_json}}")
 }
 
 priv struct AiHeadings {
@@ -1526,7 +1547,7 @@ pub fn run_note_tool(app: omega_notes.app.runtime.AppContext, vault_id: str, too
                     }
                     let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
                     let content: str = omega_notes.notes.document_text(note.document.clone())
-                    let out_opt: Option<str> = tool_excerpt_json(content.clone(), offset, limit, note.id.clone(), note.title.clone(), "[[${note.id}]]", note.updated_at)
+                    let out_opt: Option<str> = tool_excerpt_json(content.clone(), offset, limit, note.id.clone(), note.title.clone(), "[[${note.id}]]", note.updated_at, ai_note_revision(note.clone()))
                     match out_opt {
                         .Some(out) => notes_out.push(out),
                         .None => {
@@ -1553,7 +1574,7 @@ pub fn run_note_tool(app: omega_notes.app.runtime.AppContext, vault_id: str, too
         let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
         let limit: u64 = match field_value(args, "limit").as_u64() { .Some(v) => v, .None => 16000 }
         let text: str = omega_notes.notes.document_text(note.document.clone())
-        let out_opt: Option<str> = tool_excerpt_json(text, offset, limit, note.id.clone(), note.title.clone(), "[[${note.id}]]", note.updated_at)
+        let out_opt: Option<str> = tool_excerpt_json(text, offset, limit, note.id.clone(), note.title.clone(), "[[${note.id}]]", note.updated_at, ai_note_revision(note.clone()))
         if out_opt is .None {
             if text.trim().is_empty() { return .Err("AI_CONTENT_EMPTY".clone()) }
             return .Err("AI_OFFSET_OUT_OF_RANGE".clone())

@@ -4,7 +4,7 @@
 
 Ao iniciar, as preferências são lidas do `localStorage`; valores inválidos ou indisponibilidade do armazenamento usam padrões. Alterações atualizam o estado em memória e, quando aplicável, os atributos do documento imediatamente. A gravação é local à instalação, não ao vault.
 
-Recursos de IA e Gambiarra são mutuamente exclusivos. Idioma, tema, cursor, volume, atalhos, layout do Canvas, centralização e controles do Canvas têm chaves próprias. O painel de configurações direciona seus grupos para os controles correspondentes.
+Idioma, tema, cursor, volume, atalhos, layout do Canvas, centralização e controles do Canvas têm chaves próprias. O painel de configurações direciona seus grupos para os controles correspondentes.
 
 ## Limites observados
 

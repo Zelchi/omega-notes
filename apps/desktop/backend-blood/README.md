@@ -33,10 +33,9 @@ blood build -o ./omega-notes-backend
 - `src/ai.blood` — chats, providers, comandos AI e armazenamento de estudos.
 - `src/dispatch.blood` + `src/main.blood` — dispatch dos comandos restantes e
   protocolo JSON-lines (`ready`, `id`/`result`/`error`, `protocolError`).
-  O modo Gambiarra e o terminal PTY foram removidos deste backend Blood (e o
-  pacote `pty` foi retirado de `package.blood`). O backend Rust/frontend de
-  referência mantém esses comandos; essa divergência é intencional e o harness
-  de paridade não compara `terminal_*`.
+  O modo Gambiarra e o terminal PTY foram removidos do projeto (backend Blood,
+  backend Rust e frontend), e o pacote `pty` foi retirado de `package.blood` e
+  das dependências Rust/frontend.
 
 ## Paridade com o backend Rust
 

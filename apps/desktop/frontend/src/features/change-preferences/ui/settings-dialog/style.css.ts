@@ -11,23 +11,6 @@ export const styles = {
 		selectors: { '&[aria-pressed="true"]': { borderColor: "var(--focus)" } },
 	}),
 	error: style({ margin: "4px 0 8px", fontSize: 12, lineHeight: 1.5, color: "var(--danger)" }),
-	gambiarraWarningBackdrop: style({
-		...motion.fade, position: "absolute", zIndex: 1, inset: 0, overflow: "hidden", display: "grid",
-		placeItems: "center", padding: 20, backgroundColor: "var(--overlay)",
-	}),
-	gambiarraWarningDialog: style({
-		...motion.dialog, position: "relative", isolation: "isolate", display: "grid", gap: 14,
-		width: "min(380px, 100%)", padding: 20, color: "var(--ink)", backgroundColor: "var(--surface-panel)",
-		border: "1px solid var(--border-strong)", borderRadius: 7,
-	}),
-	gambiarraWarningTitle: style({ margin: 0, fontSize: 15, fontWeight: 600 }),
-	gambiarraWarningText: style({ margin: 0, color: "var(--text-control)", fontSize: 12, lineHeight: 1.5 }),
-	gambiarraWarningActions: style({ display: "flex", justifyContent: "flex-end", gap: 7 }),
-	gambiarraWarningButton: style({
-		minHeight: 32, paddingInline: 11, color: "var(--button-cancel-fg)", backgroundColor: "var(--button-cancel-bg)",
-		border: "1px solid var(--border-strong)", borderRadius: 5, fontSize: 12, cursor: "pointer",
-		selectors: { "&:hover": { backgroundColor: "var(--surface-hover)" } },
-	}),
 	helpText: style({ margin: "4px 0", color: "var(--muted)", fontSize: 12, lineHeight: 1.5 }),
 	backdrop: style({
 		...motion.fade,
