@@ -1,0 +1,334 @@
+namespace omega_notes.notes
+
+pub fn note_path(directory: str, note_id: str) -> str {
+    std.path.join(directory, "${note_id}.omega")
+}
+
+pub fn note_backup_path(backups_directory: str, note_id: str) -> str {
+    std.path.join(backups_directory, ".${note_id}.omega.temp")
+}
+
+pub fn note_backup_exists(backups_directory: str, note_id: str) -> bool needs { std.sys.Fs } {
+    stat_is_regular_file(note_backup_path(backups_directory, note_id))
+}
+
+pub fn note_file_exists(directory: str, note_id: str) -> bool needs { std.sys.Fs } {
+    file_exists(note_path(directory, note_id))
+}
+
+pub fn note_paths(directory: str) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } fails { NoteError } {
+    let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(directory)? } catch {
+        std.sys.IoError { .. } => fail NoteError { message: "Não foi possível ler o diretório de notas." },
+    }
+    let paths: Vec<str> = Vec.new()
+    let errors: Vec<str> = Vec.new()
+    for entry in entries {
+        paths.push(std.path.join(directory, entry.name.clone()))
+    }
+    (paths, errors)
+}
+
+pub fn note_file_stem(path: str) -> Option<str> {
+    let name: str = try { std.path.file_name(path)? } catch { NotFound { .. } => return .None }
+    let dot: i64 = -1
+    for i in 0..name.len() {
+        if name.byte(i) == '.' {
+            dot = i.to_i64()
+        }
+    }
+    if dot <= 0 {
+        return .Some(name)
+    }
+    .Some(name[0..dot.to_u64()].clone())
+}
+
+pub fn note_file_extension(path: str) -> Option<str> {
+    try { .Some(std.path.extension(path)?) } catch { NotFound { .. } => .None }
+}
+
+pub fn note_id_from_backup(path: str) -> Option<str> {
+    let name: str = try { std.path.file_name(path)? } catch { NotFound { .. } => return .None }
+    if !name.starts_with(".") || !name.ends_with(".omega.temp") || name.len() < 12 {
+        return .None
+    }
+    .Some(name[1..name.len() - 11].clone())
+}
+
+pub fn read_file_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { NoteError } {
+    try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { .. } => fail NoteError { message: "Não foi possível ler o arquivo." },
+    }
+}
+
+pub fn restore_file(path: str, contents: [u8]) -> () needs { std.sys.Fs } fails { NoteError } {
+    atomic_write(path, contents)?
+}
+
+pub fn preserve_recovery_copy_path(path: str, directory: str) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { NoteError } {
+    preserve_recovery_copy(path, directory)?
+}
+
+fn decode_note_file(stored: str) -> OmegaNoteFile fails { NoteError } {
+    try {
+        std.json.decode<OmegaNoteFile>(stored)?
+    } catch {
+        std.json.Bad { .. } => fail NoteError { message: "Não foi possível interpretar a nota." },
+    }
+}
+
+pub fn note_from_contents(path: str, note_id: str, stored: str) -> StudyNote needs { std.sys.Fs } fails { NoteError } {
+    let note: OmegaNoteFile = decode_note_file(stored)?
+    if note.format != "omega-page" || note.version != 2 {
+        fail NoteError { message: "Formato de nota Ômega Notes incompatível." }
+    }
+    if note.id != note_id {
+        fail NoteError { message: "O identificador da nota não corresponde ao arquivo." }
+    }
+    if note.kind is .Some(kind) {
+        if kind != document_kind(note.document.clone()) {
+            fail NoteError { message: "Formato de nota Ômega Notes incompatível." }
+        }
+    }
+    validate_document(note.document)?
+    StudyNote {
+        id: note_id.clone(),
+        title: note.title.clone(),
+        document: note.document.clone(),
+        updated_at: modified_at_ms(path),
+    }
+}
+
+pub fn note_from_path_with_id(path: str, note_id: str) -> StudyNote needs { std.sys.Fs } fails { NoteError } {
+    let stored: str = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail NoteError { message: "Não foi possível ler a nota." },
+        std.Malformed { .. } => fail NoteError { message: "Não foi possível ler a nota." },
+    }
+    note_from_contents(path, note_id, stored)?
+}
+
+pub fn note_from_path(path: str) -> StudyNote needs { std.sys.Fs } fails { NoteError } {
+    let id: str = note_file_stem(path) ?? ""
+    if id.is_empty() {
+        fail NoteError { message: "Nome de arquivo de nota inválido." }
+    }
+    note_from_path_with_id(path, id)?
+}
+
+fn media_extension_ok(media_type: str, extension: str) -> bool {
+    supported_media_extension(media_type, extension)
+}
+
+pub fn list_note_media(directory: str) -> Vec<NoteMediaCatalogItem> needs { std.sys.Fs } fails { NoteError } {
+    let (paths, _) = note_paths(directory)?
+    let catalog: Vec<NoteMediaCatalogItem> = Vec.new()
+    for path in paths {
+        if note_file_extension(path) != .Some("omega") {
+            continue
+        }
+        if !stat_is_regular_file(path) || lstat_is_symlink(path) {
+            continue
+        }
+        let id: str = note_file_stem(path) ?? ""
+        let bad_id: bool = try { validate_note_id(id)?; false } catch { NoteError { .. } => true }
+        if bad_id {
+            continue
+        }
+        let stored: str = try { std.sys.Fs.read_text(path)? } catch {
+            std.sys.IoError { .. } => continue,
+            std.Malformed { .. } => continue,
+        }
+        let note: OmegaNoteFile = try { decode_note_file(stored)? } catch { NoteError { .. } => continue }
+        if note.format != "omega-page" || note.version != 2 || note.id != id {
+            continue
+        }
+        match note.document {
+            .Text { elements, .. } => {
+                for element in elements {
+                    match element {
+                        .Image { id: element_id, image_id, .. } => {
+                            if valid_uuid(element_id) && valid_uuid(image_id) {
+                                catalog.push(NoteMediaCatalogItem {
+                                    note_id: id.clone(),
+                                    note_title: note.title.clone(),
+                                    element_id: element_id.clone(),
+                                    source: .Image { image_id: image_id.clone() },
+                                })
+                            }
+                        }
+                        .Audio { id: element_id, audio_id, extension, .. } => {
+                            if valid_uuid(element_id) && valid_uuid(audio_id)
+                                && media_extension_ok("audio", extension)
+                            {
+                                catalog.push(NoteMediaCatalogItem {
+                                    note_id: id.clone(),
+                                    note_title: note.title.clone(),
+                                    element_id: element_id.clone(),
+                                    source: .Audio { audio_id: audio_id.clone(), extension: extension.clone() },
+                                })
+                            }
+                        }
+                        .Video { id: element_id, video_id, extension, .. } => {
+                            if valid_uuid(element_id) && valid_uuid(video_id)
+                                && media_extension_ok("video", extension)
+                            {
+                                catalog.push(NoteMediaCatalogItem {
+                                    note_id: id.clone(),
+                                    note_title: note.title.clone(),
+                                    element_id: element_id.clone(),
+                                    source: .Video { video_id: video_id.clone(), extension: extension.clone() },
+                                })
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            .Canvas { elements, .. } => {
+                for element in elements {
+                    if element.element_type == CanvasElementType.Image {
+                        if element.image_id is .Some(image_id) {
+                            if valid_uuid(element.id) && valid_uuid(image_id) {
+                                catalog.push(NoteMediaCatalogItem {
+                                    note_id: id.clone(),
+                                    note_title: note.title.clone(),
+                                    element_id: element.id.clone(),
+                                    source: .Image { image_id: image_id.clone() },
+                                })
+                            }
+                        }
+                    } else if element.element_type == CanvasElementType.Audio {
+                        if element.audio_id is .Some(audio_id) && element.extension is .Some(extension) {
+                            if valid_uuid(element.id) && valid_uuid(audio_id)
+                                && media_extension_ok("audio", extension)
+                            {
+                                catalog.push(NoteMediaCatalogItem {
+                                    note_id: id.clone(),
+                                    note_title: note.title.clone(),
+                                    element_id: element.id.clone(),
+                                    source: .Audio { audio_id: audio_id.clone(), extension: extension.clone() },
+                                })
+                            }
+                        }
+                    } else if element.element_type == CanvasElementType.Video {
+                        if element.video_id is .Some(video_id) && element.extension is .Some(extension) {
+                            if valid_uuid(element.id) && valid_uuid(video_id)
+                                && media_extension_ok("video", extension)
+                            {
+                                catalog.push(NoteMediaCatalogItem {
+                                    note_id: id.clone(),
+                                    note_title: note.title.clone(),
+                                    element_id: element.id.clone(),
+                                    source: .Video { video_id: video_id.clone(), extension: extension.clone() },
+                                })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    catalog
+}
+
+pub fn existing_note(directory: str, note_id: str) -> Option<StudyNote> needs { std.sys.Fs } fails { NoteError } {
+    let path: str = note_path(directory, note_id)
+    if stat_is_regular_file(path) {
+        return .Some(note_from_path(path)?)
+    }
+    .None
+}
+
+pub fn write_note(
+    directory: str,
+    backups_directory: str,
+    note_id: str,
+    title: str,
+    document: NoteDocument,
+) -> StudyNote needs { std.sys.Fs } fails { NoteError } {
+    write_note_checked(directory, backups_directory, note_id, title, document, .None)?
+}
+
+pub fn write_note_checked(
+    directory: str,
+    backups_directory: str,
+    note_id: str,
+    title: str,
+    document: NoteDocument,
+    expected: Option<Vec<u8>>,
+) -> StudyNote needs { std.sys.Fs } fails { NoteError } {
+    validate_note_id(note_id)?
+    validate_note_title(title)?
+    validate_document(document.clone())?
+    let path: str = note_path(directory, note_id)
+    let kind: Option<NoteKind> = match document_kind(document.clone()) {
+        .Canvas => .Some(.Canvas),
+        .Note => .None,
+    }
+    let note: OmegaNoteFile = OmegaNoteFile {
+        format: "omega-page",
+        version: 2,
+        id: note_id.clone(),
+        title: title.clone(),
+        kind,
+        document: document.clone(),
+    }
+    let encoded: str = std.json.encode<OmegaNoteFile>(note)
+    let serialized: str = try { std.json.format_pretty(encoded)? } catch { std.json.Bad { .. } => fail NoteError { message: "Não foi possível preparar a nota." } }
+    try { std.sys.Fs.make_dir_all(backups_directory)? } catch {
+        std.sys.IoError { .. } => fail NoteError { message: "Não foi possível acessar os arquivos temporários do Vault." },
+    }
+    let backup: str = note_backup_path(backups_directory, note_id)
+    atomic_write_checked(path, std.bytes.of_str(serialized), .Some(backup), expected)?
+    note_from_contents(path, note_id, serialized)?
+}
+
+pub fn remove_media_reference_from_note_file(
+    path: str,
+    note_id: str,
+    media_type: str,
+    media_id: str,
+) -> Option<StudyNote> needs { std.sys.Fs } fails { NoteError } {
+    validate_note_id(note_id)?
+    if media_type != "image" && media_type != "audio" && media_type != "video" {
+        fail NoteError { message: "Tipo de mídia inválido." }
+    }
+    if !stat_is_regular_file(path) || lstat_is_symlink(path) {
+        fail NoteError { message: "O arquivo da nota não é seguro." }
+    }
+    let stored: str = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail NoteError { message: "Não foi possível ler a nota." },
+        std.Malformed { .. } => fail NoteError { message: "Não foi possível ler a nota." },
+    }
+    let note: StudyNote = note_from_contents(path, note_id, stored)?
+    let (document, changed) = remove_media_reference_from_document(note.document.clone(), media_type, media_id)
+    if !changed {
+        return .None
+    }
+    let kind: Option<NoteKind> = match document_kind(document.clone()) {
+        .Canvas => .Some(.Canvas),
+        .Note => .None,
+    }
+    let file: OmegaNoteFile = OmegaNoteFile {
+        format: "omega-page",
+        version: 2,
+        id: note_id.clone(),
+        title: note.title.clone(),
+        kind,
+        document: document.clone(),
+    }
+    let encoded: str = std.json.encode<OmegaNoteFile>(file)
+    let serialized: str = try { std.json.format_pretty(encoded)? } catch { std.json.Bad { .. } => fail NoteError { message: "Não foi possível preparar a nota." } }
+    let expected: Vec<u8> = std.bytes.of_str(stored)
+    atomic_write_checked(path, std.bytes.of_str(serialized), .None, .Some(expected))?
+    .Some(note_from_contents(path, note_id, serialized)?)
+}
+
+pub fn delete_note_files(directory: str, backups_directory: str, note_id: str) -> () needs { std.sys.Fs } fails { NoteError } {
+    for path in [note_backup_path(backups_directory, note_id), note_path(directory, note_id)] {
+        if file_exists(path) {
+            try { std.sys.Fs.remove(path)? } catch {
+                std.sys.IoError { .. } => fail NoteError { message: "Não foi possível apagar a nota." },
+            }
+        }
+    }
+}

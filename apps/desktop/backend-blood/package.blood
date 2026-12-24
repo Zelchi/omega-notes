@@ -1,0 +1,5 @@
+Package {
+    name: "omega_notes_blood"
+    version: "0.1.0"
+    src: "src"
+}

@@ -1,0 +1,11 @@
+namespace omega_notes.notes
+
+/// Error carrying the same user-facing message the Rust backend returned as `Err(String)`.
+@derive(std.Eq, std.Show)
+pub struct NoteError {
+    pub message: str
+}
+
+pub fn note_error(message: str) -> NoteError {
+    NoteError { message: message.clone() }
+}

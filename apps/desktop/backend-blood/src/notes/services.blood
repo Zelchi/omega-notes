@@ -1,0 +1,226 @@
+namespace omega_notes.notes
+
+priv fn merge_ids(mut target: Set<str>, source: Set<str>) {
+    for id in source.items_view() {
+        target.insert(id.clone())
+    }
+}
+
+pub fn scan_content_stats(notes_directory: str) -> NoteContentStats needs { std.sys.Fs } fails { NoteError } {
+    let (paths, entry_errors) = note_paths(notes_directory)?
+    if entry_errors.len() > 0 {
+        let error: str = entry_errors[0]
+        fail NoteError { message: "Não foi possível ler uma nota do vault: ${error}" }
+    }
+    let note_count: u64 = 0
+    let images: Set<str> = Set.new<str>()
+    let audio: Set<str> = Set.new<str>()
+    let video: Set<str> = Set.new<str>()
+    let character_count: u64 = 0
+    for path in paths {
+        if note_file_extension(path) != .Some("omega") {
+            continue
+        }
+        note_count += 1
+        let note: StudyNote = try { note_from_path(path)? } catch { NoteError { .. } => continue }
+        let text: str = document_text(note.document.clone())
+        for _c in text.chars() {
+            character_count += 1
+        }
+        merge_ids(mut images, image_ids_in_document(note.document.clone()))
+        merge_ids(mut audio, audio_ids_in_document(note.document.clone()))
+        merge_ids(mut video, video_ids_in_document(note.document.clone()))
+    }
+    NoteContentStats {
+        note_count,
+        image_count: images.len(),
+        audio_count: audio.len(),
+        video_count: video.len(),
+        character_count,
+    }
+}
+
+pub fn content_stats(notes_directory: str) -> NoteContentStats needs { std.sys.Fs } fails { NoteError } {
+    scan_content_stats(notes_directory)?
+}
+
+pub fn referenced_image_ids(
+    notes_directory: str,
+    backups_directory: str,
+) -> Set<str> needs { std.sys.Fs } fails { NoteError } {
+    let (images, _, _) = referenced_media_ids(notes_directory, backups_directory)?
+    images
+}
+
+pub fn referenced_media_ids(
+    notes_directory: str,
+    backups_directory: str,
+) -> (Set<str>, Set<str>, Set<str>) needs { std.sys.Fs } fails { NoteError } {
+    let images: Set<str> = Set.new<str>()
+    let audio: Set<str> = Set.new<str>()
+    let video: Set<str> = Set.new<str>()
+    visit_note_versions(notes_directory, backups_directory, mut images, mut audio, mut video)?
+    collect_recovery_ids(backups_directory, mut images, mut audio, mut video)?
+    (images, audio, video)
+}
+
+priv fn visit_note_versions(
+    notes_directory: str,
+    backups_directory: str,
+    mut images: Set<str>,
+    mut audio: Set<str>,
+    mut video: Set<str>,
+) -> () needs { std.sys.Fs } fails { NoteError } {
+    let (paths, entry_errors) = note_paths(notes_directory)?
+    if entry_errors.len() > 0 {
+        let error: str = entry_errors[0]
+        fail NoteError { message: "Não foi possível ler a biblioteca: ${error}" }
+    }
+    let (backup_paths, backup_entry_errors) = note_paths(backups_directory)?
+    if backup_entry_errors.len() > 0 {
+        let error: str = backup_entry_errors[0]
+        fail NoteError { message: "Não foi possível ler os arquivos temporários: ${error}" }
+    }
+    let all_paths: Vec<str> = Vec.new()
+    for path in paths {
+        all_paths.push(path.clone())
+    }
+    for path in backup_paths {
+        all_paths.push(path.clone())
+    }
+    let archive: str = deleted_notes_directory(notes_directory)
+    if file_exists(archive) {
+        let (deleted_paths, errors) = note_paths(archive)?
+        if !errors.is_empty() {
+            fail NoteError { message: std.text.join(errors, " ") }
+        }
+        for path in deleted_paths {
+            all_paths.push(path.clone())
+        }
+    }
+    for path in all_paths {
+        let ext: Option<str> = note_file_extension(path)
+        let note: StudyNote = if ext == .Some("omega") {
+            note_from_path(path)?
+        } else if ext == .Some("temp") {
+            if note_id_from_backup(path) is .Some(note_id) {
+                note_from_path_with_id(path, note_id)?
+            } else {
+                continue
+            }
+        } else {
+            continue
+        }
+        merge_ids(mut images, image_ids_in_document(note.document.clone()))
+        merge_ids(mut audio, audio_ids_in_document(note.document.clone()))
+        merge_ids(mut video, video_ids_in_document(note.document.clone()))
+    }
+    visit_rename_journal(backups_directory, mut images, mut audio, mut video)?
+}
+
+priv fn visit_rename_journal(
+    backups_directory: str,
+    mut images: Set<str>,
+    mut audio: Set<str>,
+    mut video: Set<str>,
+) -> () needs { std.sys.Fs } fails { NoteError } {
+    let directory: str = std.path.join(backups_directory, ".rename-in-progress")
+    if !file_exists(directory) {
+        return
+    }
+    let st: std.sys.Stat = try { std.sys.Fs.lstat(directory)? } catch {
+        std.sys.IoError { .. } => fail NoteError { message: "Não foi possível verificar o journal." },
+    }
+    if !(st.kind is .Dir) {
+        fail NoteError { message: "Journal de renomeação não é um diretório seguro." }
+    }
+    let (paths, _) = note_paths(directory)?
+    for path in paths {
+        let ext: Option<str> = note_file_extension(path)
+        if ext != .Some("note") && ext != .Some("backup") {
+            continue
+        }
+        if !stat_is_regular_file(path) || lstat_is_symlink(path) {
+            fail NoteError { message: "Snapshot inseguro no journal de renomeação." }
+        }
+        let note_id: str = note_file_stem(path) ?? ""
+        validate_note_id(note_id)?
+        let note: StudyNote = note_from_path_with_id(path, note_id)?
+        merge_ids(mut images, image_ids_in_document(note.document.clone()))
+        merge_ids(mut audio, audio_ids_in_document(note.document.clone()))
+        merge_ids(mut video, video_ids_in_document(note.document.clone()))
+    }
+}
+
+priv fn collect_recovery_ids(
+    backups_directory: str,
+    mut images: Set<str>,
+    mut audio: Set<str>,
+    mut video: Set<str>,
+) -> () needs { std.sys.Fs } fails { NoteError } {
+    let directory: str = std.path.join(backups_directory, "Recuperação")
+    if !file_exists(directory) {
+        return
+    }
+    let st: std.sys.Stat = try { std.sys.Fs.lstat(directory)? } catch {
+        std.sys.IoError { .. } => fail NoteError { message: "Não foi possível verificar a recuperação." },
+    }
+    if !(st.kind is .Dir) {
+        fail NoteError { message: "A pasta de recuperação não é um diretório seguro." }
+    }
+    let (paths, _) = note_paths(directory)?
+    for path in paths {
+        if note_file_extension(path) != .Some("recovery") {
+            continue
+        }
+        if !stat_is_regular_file(path) || lstat_is_symlink(path) {
+            continue
+        }
+        let text: str = try { std.sys.Fs.read_text(path)? } catch {
+            std.sys.IoError { .. } => fail NoteError { message: "Não foi possível ler uma recuperação." },
+            std.Malformed { .. } => fail NoteError { message: "Não foi possível ler uma recuperação." },
+        }
+        let value: std.json.Value = try { std.json.Value.parse(text)? } catch {
+            std.json.Bad { .. } => fail NoteError { message: "Uma recuperação contém JSON inválido." },
+        }
+        let document: std.json.Value = try { value.get("document")? } catch {
+            NotFound { .. } => fail NoteError { message: "Uma recuperação não contém os elementos da nota." },
+        }
+        let elements: std.json.Value = try { document.get("elements")? } catch {
+            NotFound { .. } => fail NoteError { message: "Uma recuperação não contém os elementos da nota." },
+        }
+        match elements {
+            .List { items } => {
+                for element in std.buf.view_of(items) {
+                    let kind: Option<str> = if element.get_view("type") is .Some(v) { v.as_str() } else { .None }
+                    if kind is .None {
+                        continue
+                    }
+                    let media_type: str = kind ?? ""
+                    let field: str = if media_type == "image" {
+                        "imageId"
+                    } else if media_type == "audio" {
+                        "audioId"
+                    } else if media_type == "video" {
+                        "videoId"
+                    } else {
+                        continue
+                    }
+                    let raw: Option<view str> = if element.get_view(field) is .Some(v) { v.as_str_view() } else { .None }
+                    if raw is .Some(id_text) {
+                        if parse_uuid(id_text.clone()) is .Some(parsed) {
+                            if media_type == "image" {
+                                images.insert(parsed.text())
+                            } else if media_type == "audio" {
+                                audio.insert(parsed.text())
+                            } else {
+                                video.insert(parsed.text())
+                            }
+                        }
+                    }
+                }
+            }
+            _ => fail NoteError { message: "Uma recuperação não contém os elementos da nota." },
+        }
+    }
+}

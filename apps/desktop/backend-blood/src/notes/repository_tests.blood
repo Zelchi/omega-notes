@@ -1,0 +1,203 @@
+namespace omega_notes.notes
+
+priv const NOTE_A: str = "00000000-0000-7000-8000-000000000001"
+priv const NOTE_B: str = "00000000-0000-7000-8000-000000000002"
+priv const IMAGE_ID: str = "00000000-0000-7000-8000-000000000010"
+
+priv fn text_note_document(text: str) -> NoteDocument {
+    NoteDocument.Text {
+        version: 1,
+        page: PageSize { width: 794.0, height: 1123.0 },
+        elements: [NoteElement.Text {
+            id: "00000000-0000-4000-8000-000000000002",
+            x: 32.0,
+            y: 32.0,
+            width: 728.0,
+            height: 44.0,
+            text: text.clone(),
+            alignment: .Left,
+            paragraph_alignments: [],
+        }],
+    }
+}
+
+priv fn image_canvas_document() -> NoteDocument {
+    NoteDocument.Canvas {
+        version: 1,
+        background: "#18181a",
+        grid: true,
+        elements: [CanvasElement {
+            id: "00000000-0000-4000-8000-000000000003",
+            element_type: .Image,
+            x: 0.0,
+            y: 0.0,
+            width: 120.0,
+            height: 80.0,
+            image_id: .Some(IMAGE_ID),
+        }],
+    }
+}
+
+test "write_note round-trips text and canvas notes in the Rust on-disk format" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-notes")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let notes: str = std.path.join(base, "notes")
+        let backups: str = std.path.join(base, "backups")
+        std.sys.Fs.make_dir_all(notes)?
+        std.sys.Fs.make_dir_all(backups)?
+        let id_a: str = std.Uuid.v7()?.text()
+        let saved: StudyNote = write_note(notes, backups, id_a, "Minha nota", text_note_document("Corpo"))?
+        assert saved.id == id_a && saved.title == "Minha nota"
+        assert saved.document is .Text { .. }
+        let path: str = note_path(notes, id_a)
+        let stored: str = std.sys.Fs.read_text(path)?
+        assert stored.contains("\"format\": \"omega-document\"")
+        assert !stored.contains("\"kind\"")
+        let file: OmegaNoteFile = std.json.decode<OmegaNoteFile>(stored)?
+        assert file.format == "omega-page" && file.version == 2 && file.kind == .None
+
+        let canvas_id: str = std.Uuid.v7()?.text()
+        let canvas: StudyNote = write_note(notes, backups, canvas_id, "Canvas", image_canvas_document())?
+        assert canvas.document is .Canvas { .. }
+        let canvas_stored: str = std.sys.Fs.read_text(note_path(notes, canvas_id))?
+        assert canvas_stored.contains("\"kind\": \"canvas\"")
+        let loaded: StudyNote = note_from_path(note_path(notes, canvas_id))?
+        assert loaded.id == canvas_id && loaded.title == "Canvas"
+        assert document_text(loaded.document.clone()) == ""
+
+        let catalog: Vec<NoteMediaCatalogItem> = list_note_media(notes)?
+        assert catalog.len() == 1
+        assert catalog[0].note_id == canvas_id
+        assert catalog[0].source is .Image { image_id } && image_id == IMAGE_ID
+
+        let removed: Option<StudyNote> = remove_media_reference_from_note_file(note_path(notes, canvas_id), canvas_id, "image", IMAGE_ID)?
+        assert removed is .Some(_)
+        assert image_ids_in_document(canvas.document).len() == 1
+        let after: StudyNote = note_from_path(note_path(notes, canvas_id))?
+        assert image_ids_in_document(after.document).len() == 0
+    }
+}
+
+test "write_note_checked rejects external conflicts and keeps a backup on success" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-notes")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let notes: str = std.path.join(base, "notes")
+        let backups: str = std.path.join(base, "backups")
+        std.sys.Fs.make_dir_all(notes)?
+        std.sys.Fs.make_dir_all(backups)?
+        let id: str = NOTE_A
+        let first: StudyNote = write_note(notes, backups, id, "Original", text_note_document("one"))?
+        let stored: Vec<u8> = std.sys.Fs.read(note_path(notes, id))?
+        let old_bytes: Vec<u8> = std.bytes.of_str("old")
+
+        let rejected: bool = try {
+            let _ = write_note_checked(notes, backups, id, "Original", text_note_document("two"), .Some(old_bytes))?
+            false
+        } catch {
+            NoteError { message } => message == "NOTE_EXTERNAL_CONFLICT",
+        }
+        assert rejected
+        assert std.bytes.of_str(std.sys.Fs.read_text(note_path(notes, id))?) == stored
+
+        let updated: StudyNote = write_note_checked(notes, backups, id, "Atualizado", text_note_document("two"), .Some(stored.clone()))?
+        assert updated.title == "Atualizado"
+        let backup: Vec<u8> = std.sys.Fs.read(note_backup_path(backups, id))?
+        assert backup == stored
+        assert first.id == id
+    }
+}
+
+test "deleted notes are archived, listed newest first, and can be removed" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-notes")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let notes: str = std.path.join(base, "notes")
+        let backups: str = std.path.join(base, "backups")
+        std.sys.Fs.make_dir_all(notes)?
+        std.sys.Fs.make_dir_all(backups)?
+        let _ = write_note(notes, backups, NOTE_A, "A", text_note_document("a"))?
+        let _ = write_note(notes, backups, NOTE_B, "B", text_note_document("b"))?
+        archive_deleted_note(notes, NOTE_A)?
+        archive_deleted_note(notes, NOTE_B)?
+        let deleted: Vec<StudyNote> = deleted_notes(notes)?
+        assert deleted.len() == 2
+        assert deleted[0].id == NOTE_B && deleted[1].id == NOTE_A
+        assert deleted_notes_directory(notes).ends_with(".undo")
+        remove_deleted_note(notes, NOTE_A)?
+        assert deleted_notes(notes)?.len() == 1
+        delete_note_files(notes, backups, NOTE_B)?
+        assert !note_file_exists(notes, NOTE_B)
+    }
+}
+
+test "reference titles persist and merge titles from the undo archive" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-notes")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let notes: str = std.path.join(base, "notes")
+        let backups: str = std.path.join(base, "backups")
+        std.sys.Fs.make_dir_all(notes)?
+        std.sys.Fs.make_dir_all(backups)?
+        let _ = write_note(notes, backups, NOTE_A, "Nota apagada", text_note_document("x"))?
+        archive_deleted_note(notes, NOTE_A)?
+        remember_reference_title(notes, NOTE_B, "Lembrada")?
+        let (titles, issues) = load_reference_titles(notes)
+        assert issues.is_empty()
+        assert titles.lookup(NOTE_A) == .Some("Nota apagada")
+        assert titles.lookup(NOTE_B) == .Some("Lembrada")
+        let bad: bool = try { remember_reference_title(notes, "id inválido", "x")?; false } catch { NoteError { .. } => true }
+        assert bad
+    }
+}
+
+test "links collect references outside code and rename resolved title links" {
+    let document: NoteDocument = text_note_document("Ver [[Outra nota]] e `[[ignorado]]` e\n```\n[[codigo]]\n```\nFim [[Outra nota|Apelido]]")
+    let targets: Set<str> = note_reference_targets(document.clone())
+    assert targets.len() == 1 && targets.contains("Outra nota")
+
+    let notes: Vec<NoteSummary> = [
+        NoteSummary {
+            id: NOTE_A,
+            title: "Outra nota",
+            updated_at: 0,
+            links: [],
+            has_content: false,
+            has_text: false,
+            study_content_characters: 0,
+            study_content_words: 0,
+            study_content_lines: 0,
+        },
+    ]
+    let (by_id, by_title) = note_title_indexes(notes)
+    assert by_title.get_cloned("outra nota") == .Some(NOTE_A.clone())
+    assert by_id.get_cloned(NOTE_A) == .Some(NOTE_A.clone())
+    let (renamed, changed) = rename_resolved_note_links(document, "Outra nota", "Novo nome", NOTE_A, by_id, by_title)
+    assert changed
+    assert document_text(renamed.clone()) == "Ver [[Novo nome]] e `[[ignorado]]` e\n```\n[[codigo]]\n```\nFim [[Novo nome|Apelido]]"
+}
+
+test "content stats and referenced media scan the vault" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-notes")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let notes: str = std.path.join(base, "notes")
+        let backups: str = std.path.join(base, "backups")
+        std.sys.Fs.make_dir_all(notes)?
+        std.sys.Fs.make_dir_all(backups)?
+        let _ = write_note(notes, backups, NOTE_A, "Texto", text_note_document("Olá"))?
+        let _ = write_note(notes, backups, NOTE_B, "Canvas", image_canvas_document())?
+        let stats: NoteContentStats = scan_content_stats(notes)?
+        assert stats.note_count == 2
+        assert stats.image_count == 1
+        assert stats.character_count == 3
+        let images: Set<str> = referenced_image_ids(notes, backups)?
+        assert images.len() == 1 && images.contains(IMAGE_ID)
+    }
+}

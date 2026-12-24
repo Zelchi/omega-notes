@@ -1,0 +1,475 @@
+namespace omega_notes.notes
+
+priv const MAX_CANVAS_ELEMENTS: u64 = 2_000
+priv const MAX_CANVAS_POINTS: u64 = 5_000
+priv const MAX_COORDINATE: f64 = 100_000.0
+priv const MAX_ROTATION: f64 = 3_600.0
+priv const MAX_SEED: u32 = 2_147_483_647
+priv const MAX_DATA_URL_LENGTH: u64 = 16_000_000
+
+priv const AUDIO_EXTENSIONS: [str; 8] = ["aac", "flac", "m4a", "mp3", "oga", "ogg", "opus", "wav"]
+priv const VIDEO_EXTENSIONS: [str; 3] = ["mp4", "ogv", "webm"]
+
+pub fn empty_document() -> NoteDocument needs { std.sys.Random, std.sys.Clock } fails { std.os.Errno } {
+    let id: str = std.Uuid.v7()?.text()
+    NoteDocument.Text {
+        version: 1,
+        page: PageSize { width: 794.0, height: 1123.0 },
+        elements: [
+            NoteElement.Text {
+                id,
+                x: 32.0,
+                y: 32.0,
+                width: 728.0,
+                height: 44.0,
+                text: "",
+                alignment: .Left,
+                paragraph_alignments: [],
+            },
+        ],
+    }
+}
+
+pub fn empty_canvas_document() -> NoteDocument {
+    NoteDocument.Canvas {
+        version: 1,
+        background: "#18181a",
+        grid: true,
+        elements: [],
+    }
+}
+
+priv fn parse_uuid(value: str) -> Option<std.Uuid> {
+    try { .Some(std.Uuid.parse(value)?) } catch { std.Malformed { .. } => .None }
+}
+
+priv fn valid_uuid(value: str) -> bool {
+    parse_uuid(value) is .Some(_)
+}
+
+priv fn valid_canonical_uuid(value: str) -> bool {
+    if parse_uuid(value) is .Some(parsed) {
+        parsed.text() == value
+    } else {
+        false
+    }
+}
+
+priv fn char_count(value: str) -> u64 {
+    let count: u64 = 0
+    for _c in value.chars() {
+        count += 1
+    }
+    count
+}
+
+priv fn valid_canvas_text(value: str, max_chars: u64) -> bool {
+    !value.trim().is_empty() && char_count(value) <= max_chars
+}
+
+priv fn in_range(value: f64, min: f64, max: f64) -> bool {
+    value.is_finite() && value >= min && value <= max
+}
+
+priv fn supported_media_extension(media_type: str, extension: str) -> bool {
+    // Mirrors `media::formats::is_supported_extension` until the media module is ported.
+    let lower: str = std.text.ascii_lower_str(extension)
+    let start: u64 = 0
+    while start < lower.len() && lower.byte(start) == '.' {
+        start += 1
+    }
+    let cleaned = lower[start..]
+    if media_type == "audio" {
+        for candidate in AUDIO_EXTENSIONS {
+            if candidate == cleaned {
+                return true
+            }
+        }
+        false
+    } else if media_type == "video" {
+        for candidate in VIDEO_EXTENSIONS {
+            if candidate == cleaned {
+                return true
+            }
+        }
+        false
+    } else {
+        false
+    }
+}
+
+priv fn valid_media_id(value: Option<str>) -> () fails { NoteError } {
+    match value {
+        .Some(id) => if !valid_canonical_uuid(id) {
+            fail NoteError { message: "Identificador de mídia inválido." }
+        },
+        .None => {}
+    }
+}
+
+priv fn valid_has_data_url(value: Option<str>) -> bool fails { NoteError } {
+    match value {
+        .Some(url) => {
+            if url.starts_with("data:") && url.len() <= MAX_DATA_URL_LENGTH {
+                true
+            } else {
+                fail NoteError { message: "Conteúdo de mídia inválido." }
+            }
+        }
+        .None => false,
+    }
+}
+
+priv fn validate_text_document(version: u8, page: PageSize, elements: Vec<NoteElement>) -> () fails { NoteError } {
+    if version != 1 {
+        fail NoteError { message: "Formato de documento Ômega Notes incompatível." }
+    }
+    if !page.width.is_finite() || !page.height.is_finite() || page.width <= 0.0 || page.height <= 0.0 {
+        fail NoteError { message: "Dimensões de nota inválidas." }
+    }
+    let text_blocks: u64 = 0
+    for element in elements {
+        if element is .Text { text_blocks += 1 }
+    }
+    if text_blocks != 1 {
+        fail NoteError { message: "O documento deve conter exatamente um bloco de texto." }
+    }
+    for element in elements {
+        match element {
+            .Text { id, x, y, width, height, text, paragraph_alignments, .. } => {
+                if !paragraph_alignments.is_empty() {
+                    let lines: Vec<str> = text.split("\n")
+                    if paragraph_alignments.len() != lines.len() {
+                        fail NoteError { message: "Alinhamentos de parágrafos inválidos." }
+                    }
+                }
+                if !(x.is_finite() && y.is_finite() && width.is_finite() && height.is_finite())
+                    || width <= 0.0 || height < 0.0 || !valid_uuid(id)
+                {
+                    fail NoteError { message: "Dimensões de texto inválidas." }
+                }
+            }
+            .Image { id, x, y, width, height, image_id } => {
+                if !(x.is_finite() && y.is_finite() && width.is_finite() && height.is_finite())
+                    || width <= 0.0 || height < 0.0 || !valid_uuid(id) || !valid_uuid(image_id)
+                {
+                    fail NoteError { message: "Dimensões ou identificador de imagem inválidos." }
+                }
+            }
+            .Audio { id, x, y, width, height, audio_id, extension, volume } => {
+                if !(x.is_finite() && y.is_finite() && width.is_finite() && height.is_finite() && volume.is_finite())
+                    || width <= 0.0 || height <= 0.0 || volume < 0.0 || volume > 1.0
+                    || !valid_uuid(id) || !valid_uuid(audio_id)
+                    || !supported_media_extension("audio", extension)
+                {
+                    fail NoteError { message: "Dimensões, volume ou identificador de áudio inválidos." }
+                }
+            }
+            .Video { id, x, y, width, height, video_id, extension } => {
+                if !(x.is_finite() && y.is_finite() && width.is_finite() && height.is_finite())
+                    || width <= 0.0 || height <= 0.0 || !valid_uuid(id) || !valid_uuid(video_id)
+                    || !supported_media_extension("video", extension)
+                {
+                    fail NoteError { message: "Dimensões ou identificador de vídeo inválidos." }
+                }
+            }
+        }
+    }
+}
+
+priv fn validate_binding(binding: CanvasArrowBinding, owner_id: str, owner_type: CanvasElementType) -> () fails { NoteError } {
+    if !valid_canonical_uuid(binding.element_id)
+        || binding.element_id == owner_id
+        || binding.anchor.len() != 2
+        || !in_range(binding.anchor[0], 0.0, 1.0)
+        || !in_range(binding.anchor[1], 0.0, 1.0)
+    {
+        fail NoteError { message: "Ligação de seta de canvas inválida." }
+    }
+    if owner_type != CanvasElementType.Arrow {
+        fail NoteError { message: "Ligação de seta em elemento inválido." }
+    }
+}
+
+priv fn validate_canvas_element(element: CanvasElement) -> () fails { NoteError } {
+    if !in_range(element.x, -MAX_COORDINATE, MAX_COORDINATE)
+        || !in_range(element.y, -MAX_COORDINATE, MAX_COORDINATE)
+        || !in_range(element.width, -MAX_COORDINATE, MAX_COORDINATE)
+        || !in_range(element.height, -MAX_COORDINATE, MAX_COORDINATE)
+        || !in_range(element.rotation, -MAX_ROTATION, MAX_ROTATION)
+        || !valid_canvas_text(element.stroke, 32)
+        || !valid_canvas_text(element.fill, 32)
+        || !in_range(element.stroke_width, 1.0, 32.0)
+        || !in_range(element.roughness, 0.0, 4.0)
+        || element.opacity > 100
+        || element.seed == 0
+        || element.seed > MAX_SEED
+    {
+        fail NoteError { message: "Elemento de canvas inválido." }
+    }
+    if element.points is .Some(points) {
+        if points.len() > MAX_CANVAS_POINTS {
+            fail NoteError { message: "Traço de canvas inválido." }
+        }
+        for point in points {
+            if point.len() != 2
+                || !in_range(point[0], -MAX_COORDINATE, MAX_COORDINATE)
+                || !in_range(point[1], -MAX_COORDINATE, MAX_COORDINATE)
+            {
+                fail NoteError { message: "Traço de canvas inválido." }
+            }
+        }
+    }
+    if element.pressures is .Some(pressures) {
+        if pressures.len() > MAX_CANVAS_POINTS {
+            fail NoteError { message: "Pressão de canvas inválida." }
+        }
+        for value in pressures {
+            if !in_range(value, 0.0, 1.0) {
+                fail NoteError { message: "Pressão de canvas inválida." }
+            }
+        }
+    }
+    if element.text is .Some(text) && char_count(text) > 4000 {
+        fail NoteError { message: "Texto de canvas inválido." }
+    }
+    if element.font_size is .Some(font_size) && !in_range(font_size, 8.0, 128.0) {
+        fail NoteError { message: "Tamanho de texto de canvas inválido." }
+    }
+    if element.start_binding is .Some(binding) {
+        validate_binding(binding, element.id, element.element_type)?
+    }
+    if element.end_binding is .Some(binding) {
+        validate_binding(binding, element.id, element.element_type)?
+    }
+    valid_media_id(element.image_id)?
+    valid_media_id(element.audio_id)?
+    valid_media_id(element.video_id)?
+    let has_data_url: bool = valid_has_data_url(element.data_url)?
+    match element.element_type {
+        .Image => {
+            if !(element.width > 0.0 && element.height > 0.0)
+                || (element.image_id is .None && !has_data_url)
+            {
+                fail NoteError { message: "Imagem de canvas inválida." }
+            }
+        }
+        .Audio => {
+            let extension: str = element.extension ?? ""
+            if !(element.width > 0.0 && element.height > 0.0)
+                || (element.audio_id is .None && !has_data_url)
+                || !supported_media_extension("audio", extension)
+                || (element.volume is .Some(volume) && !in_range(volume, 0.0, 1.0))
+            {
+                fail NoteError { message: "Áudio de canvas inválido." }
+            }
+        }
+        .Video => {
+            let extension: str = element.extension ?? ""
+            if !(element.width > 0.0 && element.height > 0.0)
+                || (element.video_id is .None && !has_data_url)
+                || !supported_media_extension("video", extension)
+            {
+                fail NoteError { message: "Vídeo de canvas inválido." }
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn validate_canvas_document(version: u8, background: str, elements: Vec<CanvasElement>) -> () fails { NoteError } {
+    if version != 1 || !valid_canvas_text(background, 32) || elements.len() > MAX_CANVAS_ELEMENTS {
+        fail NoteError { message: "Documento de canvas inválido." }
+    }
+    let ids: Set<str> = Set.new<str>()
+    let by_id: Map<str, CanvasElementType> = Map.new<str, CanvasElementType>()
+    for element in elements {
+        if !valid_canonical_uuid(element.id) || ids.contains(element.id) {
+            fail NoteError { message: "Identificador de elemento de canvas inválido." }
+        }
+        ids.insert(element.id.clone())
+        by_id.insert(element.id.clone(), element.element_type)
+        validate_canvas_element(element)?
+    }
+    for element in elements {
+        if element.start_binding is .Some(binding) {
+            validate_arrow_target(binding.element_id, by_id)?
+        }
+        if element.end_binding is .Some(binding) {
+            validate_arrow_target(binding.element_id, by_id)?
+        }
+    }
+}
+
+priv fn validate_arrow_target(target_id: str, by_id: Map<str, CanvasElementType>) -> () fails { NoteError } {
+    match by_id.lookup(target_id) {
+        .None => fail NoteError { message: "Ligação de seta aponta para elemento inexistente." },
+        .Some(target_type) => match target_type {
+            .Rectangle | .Ellipse | .Diamond | .Text => {}
+            _ => fail NoteError { message: "Ligação de seta aponta para elemento inválido." },
+        },
+    }
+}
+
+pub fn validate_document(document: NoteDocument) -> () fails { NoteError } {
+    match document {
+        .Text { version, page, elements } => validate_text_document(version, page, elements)?,
+        .Canvas { version, background, elements, .. } => validate_canvas_document(version, background, elements)?,
+    }
+}
+
+pub fn document_kind(document: NoteDocument) -> NoteKind {
+    match document {
+        .Text { .. } => NoteKind.Note,
+        .Canvas { .. } => NoteKind.Canvas,
+    }
+}
+
+pub fn document_text(document: NoteDocument) -> str {
+    let parts: Vec<str> = Vec.new()
+    match document {
+        .Text { elements, .. } => {
+            for element in elements {
+                if element is .Text { text, .. } {
+                    parts.push(text.clone())
+                }
+            }
+        }
+        .Canvas { elements, .. } => {
+            for element in elements {
+                if element.element_type == CanvasElementType.Text {
+                    if element.text is .Some(text) {
+                        parts.push(text.clone())
+                    }
+                }
+            }
+        }
+    }
+    std.text.join(parts, "\n")
+}
+
+pub fn audio_ids_in_document(document: NoteDocument) -> Set<str> {
+    let ids: Set<str> = Set.new<str>()
+    match document {
+        .Text { elements, .. } => {
+            for element in elements {
+                if element is .Audio { audio_id, .. } {
+                    if parse_uuid(audio_id) is .Some(parsed) {
+                        ids.insert(parsed.text())
+                    }
+                }
+            }
+        }
+        .Canvas { elements, .. } => {
+            for element in elements {
+                if element.element_type == CanvasElementType.Audio {
+                    if element.audio_id is .Some(id) {
+                        ids.insert(id.clone())
+                    }
+                }
+            }
+        }
+    }
+    ids
+}
+
+pub fn video_ids_in_document(document: NoteDocument) -> Set<str> {
+    let ids: Set<str> = Set.new<str>()
+    match document {
+        .Text { elements, .. } => {
+            for element in elements {
+                if element is .Video { video_id, .. } {
+                    if parse_uuid(video_id) is .Some(parsed) {
+                        ids.insert(parsed.text())
+                    }
+                }
+            }
+        }
+        .Canvas { elements, .. } => {
+            for element in elements {
+                if element.element_type == CanvasElementType.Video {
+                    if element.video_id is .Some(id) {
+                        ids.insert(id.clone())
+                    }
+                }
+            }
+        }
+    }
+    ids
+}
+
+pub fn image_ids_in_document(document: NoteDocument) -> Set<str> {
+    let ids: Set<str> = Set.new<str>()
+    match document {
+        .Text { elements, .. } => {
+            for element in elements {
+                if element is .Image { image_id, .. } {
+                    ids.insert(image_id.clone())
+                }
+            }
+        }
+        .Canvas { elements, .. } => {
+            for element in elements {
+                if element.element_type == CanvasElementType.Image {
+                    if element.image_id is .Some(id) {
+                        ids.insert(id.clone())
+                    }
+                }
+            }
+        }
+    }
+    ids
+}
+
+priv fn canvas_matches_media(element: CanvasElement, media_type: str, media_id: str) -> bool {
+    if media_type == "image" {
+        element.element_type == CanvasElementType.Image && element.image_id == .Some(media_id.clone())
+    } else if media_type == "audio" {
+        element.element_type == CanvasElementType.Audio && element.audio_id == .Some(media_id.clone())
+    } else if media_type == "video" {
+        element.element_type == CanvasElementType.Video && element.video_id == .Some(media_id.clone())
+    } else {
+        false
+    }
+}
+
+/// Returns the document without matching media elements and whether anything was removed.
+pub fn remove_media_reference_from_document(
+    move document: NoteDocument,
+    media_type: str,
+    media_id: str,
+) -> (NoteDocument, bool) {
+    match document {
+        .Text { version, page, elements } => {
+            let before: u64 = elements.len()
+            let out: Vec<NoteElement> = Vec.new()
+            for element in elements {
+                let remove: bool = if media_type == "image" {
+                    element is .Image { image_id, .. } && image_id == media_id
+                } else if media_type == "audio" {
+                    element is .Audio { audio_id, .. } && audio_id == media_id
+                } else if media_type == "video" {
+                    element is .Video { video_id, .. } && video_id == media_id
+                } else {
+                    false
+                }
+                if !remove {
+                    out.push(element.clone())
+                }
+            }
+            let changed: bool = out.len() != before
+            (NoteDocument.Text { version, page, elements: out }, changed)
+        }
+        .Canvas { version, background, grid, elements } => {
+            let before: u64 = elements.len()
+            let out: Vec<CanvasElement> = Vec.new()
+            for element in elements {
+                if !canvas_matches_media(element, media_type, media_id) {
+                    out.push(element.clone())
+                }
+            }
+            let changed: bool = out.len() != before
+            (NoteDocument.Canvas { version, background, grid, elements: out }, changed)
+        }
+    }
+}

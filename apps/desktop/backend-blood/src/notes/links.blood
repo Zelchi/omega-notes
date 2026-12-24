@@ -1,0 +1,380 @@
+namespace omega_notes.notes
+
+fn hex_digit(b: u8) -> i64 {
+    if b >= '0' && b <= '9' {
+        (b - '0').to_i64()
+    } else if b >= 'a' && b <= 'f' {
+        (b - 'a').to_i64() + 10
+    } else if b >= 'A' && b <= 'F' {
+        (b - 'A').to_i64() + 10
+    } else {
+        -1
+    }
+}
+
+pub fn uuid_v7_timestamp(id: str) -> Option<u64> {
+    let hex: str = ""
+    for i in 0..id.len() {
+        let b: u8 = id.byte(i)
+        if b != '-' {
+            if b >= 128 {
+                return .None
+            }
+            hex.push_byte(b)
+        }
+    }
+    if hex.len() != 32 || hex.byte(12) != '7' {
+        return .None
+    }
+    let value: u64 = 0
+    for i in 0..12 {
+        let d: i64 = hex_digit(hex.byte(i))
+        if d < 0 {
+            return .None
+        }
+        value = (value << 4) | d.to_u64()
+    }
+    .Some(value)
+}
+
+pub fn compare_note_creation(first: NoteSummary, second: NoteSummary) -> std.Ordering {
+    let a: Option<u64> = uuid_v7_timestamp(first.id)
+    let b: Option<u64> = uuid_v7_timestamp(second.id)
+    match (a, b) {
+        (.Some(at), .Some(bt)) => if at != bt { at.cmp(bt) } else { first.id.cmp(second.id) },
+        (.Some(_), .None) => .Less,
+        (.None, .Some(_)) => .Greater,
+        (.None, .None) => first.id.cmp(second.id),
+    }
+}
+
+pub fn note_title_indexes(notes: Vec<NoteSummary>) -> (Map<str, str>, Map<str, str>) {
+    let by_id: Map<str, str> = Map.new<str, str>()
+    for note in notes {
+        by_id.insert(normalize_name(note.id), note.id.clone())
+    }
+    let stable_notes: Vec<NoteSummary> = notes.clone()
+    stable_notes.sort_by { first, second => compare_note_creation(first.clone(), second.clone()) }
+    let by_title: Map<str, str> = Map.new<str, str>()
+    for note in stable_notes {
+        let key: str = normalize_name(note.title)
+        if !key.is_empty() && !by_title.contains(key) {
+            by_title.insert(key, note.id.clone())
+        }
+    }
+    (by_id, by_title)
+}
+
+priv fn collect_links_in_prose(prose: str, mut targets: Set<str>) {
+    if !prose.contains("[[") {
+        return
+    }
+    let cursor: u64 = 0
+    while cursor < prose.len() {
+        let start: Option<u64> = try { .Some(prose.find_from("[[", cursor)?) } catch { NotFound { .. } => .None }
+        if start is .None {
+            break
+        }
+        let body_start: u64 = (start ?? 0) + 2
+        let end_off: Option<u64> = try { .Some(prose.find_from("]]", body_start)?) } catch { NotFound { .. } => .None }
+        if end_off is .None {
+            break
+        }
+        let end: u64 = end_off ?? 0
+        let body: str = prose[body_start..end].clone()
+        if !body.contains("]") && !body.contains("\r") && !body.contains("\n") {
+            let target: str = body.split("|").get_cloned(0) ?? ""
+            let trimmed: str = target.trim()
+            if !trimmed.is_empty() {
+                targets.insert(trimmed.clone())
+            }
+        }
+        cursor = end + 2
+    }
+}
+
+priv fn count_ticks(s: str, at: u64) -> u64 {
+    let n: u64 = 0
+    while at + n < s.len() && s.byte(at + n) == '`' {
+        n += 1
+    }
+    n
+}
+
+/// Visits text outside fenced code blocks and inline code spans, collecting `[[...]]` targets.
+pub fn note_reference_targets(document: NoteDocument) -> Set<str> {
+    let targets: Set<str> = Set.new<str>()
+    match document {
+        .Text { elements, .. } => {
+            for element in elements {
+                if element is .Text { text, .. } {
+                    collect_reference_targets_from_text(text.clone(), mut targets)
+                }
+            }
+        }
+        .Canvas { elements, .. } => {
+            for element in elements {
+                if element.element_type == CanvasElementType.Text {
+                    if element.text is .Some(text) {
+                        collect_reference_targets_from_text(text.clone(), mut targets)
+                    }
+                }
+            }
+        }
+    }
+    targets
+}
+
+priv fn collect_reference_targets_from_text(text: str, mut targets: Set<str>) {
+    let fence_length: u64 = 0
+    let pos: u64 = 0
+    while pos < text.len() {
+        let nl: Option<u64> = try { .Some(text.find_from("\n", pos)?) } catch { NotFound { .. } => .None }
+        let next: u64 = if nl is .Some(n) { n + 1 } else { text.len() }
+        let line: str = text[pos..next].clone()
+        let trimmed_start: u64 = 0
+        while trimmed_start < line.len() && (line.byte(trimmed_start) == ' ' || line.byte(trimmed_start) == '\t') {
+            trimmed_start += 1
+        }
+        let ticks: u64 = count_ticks(line, trimmed_start)
+        let rest_after_ticks: str = if ticks < line.len() { line[ticks..].clone() } else { "" }
+        let fence: bool = ticks >= 3 && !rest_after_ticks.contains("`")
+        if fence_length > 0 {
+            if fence && ticks >= fence_length && rest_after_ticks.trim().is_empty() {
+                fence_length = 0
+            }
+            pos = next
+            continue
+        }
+        if fence {
+            fence_length = ticks
+            pos = next
+            continue
+        }
+        let cursor: u64 = 0
+        while cursor < line.len() {
+            let start: Option<u64> = try { .Some(line.find_from("`", cursor)?) } catch { NotFound { .. } => .None }
+            if start is .None {
+                collect_links_in_prose(line[cursor..], mut targets)
+                break
+            }
+            let start_at: u64 = start ?? 0
+            collect_links_in_prose(line[cursor..start_at], mut targets)
+            let length: u64 = count_ticks(line, start_at)
+            let search: u64 = start_at + length
+            let end: Option<u64> = .None
+            let scan: u64 = search
+            while scan <= line.len() {
+                let close_opt: Option<u64> = try { .Some(line.find_from("`", scan)?) } catch { NotFound { .. } => .None }
+                if close_opt is .None {
+                    break
+                }
+                let close_at: u64 = close_opt ?? 0
+                let closing_length: u64 = count_ticks(line, close_at)
+                if closing_length == length {
+                    end = .Some(close_at + closing_length)
+                    break
+                }
+                scan = close_at + closing_length
+            }
+            if end is .Some(end_at) {
+                cursor = end_at
+            } else {
+                collect_links_in_prose(line[start_at..], mut targets)
+                cursor = line.len()
+                break
+            }
+        }
+        pos = next
+    }
+}
+
+priv fn rewrite_prose_links(
+    content: str,
+    previous_title: str,
+    next_title: str,
+    renamed_id: str,
+    notes_by_id: Map<str, str>,
+    notes_by_title: Map<str, str>,
+) -> str {
+    let previous_key: str = normalize_name(previous_title)
+    let rewritten: str = ""
+    let cursor: u64 = 0
+    while cursor < content.len() {
+        let start_opt: Option<u64> = try { .Some(content.find_from("[[", cursor)?) } catch { NotFound { .. } => .None }
+        if start_opt is .None {
+            rewritten.push(content[cursor..].clone())
+            break
+        }
+        let start: u64 = start_opt ?? 0
+        rewritten.push(content[cursor..start].clone())
+        let target_start: u64 = start + 2
+        let end_opt: Option<u64> = try { .Some(content.find_from("]]", target_start)?) } catch { NotFound { .. } => .None }
+        if end_opt is .None {
+            rewritten.push(content[start..].clone())
+            break
+        }
+        let end: u64 = end_opt ?? 0
+        let body: str = content[target_start..end].clone()
+        let separator: u64 = try { content.find_from("|", target_start)? - target_start } catch { NotFound { .. } => body.len() }
+        let sep_clamped: u64 = if separator > body.len() { body.len() } else { separator }
+        let target: str = body[0..sep_clamped].trim()
+        let target_key: str = normalize_name(target)
+        let explicit_id: bool = notes_by_id.contains(target_key)
+        let resolved: Option<str> = if notes_by_id.lookup(target_key) is .Some(id) {
+            .Some(id)
+        } else {
+            notes_by_title.lookup(target_key)
+        }
+        if target_key == previous_key
+            && !explicit_id
+            && resolved is .Some(id) && id == renamed_id
+        {
+            rewritten.push("[[")
+            rewritten.push(next_title)
+            rewritten.push(body[sep_clamped..].clone())
+            rewritten.push("]]")
+        } else {
+            rewritten.push(content[start..end + 2].clone())
+        }
+        cursor = end + 2
+    }
+    rewritten
+}
+
+priv fn rewrite_text_outside_code(
+    content: str,
+    previous_title: str,
+    next_title: str,
+    renamed_id: str,
+    notes_by_id: Map<str, str>,
+    notes_by_title: Map<str, str>,
+) -> str {
+    let rewritten: str = ""
+    let fence_length: u64 = 0
+    let pos: u64 = 0
+    while pos < content.len() {
+        let nl: Option<u64> = try { .Some(content.find_from("\n", pos)?) } catch { NotFound { .. } => .None }
+        let next: u64 = if nl is .Some(n) { n + 1 } else { content.len() }
+        let line: str = content[pos..next].clone()
+        let trimmed_start: u64 = 0
+        while trimmed_start < line.len() && (line.byte(trimmed_start) == ' ' || line.byte(trimmed_start) == '\t') {
+            trimmed_start += 1
+        }
+        let ticks: u64 = count_ticks(line, trimmed_start)
+        let rest_after_ticks: str = if ticks < line.len() { line[ticks..].clone() } else { "" }
+        let fence: bool = ticks >= 3 && !rest_after_ticks.contains("`")
+        if fence_length > 0 {
+            if fence && ticks >= fence_length && rest_after_ticks.trim().is_empty() {
+                fence_length = 0
+            }
+            rewritten.push(line.clone())
+            pos = next
+            continue
+        }
+        if fence {
+            fence_length = ticks
+            rewritten.push(line.clone())
+            pos = next
+            continue
+        }
+        let cursor: u64 = 0
+        while cursor < line.len() {
+            let start_opt: Option<u64> = try { .Some(line.find_from("`", cursor)?) } catch { NotFound { .. } => .None }
+            if start_opt is .None {
+                rewritten.push(rewrite_prose_links(line[cursor..], previous_title, next_title, renamed_id, notes_by_id, notes_by_title))
+                cursor = line.len()
+                break
+            }
+            let start_at: u64 = start_opt ?? 0
+            rewritten.push(rewrite_prose_links(line[cursor..start_at], previous_title, next_title, renamed_id, notes_by_id, notes_by_title))
+            let length: u64 = count_ticks(line, start_at)
+            let scan: u64 = start_at + length
+            let end: Option<u64> = .None
+            while scan <= line.len() {
+                let close_opt: Option<u64> = try { .Some(line.find_from("`", scan)?) } catch { NotFound { .. } => .None }
+                if close_opt is .None {
+                    break
+                }
+                let close_at: u64 = close_opt ?? 0
+                let closing_length: u64 = count_ticks(line, close_at)
+                if closing_length == length {
+                    end = .Some(close_at + closing_length)
+                    break
+                }
+                scan = close_at + closing_length
+            }
+            if end is .Some(end_at) {
+                rewritten.push(line[start_at..end_at].clone())
+                cursor = end_at
+            } else {
+                rewritten.push(rewrite_prose_links(line[start_at..], previous_title, next_title, renamed_id, notes_by_id, notes_by_title))
+                cursor = line.len()
+                break
+            }
+        }
+        pos = next
+    }
+    rewritten
+}
+
+pub fn rename_resolved_note_links(
+    move document: NoteDocument,
+    previous_title: str,
+    next_title: str,
+    renamed_id: str,
+    notes_by_id: Map<str, str>,
+    notes_by_title: Map<str, str>,
+) -> (NoteDocument, bool) {
+    let previous_key: str = normalize_name(previous_title)
+    let matches: bool = match notes_by_title.lookup(previous_key) {
+        .Some(id) => id == renamed_id,
+        .None => false,
+    }
+    if !matches {
+        return (document, false)
+    }
+    let changed: bool = false
+    let updated: NoteDocument = match document {
+        .Text { version, page, elements } => {
+            let out: Vec<NoteElement> = Vec.new()
+            for element in elements {
+                if element is .Text { id, x, y, width, height, text, alignment, paragraph_alignments } {
+                    let rewritten: str = rewrite_text_outside_code(text.clone(), previous_title, next_title, renamed_id, notes_by_id, notes_by_title)
+                    if rewritten != text {
+                        changed = true
+                    }
+                    out.push(NoteElement.Text {
+                        id: id.clone(),
+                        x,
+                        y,
+                        width,
+                        height,
+                        text: rewritten,
+                        alignment,
+                        paragraph_alignments: paragraph_alignments.clone(),
+                    })
+                } else {
+                    out.push(element.clone())
+                }
+            }
+            NoteDocument.Text { version, page: page.clone(), elements: out }
+        }
+        .Canvas { version, background, grid, elements } => {
+            let out: Vec<CanvasElement> = Vec.new()
+            for element in elements {
+                if element.element_type == CanvasElementType.Text && element.text is .Some(text) {
+                    let rewritten: str = rewrite_text_outside_code(text.clone(), previous_title, next_title, renamed_id, notes_by_id, notes_by_title)
+                    if rewritten != text {
+                        changed = true
+                    }
+                    out.push(CanvasElement { text: .Some(rewritten), ..element.clone() })
+                } else {
+                    out.push(element.clone())
+                }
+            }
+            NoteDocument.Canvas { version, background, grid, elements: out }
+        }
+    }
+    (updated, changed)
+}

@@ -1,0 +1,40 @@
+namespace omega_notes.notes
+
+priv const NOTE_TITLE_MAX_LENGTH: u64 = 64
+
+pub fn validate_note_id(note_id: str) -> () fails { NoteError } {
+    if note_id.is_empty() {
+        fail NoteError { message: "Identificador de nota inválido." }
+    }
+    for i in 0..note_id.len() {
+        let b: u8 = note_id.byte(i)
+        let ok: bool = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+            || (b >= '0' && b <= '9') || b == '-' || b == '_'
+        if !ok {
+            fail NoteError { message: "Identificador de nota inválido." }
+        }
+    }
+}
+
+pub fn validate_note_title(title: str) -> () fails { NoteError } {
+    if title.trim().is_empty() {
+        fail NoteError { message: "EMPTY_TITLE" }
+    }
+}
+
+pub fn validate_note_title_length(title: str) -> () fails { NoteError } {
+    let trimmed: str = title.trim()
+    // Count UTF-16 code units, matching Rust's `encode_utf16().count()`.
+    let units: u64 = 0
+    for i in 0..trimmed.len() {
+        let b: u8 = trimmed.byte(i)
+        if b < 0x80 || (b >= 0xC0 && b < 0xF0) {
+            units += 1
+        } else if b >= 0xF0 {
+            units += 2
+        }
+    }
+    if units > NOTE_TITLE_MAX_LENGTH {
+        fail NoteError { message: "TITLE_TOO_LONG" }
+    }
+}

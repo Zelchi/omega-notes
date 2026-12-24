@@ -1,0 +1,152 @@
+namespace omega_notes.notes
+
+priv fn canvas_json() -> str {
+    r##"{
+        "format": "omega-canvas",
+        "version": 1,
+        "background": "#18181a",
+        "grid": true,
+        "elements": [
+            {
+                "id": "00000000-0000-4000-8000-000000000001",
+                "type": "text",
+                "x": 10.0,
+                "y": 20.0,
+                "text": "Canvas text",
+                "fontSize": 22.0
+            },
+            {
+                "id": "00000000-0000-4000-8000-000000000002",
+                "type": "image",
+                "x": 0.0,
+                "y": 0.0,
+                "width": 120.0,
+                "height": 80.0,
+                "imageId": "00000000-0000-4000-8000-000000000010"
+            },
+            {
+                "id": "00000000-0000-4000-8000-000000000003",
+                "type": "audio",
+                "x": 0.0,
+                "y": 0.0,
+                "width": 340.0,
+                "height": 54.0,
+                "audioId": "00000000-0000-4000-8000-000000000011",
+                "extension": "mp3",
+                "volume": 0.5
+            },
+            {
+                "id": "00000000-0000-4000-8000-000000000004",
+                "type": "video",
+                "x": 0.0,
+                "y": 0.0,
+                "width": 360.0,
+                "height": 203.0,
+                "videoId": "00000000-0000-4000-8000-000000000012",
+                "extension": "mp4"
+            }
+        ]
+    }"##
+}
+
+test "canvas document validates and extracts text and media ids" {
+    let document: NoteDocument = std.json.decode<NoteDocument>(canvas_json())?
+    validate_document(document)?
+    assert document_kind(document) == .Canvas
+    assert document_text(document) == "Canvas text"
+    let images: Set<str> = image_ids_in_document(document)
+    assert images.len() == 1 && images.contains("00000000-0000-4000-8000-000000000010")
+    let audio: Set<str> = audio_ids_in_document(document)
+    assert audio.len() == 1 && audio.contains("00000000-0000-4000-8000-000000000011")
+    let video: Set<str> = video_ids_in_document(document)
+    assert video.len() == 1 && video.contains("00000000-0000-4000-8000-000000000012")
+    let encoded: str = std.json.encode<NoteDocument>(document)
+    assert encoded.contains("\"format\":\"omega-canvas\"")
+}
+
+test "empty text and canvas documents keep formats" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live } {
+        let text = empty_document()?
+        assert std.json.encode<NoteDocument>(text).contains("\"format\":\"omega-document\"")
+        let canvas: NoteDocument = empty_canvas_document()
+        assert std.json.encode<NoteDocument>(canvas).contains("\"format\":\"omega-canvas\"")
+    }
+}
+
+test "canvas removes media references and rejects invalid elements" {
+    let document: NoteDocument = std.json.decode<NoteDocument>(canvas_json())?
+    let (removed, changed) = remove_media_reference_from_document(document, "image", "00000000-0000-4000-8000-000000000010")
+    assert changed
+    validate_document(removed)?
+    assert image_ids_in_document(removed).len() == 0
+    let (again, changed_again) = remove_media_reference_from_document(removed, "audio", "00000000-0000-4000-8000-000000000099")
+    assert !changed_again
+    validate_document(again)?
+
+    let invalid_json: str = canvas_json().replace("00000000-0000-4000-8000-000000000001", "not-a-uuid")
+    let invalid: NoteDocument = std.json.decode<NoteDocument>(invalid_json)?
+    let rejected: bool = try { validate_document(invalid)?; false } catch { NoteError { .. } => true }
+    assert rejected
+}
+
+test "canvas element defaults omit false flags and preserve true flags" {
+    let raw: str = r##"{
+        "format": "omega-canvas",
+        "version": 1,
+        "elements": [{
+            "id": "00000000-0000-4000-8000-000000000001",
+            "type": "text",
+            "x": 10.0,
+            "y": 20.0,
+            "text": "Canvas text",
+            "fontSize": 22.0
+        }]
+    }"##
+    let document: NoteDocument = std.json.decode<NoteDocument>(raw)?
+    validate_document(document)?
+    let encoded: str = std.json.encode<NoteDocument>(document)
+    assert !encoded.contains("bold")
+    assert !encoded.contains("textBox")
+
+    let flagged: str = raw.replace("\"fontSize\": 22.0", "\"fontSize\": 22.0, \"bold\": true, \"textBox\": true")
+    let flagged_doc: NoteDocument = std.json.decode<NoteDocument>(flagged)?
+    validate_document(flagged_doc)?
+    let flagged_encoded: str = std.json.encode<NoteDocument>(flagged_doc)
+    assert flagged_encoded.contains("\"bold\":true")
+    assert flagged_encoded.contains("\"textBox\":true")
+}
+
+test "text document default and validation" {
+    let note_json: str = r##"{
+        "format": "omega-page",
+        "version": 2,
+        "id": "00000000-0000-4000-8000-000000000001",
+        "title": "Hello",
+        "kind": "note",
+        "document": {
+            "format": "omega-document",
+            "version": 1,
+            "page": { "width": 794.0, "height": 1123.0 },
+            "elements": [{
+                "type": "text",
+                "id": "00000000-0000-4000-8000-000000000002",
+                "x": 32.0,
+                "y": 32.0,
+                "width": 728.0,
+                "height": 44.0,
+                "text": "Body",
+                "alignment": "left"
+            }]
+        }
+    }"##
+    let file: OmegaNoteFile = std.json.decode<OmegaNoteFile>(note_json)?
+    assert file.format == "omega-page" && file.version == 2
+    assert file.id == "00000000-0000-4000-8000-000000000001"
+    assert file.kind == .Some(.Note)
+    validate_document(file.document)?
+    assert document_kind(file.document) == .Note
+    assert document_text(file.document) == "Body"
+    // Decoded `kind: note` stays present; new note files are written with `kind` omitted.
+    let encoded: str = std.json.encode<OmegaNoteFile>(file)
+    assert encoded.contains("\"kind\":\"note\"")
+}

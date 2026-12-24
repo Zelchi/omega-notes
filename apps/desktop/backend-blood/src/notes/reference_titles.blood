@@ -1,0 +1,129 @@
+namespace omega_notes.notes
+
+priv const REFERENCE_TITLES_FILE: str = ".reference-titles.json"
+priv const MAX_REFERENCE_TITLES_BYTES: u64 = 16 * 1024 * 1024
+
+priv fn reference_titles_path(directory: str) -> str {
+    std.path.join(directory, REFERENCE_TITLES_FILE)
+}
+
+fn read_reference_titles(directory: str) -> Map<str, str> needs { std.sys.Fs } fails { NoteError } {
+    let path: str = reference_titles_path(directory)
+    if !file_exists(path) {
+        return Map.new<str, str>()
+    }
+    let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound {
+                return Map.new<str, str>()
+            }
+            fail NoteError { message: "Não foi possível ler os títulos das referências apagadas." }
+        }
+    }
+    let stat: std.sys.Stat = st ?? std.sys.Stat { kind: .File, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 }
+    if !(stat.kind is .File) || stat.len > MAX_REFERENCE_TITLES_BYTES {
+        fail NoteError { message: "Não foi possível ler os títulos das referências apagadas." }
+    }
+    let text: str = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail NoteError { message: "Não foi possível ler os títulos das referências apagadas." },
+        std.Malformed { .. } => fail NoteError { message: "Não foi possível ler os títulos das referências apagadas." },
+    }
+    let titles: Map<str, str> = try { std.json.decode<Map<str, str>>(text)? } catch {
+        std.json.Bad { .. } => fail NoteError { message: "Títulos de referências inválidos." },
+    }
+    for id in titles.keys_view() {
+        validate_note_id(id.clone())?
+        let title: str = titles.get_cloned(id.clone()) ?? ""
+        if title.trim().is_empty() {
+            fail NoteError { message: "Título de referência vazio." }
+        }
+    }
+    titles
+}
+
+priv fn write_reference_titles(directory: str, titles: Map<str, str>) -> () needs { std.sys.Fs } fails { NoteError } {
+    let bytes_text: str = std.json.encode<Map<str, str>>(titles)
+    if bytes_text.len() > MAX_REFERENCE_TITLES_BYTES {
+        fail NoteError { message: "Limite de títulos de referências atingido." }
+    }
+    atomic_write(reference_titles_path(directory), std.bytes.of_str(bytes_text))?
+}
+
+pub fn remember_reference_title(directory: str, id: str, title: str) -> () needs { std.sys.Fs } fails { NoteError } {
+    validate_note_id(id)?
+    validate_note_title(title)?
+    let titles: Map<str, str> = read_reference_titles(directory)?
+    if titles.lookup(id.clone()) is .Some(current) && current == title {
+        return
+    }
+    titles.insert(id.clone(), title.clone())
+    write_reference_titles(directory, titles)?
+}
+
+pub fn load_reference_titles(directory: str) -> (Map<str, str>, Vec<NoteLoadIssue>) needs { std.sys.Fs } {
+    try {
+        let titles: Map<str, str> = read_reference_titles(directory)?
+        let issues: Vec<NoteLoadIssue> = Vec.new()
+        let archive: str = deleted_notes_directory(directory)
+        if !file_exists(archive) {
+            return (titles, issues)
+        }
+        let st: std.sys.Stat = std.sys.Fs.lstat(archive)?
+        if !(st.kind is .Dir) {
+            return (Map.new<str, str>(), [NoteLoadIssue {
+                file_name: REFERENCE_TITLES_FILE,
+                message: "Diretório de notas apagadas inválido.",
+                recovery_path: .None,
+                recovered: false,
+            }])
+        }
+        let (paths, errors) = note_paths(archive)?
+        for error in errors {
+            issues.push(NoteLoadIssue { file_name: REFERENCE_TITLES_FILE, message: error.clone(), recovery_path: .None, recovered: false })
+        }
+        let changed: bool = false
+        for path in paths {
+            if note_file_extension(path) != .Some("omega") {
+                continue
+            }
+            let id: str = note_file_stem(path) ?? ""
+            if id.is_empty() || titles.contains(id) {
+                continue
+            }
+            let loaded: bool = try {
+                if lstat_is_symlink(path) {
+                    fail NoteError { message: "Referência de nota apagada aponta para um link simbólico." }
+                }
+                let note: StudyNote = note_from_path(path)?
+                validate_note_id(note.id)?
+                validate_note_title(note.title)?
+                titles.insert(note.id.clone(), note.title.clone())
+                changed = true
+                true
+            } catch {
+                NoteError { message } => {
+                    issues.push(NoteLoadIssue { file_name: REFERENCE_TITLES_FILE, message, recovery_path: .None, recovered: false })
+                    false
+                }
+            }
+            let _ = loaded
+        }
+        if changed {
+            write_reference_titles(directory, titles)?
+        }
+        (titles, issues)
+    } catch {
+        NoteError { message } => (Map.new<str, str>(), [NoteLoadIssue {
+            file_name: REFERENCE_TITLES_FILE,
+            message,
+            recovery_path: .None,
+            recovered: false,
+        }]),
+        std.sys.IoError { .. } => (Map.new<str, str>(), [NoteLoadIssue {
+            file_name: REFERENCE_TITLES_FILE,
+            message: "Não foi possível ler os títulos das referências apagadas.",
+            recovery_path: .None,
+            recovered: false,
+        }]),
+    }
+}

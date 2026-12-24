@@ -1,0 +1,81 @@
+namespace omega_notes.notes
+
+pub fn deleted_notes_directory(directory: str) -> str {
+    std.path.join(directory, ".undo")
+}
+
+pub fn archive_deleted_note(directory: str, note_id: str) -> () needs { std.sys.Fs } fails { NoteError } {
+    validate_note_id(note_id)?
+    let archive: str = deleted_notes_directory(directory)
+    try { std.sys.Fs.make_dir_all(archive)? } catch {
+        std.sys.IoError { .. } => fail NoteError { message: "Não foi possível preservar a nota para desfazer." },
+    }
+    atomic_copy(note_path(directory, note_id), note_path(archive, note_id))?
+}
+
+priv struct DeletedEntry {
+    deleted_at: i64
+    note: StudyNote
+}
+
+pub fn deleted_notes(directory: str) -> Vec<StudyNote> needs { std.sys.Fs } fails { NoteError } {
+    let archive: str = deleted_notes_directory(directory)
+    if !file_exists(archive) {
+        return []
+    }
+    let (paths, errors) = note_paths(archive)?
+    if !errors.is_empty() {
+        let joined: str = std.text.join(errors, " ")
+        fail NoteError { message: joined }
+    }
+    let entries: Vec<DeletedEntry> = Vec.new()
+    for path in paths {
+        if note_file_extension(path) != .Some("omega") {
+            continue
+        }
+        let note: StudyNote = note_from_path(path)?
+        validate_note_id(note.id)?
+        let deleted_at: i64 = try {
+            std.sys.Fs.stat(path)?.modified.ns
+        } catch {
+            std.sys.IoError { .. } => fail NoteError { message: "Não foi possível ler a data de exclusão." },
+        }
+        entries.push(DeletedEntry { deleted_at, note })
+    }
+    entries.sort_by { a, b =>
+        if a.deleted_at != b.deleted_at {
+            b.deleted_at.cmp(a.deleted_at)
+        } else {
+            b.note.id.cmp(a.note.id)
+        }
+    }
+    let notes: Vec<StudyNote> = Vec.new()
+    for entry in entries {
+        notes.push(entry.note.clone())
+    }
+    notes
+}
+
+pub fn prune_deleted_notes(directory: str) -> Vec<NoteDocument> needs { std.sys.Fs } fails { NoteError } {
+    let removed: Vec<NoteDocument> = Vec.new()
+    let notes: Vec<StudyNote> = deleted_notes(directory)?
+    for i in 100..notes.len() {
+        let note: StudyNote = notes[i].clone()
+        let path: str = note_path(deleted_notes_directory(directory), note.id)
+        try { std.sys.Fs.remove(path)? } catch {
+            std.sys.IoError { .. } => fail NoteError { message: "Não foi possível limitar o histórico de exclusões." },
+        }
+        removed.push(note.document.clone())
+    }
+    removed
+}
+
+pub fn remove_deleted_note(directory: str, note_id: str) -> () needs { std.sys.Fs } fails { NoteError } {
+    validate_note_id(note_id)?
+    let path: str = note_path(deleted_notes_directory(directory), note_id)
+    if file_exists(path) {
+        try { std.sys.Fs.remove(path)? } catch {
+            std.sys.IoError { .. } => fail NoteError { message: "Não foi possível remover a cópia de desfazer." },
+        }
+    }
+}

@@ -1,0 +1,246 @@
+namespace omega_notes.notes
+
+/// Note kinds stored in a vault's `notes/<id>.omega` files.
+@derive(std.Json, Copy, std.Eq, std.Show)
+@std.Json(rename_all: "lowercase")
+pub enum NoteKind {
+    Note,
+    Canvas,
+}
+
+@derive(std.Json, Copy, std.Eq, std.Show)
+@std.Json(rename_all: "lowercase")
+pub enum TextAlignment {
+    Left,
+    Center,
+    Justify,
+    Right,
+}
+
+@derive(std.Json, Copy, std.Eq, std.Show)
+@std.Json(rename_all: "lowercase")
+pub enum CanvasElementType {
+    Freedraw,
+    Rectangle,
+    Ellipse,
+    Diamond,
+    Line,
+    Arrow,
+    Text,
+    Image,
+    Audio,
+    Video,
+}
+
+@derive(std.Json, Copy, std.Eq, std.Show)
+@std.Json(rename_all: "lowercase")
+pub enum CanvasStrokeStyle {
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+@derive(std.Json, Copy, std.Eq, std.Show)
+@std.Json(rename_all: "kebab-case")
+pub enum CanvasFillStyle {
+    Hachure,
+    Solid,
+    CrossHatch,
+    Dots,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct PageSize {
+    pub width: f64
+    pub height: f64
+}
+
+@derive(std.Json)
+@std.Json(tag: "type", rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum NoteElement {
+    Text {
+        id: str,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        text: str,
+        alignment: TextAlignment,
+        @std.Json(omit_empty: true) paragraph_alignments: Vec<TextAlignment> = [],
+    },
+    Image {
+        id: str,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        image_id: str,
+    },
+    Audio {
+        id: str,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        audio_id: str,
+        extension: str,
+        volume: f64,
+    },
+    Video {
+        id: str,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        video_id: str,
+        extension: str,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "format")
+pub enum NoteDocument {
+    @std.Json(rename: "omega-document")
+    Text {
+        version: u8 = 1,
+        page: PageSize,
+        elements: Vec<NoteElement>,
+    },
+    @std.Json(rename: "omega-canvas")
+    Canvas {
+        version: u8 = 1,
+        background: str = "#18181a",
+        grid: bool = true,
+        elements: Vec<CanvasElement> = [],
+    },
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct CanvasArrowBinding {
+    pub element_id: str
+    /// Two-element `[x, y]` array, validated by `validate_canvas_document`.
+    pub anchor: Vec<f64>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct CanvasElement {
+    pub id: str
+    @std.Json(rename: "type") pub element_type: CanvasElementType
+    pub x: f64
+    pub y: f64
+    pub width: f64 = 0.0
+    pub height: f64 = 0.0
+    pub rotation: f64 = 0.0
+    pub stroke: str = "#f0f0f1"
+    pub fill: str = "transparent"
+    pub stroke_width: f64 = 2.0
+    pub stroke_style: CanvasStrokeStyle = .Solid
+    pub fill_style: CanvasFillStyle = .Hachure
+    pub roughness: f64 = 1.4
+    pub opacity: u8 = 100
+    pub seed: u32 = 1
+    @std.Json(omit_empty: true) pub points: Option<Vec<Vec<f64>>> = .None
+    @std.Json(omit_empty: true) pub pressures: Option<Vec<f64>> = .None
+    @std.Json(omit_empty: true) pub text: Option<str> = .None
+    @std.Json(omit_empty: true) pub font_size: Option<f64> = .None
+    @std.Json(omit_empty: true) pub bold: Option<bool> = .None
+    @std.Json(omit_empty: true) pub italic: Option<bool> = .None
+    @std.Json(omit_empty: true) pub underline: Option<bool> = .None
+    @std.Json(omit_empty: true) pub strike: Option<bool> = .None
+    @std.Json(omit_empty: true) pub text_box: Option<bool> = .None
+    @std.Json(omit_empty: true) pub image_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub audio_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub video_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub extension: Option<str> = .None
+    @std.Json(omit_empty: true) pub volume: Option<f64> = .None
+    @std.Json(omit_empty: true) pub data_url: Option<str> = .None
+    @std.Json(omit_empty: true) pub locked: Option<bool> = .None
+    @std.Json(omit_empty: true) pub start_binding: Option<CanvasArrowBinding> = .None
+    @std.Json(omit_empty: true) pub end_binding: Option<CanvasArrowBinding> = .None
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct OmegaNoteFile {
+    pub format: str
+    pub version: u8
+    pub id: str
+    pub title: str
+    @std.Json(omit_empty: true) pub kind: Option<NoteKind> = .None
+    pub document: NoteDocument
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct StudyNote {
+    pub id: str
+    pub title: str
+    pub document: NoteDocument
+    pub updated_at: u64
+}
+
+@derive(std.Json)
+@std.Json(tag: "type", rename_all: "lowercase", rename_all_fields: "camelCase")
+pub enum NoteMediaSource {
+    Image { image_id: str },
+    Audio { audio_id: str, extension: str },
+    Video { video_id: str, extension: str },
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct NoteMediaCatalogItem {
+    pub note_id: str
+    pub note_title: str
+    pub element_id: str
+    pub source: NoteMediaSource
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct NoteLoadIssue {
+    pub file_name: str
+    pub message: str
+    pub recovery_path: Option<str> = .None
+    pub recovered: bool = false
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct NoteSummary {
+    pub id: str
+    pub title: str
+    pub updated_at: u64
+    pub links: Vec<str>
+    pub has_content: bool
+    pub has_text: bool
+    pub study_content_characters: u64
+    pub study_content_words: u64
+    pub study_content_lines: u64
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct NoteLibrary {
+    pub notes: Vec<StudyNote>
+    pub issues: Vec<NoteLoadIssue>
+    pub reference_titles: Map<str, str>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct NoteSaveResult {
+    pub note: StudyNote
+    pub cleanup_issues: Vec<NoteLoadIssue>
+}
+
+pub struct NoteContentStats {
+    pub note_count: u64
+    pub image_count: u64
+    pub audio_count: u64
+    pub video_count: u64
+    pub character_count: u64
+}
