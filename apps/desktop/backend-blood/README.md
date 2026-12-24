@@ -185,6 +185,13 @@ sugestões de micro-otimização (`needless_clone` etc.) e não bloqueiam o lint
   portado com rollback/recover/commit.
 - Observer incremental de mudanças externas portado (snapshot por observer, TTL,
   diff pendente por token, acknowledge e `notes_changes` incremental).
+- `scripts/radio_registry_smoke.py`: registra 80 estações em memória (sem
+  `.media-remote.json`), valida rejeição HTTPS e faz milhares de streams com
+  Range em ~2s.
+- `fetch_url_title` segue redirects manualmente (máx. 5), revalidando cada
+  destino com `safe_redirect_target`/`is_safe_target_url` (bloqueia localhost,
+  IPs privados, credenciais e esquemas não HTTP/HTTPS); coberto por testes em
+  `core_tests.blood`.
 - `scripts/stress_smoke.py`: mede CPU idle (0 ticks/1.2s), verifica streaming de
   mídia >200 MiB sem buffer em RAM (RSS estável) e integridade do `Content-Length`.
 - Canais: `stream_note_summaries` emite eventos `{"channel":"<id>","payload":{"event":"item"|"complete","data":...}}` e atualiza snapshot externo quando solicitado; paridade validada no harness.

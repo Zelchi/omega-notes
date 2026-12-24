@@ -61,6 +61,15 @@ pub fn is_safe_target_url(raw: str, https_only: bool) -> bool {
     true
 }
 
+pub fn safe_redirect_target(base: str, location: str) -> Option<str> {
+    let resolved: std.url.Url = try { std.url.resolve(base, location)? } catch { std.Malformed { .. } => return .None }
+    let href: str = resolved.href()
+    if !is_safe_target_url(href.clone(), false) {
+        return .None
+    }
+    .Some(href)
+}
+
 pub fn parse_public_https_url(value: str) -> str fails { omega_notes.app.runtime.RuntimeError } {
     if !is_safe_target_url(value, true) {
         fail werr("MUSIC_URL_INVALID")
@@ -312,30 +321,50 @@ pub fn fetch_url_title(url: str) -> Option<str>
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl }
     fails { omega_notes.app.runtime.RuntimeError }
 {
-    if !is_safe_target_url(url, false) {
+    if !is_safe_target_url(url.clone(), false) {
         fail werr("URL_INVALID")
     }
-    let base: http.ClientRequest = http.ClientRequest.get(url.clone())
-        .with_header("Accept", "text/html,application/xhtml+xml") catch { _ => fail werr("URL_INVALID") }
-    let request: http.ClientRequest = base
-        .with_timeout(http.ClientTimeout { connect_ms: 4_000, headers_ms: 8_000, idle_ms: 8_000, total_ms: 8_000 })
-        .with_max_response_bytes(MAX_HTML_BYTES + 1u64)
-    let response: http.ClientResponse = http.execute_with_redirects(request, http.RedirectConfig { max_redirects: 5u32 }) catch {
-        _ => fail werr("URL_FETCH_FAILED"),
+    let current_url: str = url.clone()
+    let hops: u64 = 0u64
+    let running: bool = true
+    while running {
+        let base: http.ClientRequest = http.ClientRequest.get(current_url.clone())
+            .with_header("Accept", "text/html,application/xhtml+xml") catch { _ => fail werr("URL_INVALID") }
+        let request: http.ClientRequest = base
+            .with_timeout(http.ClientTimeout { connect_ms: 4_000, headers_ms: 8_000, idle_ms: 8_000, total_ms: 8_000 })
+            .with_max_response_bytes(MAX_HTML_BYTES + 1u64)
+        let response: http.ClientResponse = http.Client.execute(request) catch {
+            _ => fail werr("URL_FETCH_FAILED"),
+        }
+        let status: u16 = response.status
+        if status == 301u16 || status == 302u16 || status == 303u16 || status == 307u16 || status == 308u16 {
+            if hops >= 5u64 {
+                fail werr("URL_FETCH_FAILED")
+            }
+            let location_opt: Option<str> = response.header("location")
+            let location: str = match location_opt { .Some(value) => value, .None => fail werr("URL_FETCH_FAILED") }
+            match safe_redirect_target(current_url.clone(), location) {
+                .Some(next) => current_url = next,
+                .None => fail werr("URL_INVALID"),
+            }
+            hops += 1u64
+            continue
+        }
+        if !response.is_ok() {
+            fail werr("URL_FETCH_FAILED")
+        }
+        let content_type: str = response.header("content-type") ?? ""
+        let mime: str = content_type.split(";").get_cloned(0) ?? ""
+        let lowered_mime: str = std.text.ascii_lower_str(mime.trim())
+        if lowered_mime != "text/html" && lowered_mime != "application/xhtml+xml" {
+            return .None
+        }
+        let bytes: [u8] = response.bytes()
+        let limit: u64 = if bytes.len() > MAX_HTML_BYTES { MAX_HTML_BYTES } else { bytes.len() }
+        let body: str = std.text.from_utf8_lossy(bytes[0..limit])
+        return extract_title(body)
     }
-    if !response.is_ok() {
-        fail werr("URL_FETCH_FAILED")
-    }
-    let content_type: str = response.header("content-type") ?? ""
-    let mime: str = content_type.split(";").get_cloned(0) ?? ""
-    let lowered_mime: str = std.text.ascii_lower_str(mime.trim())
-    if lowered_mime != "text/html" && lowered_mime != "application/xhtml+xml" {
-        return .None
-    }
-    let bytes: [u8] = response.bytes()
-    let limit: u64 = if bytes.len() > MAX_HTML_BYTES { MAX_HTML_BYTES } else { bytes.len() }
-    let body: str = std.text.from_utf8_lossy(bytes[0..limit])
-    extract_title(body)
+    .None
 }
 
 priv fn send_all_fd(fd: std.os.Fd, data: [u8]) -> bool needs { std.sys.Net } {

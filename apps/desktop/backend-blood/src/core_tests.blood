@@ -229,6 +229,27 @@ test "web title extraction skips raw elements/comments and decodes entities" {
     assert omega_notes.web.is_safe_target_url("https://example.com/", true)
 }
 
+test "ssrf and redirect targets reject localhost, private literals and unsafe schemes" {
+    let base: str = "https://example.com/article"
+    assert omega_notes.web.safe_redirect_target(base.clone(), "/next") == .Some("https://example.com/next")
+    assert omega_notes.web.safe_redirect_target(base.clone(), "https://docs.example.com/a") == .Some("https://docs.example.com/a")
+    assert omega_notes.web.safe_redirect_target(base.clone(), "http://localhost/admin") is .None
+    assert omega_notes.web.safe_redirect_target(base.clone(), "http://foo.localhost/admin") is .None
+    assert omega_notes.web.safe_redirect_target(base.clone(), "http://127.0.0.1/admin") is .None
+    assert omega_notes.web.safe_redirect_target(base.clone(), "http://10.0.0.1/admin") is .None
+    assert omega_notes.web.safe_redirect_target(base.clone(), "http://169.254.169.254/latest") is .None
+    assert omega_notes.web.safe_redirect_target(base.clone(), "http://192.168.1.1/") is .None
+    assert omega_notes.web.safe_redirect_target(base.clone(), "http://100.64.0.1/") is .None
+    assert omega_notes.web.safe_redirect_target(base.clone(), "http://[::1]/") is .None
+    assert omega_notes.web.safe_redirect_target(base.clone(), "file:///etc/passwd") is .None
+    assert omega_notes.web.safe_redirect_target(base, "http://user:pass@example.com/") is .None
+    assert !omega_notes.web.is_safe_target_url("http://172.16.0.1/", false)
+    assert !omega_notes.web.is_safe_target_url("http://198.18.0.1/", false)
+    assert !omega_notes.web.is_safe_target_url("http://203.0.113.1/", false)
+    assert !omega_notes.web.is_safe_target_url("http://[::1]/", false)
+    assert omega_notes.web.is_safe_target_url("http://8.8.8.8/", false)
+}
+
 test "minisign verification checks key id, prehash, trusted comment and global signature" {
     let seed: [u8; 32] = [7u8; 32]
     let public_key_arr: [u8; 32] = std.crypto.ed25519_public(seed)

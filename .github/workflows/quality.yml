@@ -96,6 +96,7 @@ jobs:
           python3 scripts/async_smoke.py
           python3 scripts/media_concurrency_smoke.py
           python3 scripts/stress_smoke.py
+          python3 scripts/radio_registry_smoke.py
           python3 scripts/parity.py
       - name: Electron host tests against Blood
         run: node --test apps/desktop/bridge/electron/test/*.test.mjs
