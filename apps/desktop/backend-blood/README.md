@@ -175,6 +175,8 @@ python3 scripts/parity.py
   portado com rollback/recover/commit.
 - Observer incremental de mudanças externas portado (snapshot por observer, TTL,
   diff pendente por token, acknowledge e `notes_changes` incremental).
+- `scripts/stress_smoke.py`: mede CPU idle (0 ticks/1.2s), verifica streaming de
+  mídia >200 MiB sem buffer em RAM (RSS estável) e integridade do `Content-Length`.
 - Canais: `stream_note_summaries` emite eventos `{"channel":"<id>","payload":{"event":"item"|"complete","data":...}}` e atualiza snapshot externo quando solicitado; paridade validada no harness.
 - `media/stream`: handler HTTP/1.1 local, ranges, CORS, listener TCP/accept loop,
   proxy ao vivo de rádio (`web.fetch_audio_bytes`) e validação de URL pública;
