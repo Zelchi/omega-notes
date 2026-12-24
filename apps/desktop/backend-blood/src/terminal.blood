@@ -319,3 +319,255 @@ pub fn terminal_run_pty(
     let _ = pty.Pty.kill_and_close(move p)
     text
 }
+
+pub struct TerminalPty {
+    pub session_id: Option<str>
+    pub vault_id: Option<str>
+    pub notes_directory: Option<str>
+    pub pty: Option<pty.Pty>
+    pub sent_bytes: u64
+    pub acknowledged_bytes: u64
+    pub exited_code: Option<u32>
+}
+
+pub fn new_terminal_pty() -> TerminalPty {
+    TerminalPty {
+        session_id: .None,
+        vault_id: .None,
+        notes_directory: .None,
+        pty: .None,
+        sent_bytes: 0,
+        acknowledged_bytes: 0,
+        exited_code: .None,
+    }
+}
+
+pub fn close_terminal_pty(move state: TerminalPty) needs { pty.PtySys, std.os.Libc } {
+    let TerminalPty { pty: maybe, .. } = state
+    match maybe {
+        .Some(p) => { let _ = pty.Pty.kill_and_close(move p) }
+        .None => {}
+    }
+}
+
+@derive(std.Json)
+@std.Json(tag: "kind", rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum TerminalEvent {
+    Data { bytes: Vec<u8>, sequence: u64 },
+    Exit { code: Option<u32> },
+    CliExit { code: Option<u32> },
+    Error,
+}
+
+fn provider_program(provider_id: str) -> Option<str> {
+    if provider_id == "codex" { .Some("codex") }
+    else if provider_id == "claude" { .Some("claude") }
+    else if provider_id == "opencode" { .Some("opencode") }
+    else if provider_id == "antigravity" { .Some("agy") }
+    else { .None }
+}
+
+
+pub fn terminal_pty_open_program(
+    move state: TerminalPty,
+    session_id: str,
+    vault_id: Option<str>,
+    notes_directory: Option<str>,
+    program: str,
+    args: [str],
+    cwd: str,
+    cols: u16,
+    rows: u16,
+) -> (TerminalPty, Option<str>) needs { pty.PtySys } {
+    let TerminalPty { session_id: old_session, vault_id: old_vault, notes_directory: old_notes, pty: maybe, sent_bytes, acknowledged_bytes, exited_code } = state
+    if cols < 2 || cols > 500 || rows < 1 || rows > 300 {
+        return (TerminalPty { session_id: old_session, vault_id: old_vault, notes_directory: old_notes, pty: maybe, sent_bytes, acknowledged_bytes, exited_code }, .Some("TERMINAL_INVALID_SIZE".clone()))
+    }
+    if !valid_uuid(session_id) {
+        return (TerminalPty { session_id: old_session, vault_id: old_vault, notes_directory: old_notes, pty: maybe, sent_bytes, acknowledged_bytes, exited_code }, .Some("TERMINAL_FAILED".clone()))
+    }
+    match maybe {
+        .Some(p) => return (TerminalPty { session_id: old_session, vault_id: old_vault, notes_directory: old_notes, pty: .Some(p), sent_bytes, acknowledged_bytes, exited_code }, .Some("TERMINAL_BUSY".clone())),
+        .None => {}
+    }
+    let options: pty.SpawnOptions = pty.SpawnOptions.new(pty.WinSize.new(rows, cols))
+    options.cwd = cwd.clone()
+    let spawned: Option<pty.Pty> = try {
+        .Some(pty.Pty.spawn(program, args, options)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    match spawned {
+        .None => return (TerminalPty { session_id: old_session, vault_id: old_vault, notes_directory: old_notes, pty: .None, sent_bytes, acknowledged_bytes, exited_code }, .Some("TERMINAL_START_FAILED".clone())),
+        .Some(p) => (TerminalPty {
+            session_id: .Some(session_id.clone()),
+            vault_id: vault_id.clone(),
+            notes_directory: notes_directory.clone(),
+            pty: .Some(p),
+            sent_bytes: 0,
+            acknowledged_bytes: 0,
+            exited_code: .None,
+        }, .None),
+    }
+}
+
+pub fn terminal_pty_open(
+    move state: TerminalPty,
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    session_id: str,
+    provider_id: str,
+    cols: u16,
+    rows: u16,
+) -> (TerminalPty, Option<str>) needs { std.sys.Fs, pty.PtySys } {
+    let program_opt = provider_program(provider_id)
+    if program_opt is .None {
+        return (state, .Some("TERMINAL_START_FAILED".clone()))
+    }
+    let notes_opt: Option<str> = try { .Some(omega_notes.app.runtime.notes_dir_for_vault(app, vault_id.clone())?) } catch {
+        omega_notes.app.runtime.RuntimeError { .. } => .None,
+    }
+    if notes_opt is .None {
+        return (state, .Some("TERMINAL_CLOSED".clone()))
+    }
+    let notes: str = notes_opt ?? ""
+    let root_opt: Option<str> = try { .Some(std.path.parent(notes)?) } catch { NotFound { .. } => .None }
+    if root_opt is .None || app.terminal.instructions_root != root_opt {
+        return (state, .Some("TERMINAL_CLOSED".clone()))
+    }
+    terminal_pty_open_program(move state, session_id, .Some(vault_id.clone()), .Some(notes), program_opt ?? "", [], root_opt ?? "", cols, rows)
+}
+
+pub fn terminal_pty_write(
+    move state: TerminalPty,
+    vault_id: str,
+    session_id: str,
+    data: Vec<u8>,
+) -> (TerminalPty, Option<str>) needs { pty.PtySys, std.os.Libc } {
+    let TerminalPty { session_id: sid, vault_id: vid, notes_directory, pty: maybe, sent_bytes, acknowledged_bytes, exited_code } = state
+    if sid is .None || !(sid == .Some(session_id.clone()) && vid == .Some(vault_id.clone())) {
+        return (TerminalPty { session_id: sid, vault_id: vid, notes_directory, pty: maybe, sent_bytes, acknowledged_bytes, exited_code }, .Some("TERMINAL_CLOSED".clone()))
+    }
+    if data.len() > 32_768 {
+        return (TerminalPty { session_id: sid, vault_id: vid, notes_directory, pty: maybe, sent_bytes, acknowledged_bytes, exited_code }, .Some("TERMINAL_INPUT_TOO_LARGE".clone()))
+    }
+    match maybe {
+        .Some(p) => {
+            let wrote: bool = try {
+                pty.Pty.write_all(mut p, data)?
+                true
+            } catch { std.sys.IoError { .. } => false }
+            let next = TerminalPty { session_id: sid, vault_id: vid, notes_directory, pty: .Some(p), sent_bytes, acknowledged_bytes, exited_code }
+            if wrote { (next, .None) } else { (next, .Some("TERMINAL_FAILED".clone())) }
+        }
+        .None => (TerminalPty { session_id: sid, vault_id: vid, notes_directory, pty: .None, sent_bytes, acknowledged_bytes, exited_code }, .Some("TERMINAL_CLOSED".clone())),
+    }
+}
+
+pub fn terminal_pty_resize(
+    move state: TerminalPty,
+    vault_id: str,
+    session_id: str,
+    cols: u16,
+    rows: u16,
+) -> (TerminalPty, Option<str>) needs { pty.PtySys } {
+    let TerminalPty { session_id: sid, vault_id: vid, notes_directory, pty: maybe, sent_bytes, acknowledged_bytes, exited_code } = state
+    if !(sid == .Some(session_id.clone()) && vid == .Some(vault_id.clone())) {
+        return (TerminalPty { session_id: sid, vault_id: vid, notes_directory, pty: maybe, sent_bytes, acknowledged_bytes, exited_code }, .Some("TERMINAL_CLOSED".clone()))
+    }
+    if cols < 2 || cols > 500 || rows < 1 || rows > 300 {
+        return (TerminalPty { session_id: sid, vault_id: vid, notes_directory, pty: maybe, sent_bytes, acknowledged_bytes, exited_code }, .Some("TERMINAL_INVALID_SIZE".clone()))
+    }
+    match maybe {
+        .Some(p) => {
+            let ok: bool = try {
+                pty.Pty.resize(p, pty.WinSize.new(rows, cols))?
+                true
+            } catch { std.sys.IoError { .. } => false }
+            let next = TerminalPty { session_id: sid, vault_id: vid, notes_directory, pty: .Some(p), sent_bytes, acknowledged_bytes, exited_code }
+            if ok { (next, .None) } else { (next, .Some("TERMINAL_FAILED".clone())) }
+        }
+        .None => (TerminalPty { session_id: sid, vault_id: vid, notes_directory, pty: .None, sent_bytes, acknowledged_bytes, exited_code }, .Some("TERMINAL_CLOSED".clone())),
+    }
+}
+
+pub fn terminal_pty_ack(
+    move state: TerminalPty,
+    vault_id: str,
+    session_id: str,
+    sequence: u64,
+) -> (TerminalPty, Option<str>) {
+    let TerminalPty { session_id: sid, vault_id: vid, notes_directory, pty: maybe, sent_bytes, acknowledged_bytes, exited_code } = state
+    let next = TerminalPty { session_id: sid, vault_id: vid, notes_directory, pty: maybe, sent_bytes, acknowledged_bytes, exited_code }
+    if next.session_id != .Some(session_id.clone()) || next.vault_id != .Some(vault_id.clone()) {
+        return (next, .Some("TERMINAL_CLOSED".clone()))
+    }
+    if sequence > next.sent_bytes {
+        return (next, .Some("TERMINAL_FAILED".clone()))
+    }
+    if sequence > next.acknowledged_bytes {
+        next.acknowledged_bytes = sequence
+    }
+    (next, .None)
+}
+
+pub fn terminal_pty_close(move state: TerminalPty, session_id: str) -> TerminalPty needs { pty.PtySys, std.os.Libc } {
+    let TerminalPty { session_id: sid, vault_id, notes_directory, pty: maybe, sent_bytes, acknowledged_bytes, exited_code } = state
+    if sid == .Some(session_id.clone()) {
+        match maybe {
+            .Some(p) => { let _ = pty.Pty.kill_and_close(move p) }
+            .None => {}
+        }
+        TerminalPty { session_id: .None, vault_id: .None, notes_directory: .None, pty: .None, sent_bytes, acknowledged_bytes, exited_code }
+    } else {
+        TerminalPty { session_id: sid, vault_id, notes_directory, pty: maybe, sent_bytes, acknowledged_bytes, exited_code }
+    }
+}
+
+pub fn terminal_pty_poll_events(move state: TerminalPty) -> (TerminalPty, Vec<TerminalEvent>) needs { pty.PtySys, std.os.Libc } {
+    let TerminalPty { session_id, vault_id, notes_directory, pty: maybe, sent_bytes, acknowledged_bytes, exited_code } = state
+    let events: Vec<TerminalEvent> = Vec.new()
+    match maybe {
+        .None => (TerminalPty { session_id, vault_id, notes_directory, pty: .None, sent_bytes, acknowledged_bytes, exited_code }, events),
+        .Some(p) => {
+            let window: u64 = 128 * 1024
+            let eof: bool = false
+            let broke: bool = false
+            let total_sent: u64 = sent_bytes
+            while !broke {
+                if total_sent >= acknowledged_bytes && total_sent - acknowledged_bytes >= window {
+                    break
+                }
+                let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+                let read: u64 = try {
+                    pty.Pty.read_within(mut p, mut buf, std.time.Duration { ns: 0 })?
+                } catch {
+                    std.sys.IoError { .. } => 0,
+                }
+                if read == 0 {
+                    if pty.Pty.is_eof(p) {
+                        eof = true
+                    }
+                    break
+                }
+                let view: [u8] = buf.view_of()
+                let data: Vec<u8> = Vec.new()
+                for i in 0..view.len() { data.push(view[i]) }
+                total_sent += data.len()
+                events.push(TerminalEvent.Data { bytes: data, sequence: total_sent })
+            }
+            if eof {
+                let status: Option<pty.ExitStatus> = pty.Pty.try_wait(mut p)
+                let code: Option<u32> = match status {
+                    .Some(st) => st.code(),
+                    .None => .None,
+                }
+                events.push(TerminalEvent.Exit { code })
+                let _ = pty.Pty.kill_and_close(move p)
+                (TerminalPty { session_id, vault_id, notes_directory, pty: .None, sent_bytes: total_sent, acknowledged_bytes, exited_code: code }, events)
+            } else {
+                (TerminalPty { session_id, vault_id, notes_directory, pty: .Some(p), sent_bytes: total_sent, acknowledged_bytes, exited_code }, events)
+            }
+        }
+    }
+}

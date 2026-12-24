@@ -21,10 +21,40 @@ priv fn write_error(id: u64, message: str) -> () needs { std.sys.Stdio } fails {
     write_line("{\"id\":${id},\"error\":${encoded_message}}\n")?
 }
 
+priv fn channel_id(args: std.json.Value, key: str) -> Option<str> {
+    let value_opt: Option<std.json.Value> = try { .Some(args.get(key)?) } catch { NotFound { .. } => .None }
+    match value_opt {
+        .Some(value) => match value.get_view("__omegaChannel") {
+            .Some(channel) => channel.as_str(),
+            .None => .None,
+        },
+        .None => .None,
+    }
+}
+
+priv fn write_channel_line(channel: str, payload_json: str) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let channel_json: str = std.json.encode<str>(channel.clone())
+    write_line("{\"channel\":${channel_json},\"payload\":${payload_json}}\n")?
+}
+
+priv fn emit_terminal_events(move pty_state: omega_notes.terminal.TerminalPty, channel: Option<str>) -> omega_notes.terminal.TerminalPty needs { std.sys.Stdio, pty.PtySys, std.os.Libc } {
+    let polled = omega_notes.terminal.terminal_pty_poll_events(move pty_state)
+    let (next_state, events) = polled
+    if channel is .Some(id) {
+        for event in events {
+            let encoded: str = std.json.encode<omega_notes.terminal.TerminalEvent>(event)
+            write_channel_line(id.clone(), encoded) catch { std.sys.IoError { .. } => {} }
+        }
+    }
+    next_state
+}
+
 priv fn process_line(
     mut app: omega_notes.app.runtime.AppContext,
+    move pty_state: omega_notes.terminal.TerminalPty,
+    mut terminal_channel: Option<str>,
     line: str,
-) -> () needs {
+) -> omega_notes.terminal.TerminalPty needs {
     std.sys.Fs,
     std.sys.Env,
     std.sys.Process,
@@ -36,10 +66,12 @@ priv fn process_line(
     std.sys.TlsRoots,
     http.Client,
     http.ClientFetchCtrl,
+    pty.PtySys,
+    std.os.Libc,
 } {
     let trimmed: str = line.trim()
     if trimmed.is_empty() {
-        return
+        return pty_state
     }
     let request: Request = try {
         std.json.decode<Request>(trimmed)?
@@ -47,18 +79,81 @@ priv fn process_line(
         std.json.Bad { .. } => {
             let encoded: str = std.json.encode<str>("Invalid backend request")
             std.sys.Stdio.write_out(std.bytes.of_str("{\"protocolError\":${encoded}}\n")) catch { std.sys.IoError { .. } => {} }
-            return
+            return pty_state
         },
+    }
+    if request.command == "terminal_open" {
+        let vault_id: str = try { std.json.decode<str>(std.json.Value.encode(try { request.args.get("vaultId")? } catch { NotFound { .. } => fail omega_notes.dispatch.DispatchError { message: "Invalid argument vaultId" } }))? } catch { std.json.Bad { .. } => { write_error(request.id, "Invalid argument vaultId") catch { std.sys.IoError { .. } => {} }; return pty_state }, omega_notes.dispatch.DispatchError { message } => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return pty_state } }
+        let session_id: str = try { std.json.decode<str>(std.json.Value.encode(try { request.args.get("sessionId")? } catch { NotFound { .. } => fail omega_notes.dispatch.DispatchError { message: "Invalid argument sessionId" } }))? } catch { std.json.Bad { .. } => { write_error(request.id, "Invalid argument sessionId") catch { std.sys.IoError { .. } => {} }; return pty_state }, omega_notes.dispatch.DispatchError { message } => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return pty_state } }
+        let provider_id: str = try { std.json.decode<str>(std.json.Value.encode(try { request.args.get("providerId")? } catch { NotFound { .. } => fail omega_notes.dispatch.DispatchError { message: "Invalid argument providerId" } }))? } catch { std.json.Bad { .. } => { write_error(request.id, "Invalid argument providerId") catch { std.sys.IoError { .. } => {} }; return pty_state }, omega_notes.dispatch.DispatchError { message } => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return pty_state } }
+        let cols: u16 = try { std.json.decode<u16>(std.json.Value.encode(try { request.args.get("cols")? } catch { NotFound { .. } => fail omega_notes.dispatch.DispatchError { message: "Invalid argument cols" } }))? } catch { std.json.Bad { .. } => { write_error(request.id, "Invalid argument cols") catch { std.sys.IoError { .. } => {} }; return pty_state }, omega_notes.dispatch.DispatchError { message } => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return pty_state } }
+        let rows: u16 = try { std.json.decode<u16>(std.json.Value.encode(try { request.args.get("rows")? } catch { NotFound { .. } => fail omega_notes.dispatch.DispatchError { message: "Invalid argument rows" } }))? } catch { std.json.Bad { .. } => { write_error(request.id, "Invalid argument rows") catch { std.sys.IoError { .. } => {} }; return pty_state }, omega_notes.dispatch.DispatchError { message } => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return pty_state } }
+        terminal_channel = channel_id(request.args, "output")
+        let opened = omega_notes.terminal.terminal_pty_open(move pty_state, app, vault_id, session_id, provider_id, cols, rows)
+        let (next_state, err) = opened
+        let pumped = emit_terminal_events(move next_state, terminal_channel)
+        match err {
+            .Some(message) => write_error(request.id, message) catch { std.sys.IoError { .. } => {} },
+            .None => write_result(request.id, std.json.Value.Null) catch { std.sys.IoError { .. } => {} },
+        }
+        return pumped
+    }
+    if request.command == "terminal_write" {
+        let vault_id: str = try { std.json.decode<str>(std.json.Value.encode(try { request.args.get("vaultId")? } catch { NotFound { .. } => fail omega_notes.dispatch.DispatchError { message: "Invalid argument vaultId" } }))? } catch { std.json.Bad { .. } => { write_error(request.id, "Invalid argument vaultId") catch { std.sys.IoError { .. } => {} }; return pty_state }, omega_notes.dispatch.DispatchError { message } => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return pty_state } }
+        let session_id: str = try { std.json.decode<str>(std.json.Value.encode(try { request.args.get("sessionId")? } catch { NotFound { .. } => fail omega_notes.dispatch.DispatchError { message: "Invalid argument sessionId" } }))? } catch { std.json.Bad { .. } => { write_error(request.id, "Invalid argument sessionId") catch { std.sys.IoError { .. } => {} }; return pty_state }, omega_notes.dispatch.DispatchError { message } => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return pty_state } }
+        let data: Vec<u8> = try { std.json.decode<Vec<u8>>(std.json.Value.encode(try { request.args.get("data")? } catch { NotFound { .. } => fail omega_notes.dispatch.DispatchError { message: "Invalid argument data" } }))? } catch { std.json.Bad { .. } => { write_error(request.id, "Invalid argument data") catch { std.sys.IoError { .. } => {} }; return pty_state }, omega_notes.dispatch.DispatchError { message } => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return pty_state } }
+        let written = omega_notes.terminal.terminal_pty_write(move pty_state, vault_id, session_id, data)
+        let (next_state, err) = written
+        let pumped = emit_terminal_events(move next_state, terminal_channel)
+        match err {
+            .Some(message) => write_error(request.id, message) catch { std.sys.IoError { .. } => {} },
+            .None => write_result(request.id, std.json.Value.Null) catch { std.sys.IoError { .. } => {} },
+        }
+        return pumped
+    }
+    if request.command == "terminal_resize" {
+        let vault_id: str = try { std.json.decode<str>(std.json.Value.encode(try { request.args.get("vaultId")? } catch { NotFound { .. } => fail omega_notes.dispatch.DispatchError { message: "Invalid argument vaultId" } }))? } catch { std.json.Bad { .. } => { write_error(request.id, "Invalid argument vaultId") catch { std.sys.IoError { .. } => {} }; return pty_state }, omega_notes.dispatch.DispatchError { message } => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return pty_state } }
+        let session_id: str = try { std.json.decode<str>(std.json.Value.encode(try { request.args.get("sessionId")? } catch { NotFound { .. } => fail omega_notes.dispatch.DispatchError { message: "Invalid argument sessionId" } }))? } catch { std.json.Bad { .. } => { write_error(request.id, "Invalid argument sessionId") catch { std.sys.IoError { .. } => {} }; return pty_state }, omega_notes.dispatch.DispatchError { message } => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return pty_state } }
+        let cols: u16 = try { std.json.decode<u16>(std.json.Value.encode(try { request.args.get("cols")? } catch { NotFound { .. } => fail omega_notes.dispatch.DispatchError { message: "Invalid argument cols" } }))? } catch { std.json.Bad { .. } => { write_error(request.id, "Invalid argument cols") catch { std.sys.IoError { .. } => {} }; return pty_state }, omega_notes.dispatch.DispatchError { message } => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return pty_state } }
+        let rows: u16 = try { std.json.decode<u16>(std.json.Value.encode(try { request.args.get("rows")? } catch { NotFound { .. } => fail omega_notes.dispatch.DispatchError { message: "Invalid argument rows" } }))? } catch { std.json.Bad { .. } => { write_error(request.id, "Invalid argument rows") catch { std.sys.IoError { .. } => {} }; return pty_state }, omega_notes.dispatch.DispatchError { message } => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return pty_state } }
+        let resized = omega_notes.terminal.terminal_pty_resize(move pty_state, vault_id, session_id, cols, rows)
+        let (next_state, err) = resized
+        let pumped = emit_terminal_events(move next_state, terminal_channel)
+        match err {
+            .Some(message) => write_error(request.id, message) catch { std.sys.IoError { .. } => {} },
+            .None => write_result(request.id, std.json.Value.Null) catch { std.sys.IoError { .. } => {} },
+        }
+        return pumped
+    }
+    if request.command == "terminal_ack" {
+        let vault_id: str = try { std.json.decode<str>(std.json.Value.encode(try { request.args.get("vaultId")? } catch { NotFound { .. } => fail omega_notes.dispatch.DispatchError { message: "Invalid argument vaultId" } }))? } catch { std.json.Bad { .. } => { write_error(request.id, "Invalid argument vaultId") catch { std.sys.IoError { .. } => {} }; return pty_state }, omega_notes.dispatch.DispatchError { message } => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return pty_state } }
+        let session_id: str = try { std.json.decode<str>(std.json.Value.encode(try { request.args.get("sessionId")? } catch { NotFound { .. } => fail omega_notes.dispatch.DispatchError { message: "Invalid argument sessionId" } }))? } catch { std.json.Bad { .. } => { write_error(request.id, "Invalid argument sessionId") catch { std.sys.IoError { .. } => {} }; return pty_state }, omega_notes.dispatch.DispatchError { message } => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return pty_state } }
+        let sequence: u64 = try { std.json.decode<u64>(std.json.Value.encode(try { request.args.get("sequence")? } catch { NotFound { .. } => fail omega_notes.dispatch.DispatchError { message: "Invalid argument sequence" } }))? } catch { std.json.Bad { .. } => { write_error(request.id, "Invalid argument sequence") catch { std.sys.IoError { .. } => {} }; return pty_state }, omega_notes.dispatch.DispatchError { message } => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return pty_state } }
+        let acked = omega_notes.terminal.terminal_pty_ack(move pty_state, vault_id, session_id, sequence)
+        let (next_state, err) = acked
+        let pumped = emit_terminal_events(move next_state, terminal_channel)
+        match err {
+            .Some(message) => write_error(request.id, message) catch { std.sys.IoError { .. } => {} },
+            .None => write_result(request.id, std.json.Value.Null) catch { std.sys.IoError { .. } => {} },
+        }
+        return pumped
+    }
+    if request.command == "terminal_close" {
+        let session_id: str = try { std.json.decode<str>(std.json.Value.encode(try { request.args.get("sessionId")? } catch { NotFound { .. } => fail omega_notes.dispatch.DispatchError { message: "Invalid argument sessionId" } }))? } catch { std.json.Bad { .. } => { write_error(request.id, "Invalid argument sessionId") catch { std.sys.IoError { .. } => {} }; return pty_state }, omega_notes.dispatch.DispatchError { message } => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return pty_state } }
+        let next_state = omega_notes.terminal.terminal_pty_close(move pty_state, session_id)
+        write_result(request.id, std.json.Value.Null) catch { std.sys.IoError { .. } => {} }
+        return next_state
     }
     let result: std.json.Value = try {
         omega_notes.dispatch.dispatch(mut app, request.command, request.args)?
     } catch {
         omega_notes.dispatch.DispatchError { message } => {
             write_error(request.id, message) catch { std.sys.IoError { .. } => {} }
-            return
+            return pty_state
         },
     }
     write_result(request.id, result) catch { std.sys.IoError { .. } => {} }
+    pty_state
 }
 
 priv fn run_protocol(mut app: omega_notes.app.runtime.AppContext) -> () needs {
@@ -73,44 +168,55 @@ priv fn run_protocol(mut app: omega_notes.app.runtime.AppContext) -> () needs {
     std.sys.TlsRoots,
     http.Client,
     http.ClientFetchCtrl,
+    pty.PtySys,
+    std.os.Libc,
 } fails { std.sys.IoError } {
     write_line("{\"ready\":true}\n")?
+    let pty_state = omega_notes.terminal.new_terminal_pty()
+    let terminal_channel: Option<str> = .None
     let pending: std.bytes.Bytes = std.bytes.Bytes.new()
     let chunk: std.bytes.Bytes = std.bytes.Bytes.new()
-    loop {
+    let stop: bool = false
+    while !stop {
         chunk.clear()
-        let read: u64 = std.sys.Stdio.read_in(mut chunk)?
-        if read == 0 {
+        let read_res: Option<u64> = try { .Some(std.sys.Stdio.read_in(mut chunk)?) } catch { std.sys.IoError { .. } => .None }
+        if read_res is .None {
+            stop = true
+        } else if (read_res ?? 0) == 0 {
             let rest: str = pending.to_str() catch { std.Malformed { .. } => "" }
             if !rest.trim().is_empty() {
-                process_line(mut app, rest.clone())
+                pty_state = process_line(mut app, move pty_state, mut terminal_channel, rest.clone())
             }
-            break
-        }
-        pending.push_bytes(chunk.view_of())
-        while true {
-            let view: [u8] = pending.view_of()
-            let newline_at: Option<u64> = .None
-            for i in 0..view.len() {
-                if view[i] == '\n' {
-                    newline_at = .Some(i)
-                    break
+            stop = true
+        } else {
+            pending.push_bytes(chunk.view_of())
+            let inner_stop: bool = false
+            while !inner_stop {
+                let view: [u8] = pending.view_of()
+                let newline_at: Option<u64> = .None
+                for i in 0..view.len() {
+                    if view[i] == '\n' {
+                        newline_at = .Some(i)
+                        break
+                    }
+                }
+                if newline_at is .None {
+                    inner_stop = true
+                } else {
+                    let cut: u64 = newline_at ?? 0
+                    let line: str = std.text.from_utf8_lossy(view[0..cut])
+                    let tail: std.bytes.Bytes = std.bytes.Bytes.new()
+                    if cut + 1 < view.len() {
+                        tail.push_bytes(view[cut + 1..])
+                    }
+                    pending.clear()
+                    pending.push_bytes(tail.view_of())
+                    pty_state = process_line(mut app, move pty_state, mut terminal_channel, line.clone())
                 }
             }
-            if newline_at is .None {
-                break
-            }
-            let cut: u64 = newline_at ?? 0
-            let line: str = std.text.from_utf8_lossy(view[0..cut])
-            let tail: std.bytes.Bytes = std.bytes.Bytes.new()
-            if cut + 1 < view.len() {
-                tail.push_bytes(view[cut + 1..])
-            }
-            pending.clear()
-            pending.push_bytes(tail.view_of())
-            process_line(mut app, line.clone())
         }
     }
+    omega_notes.terminal.close_terminal_pty(move pty_state)
 }
 
 fn find_arg(args: Vec<str>, name: str) -> Option<str> {
@@ -170,9 +276,11 @@ pub fn main() -> u8 needs {
         return 1
     }
     provide { std.sys.Host } {
-        provide { http.ClientFetch(http.ClientFetchConfig.default().with_allow_http(true)), http.DnsLookup } {
-            run_protocol(mut app) catch {
-                std.sys.IoError { .. } => return 1,
+        provide { pty.PtySys, std.os.Libc } {
+            provide { http.ClientFetch(http.ClientFetchConfig.default().with_allow_http(true)), http.DnsLookup } {
+                run_protocol(mut app) catch {
+                    std.sys.IoError { .. } => return 1,
+                }
             }
         }
     }

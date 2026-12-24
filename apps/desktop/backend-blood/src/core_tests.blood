@@ -361,3 +361,61 @@ test "terminal runs a real pty via pkg/pty and captures output" {
         assert output.contains("hello-pty")
     }
 }
+
+test "interactive terminal pty session supports open/write/poll/resize/ack/close with events" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let session: str = std.Uuid.v7()?.text()
+        let state = omega_notes.terminal.new_terminal_pty()
+        let opened = omega_notes.terminal.terminal_pty_open_program(
+            move state, session.clone(), .Some("vault"), .None,
+            "/bin/sh", ["-c", "printf start; read line; printf got:$$line"], "", 80u16, 24u16,
+        )
+        let (after_open, open_err) = opened
+        assert open_err is .None
+        std.sys.Clock.sleep(std.time.Duration { ns: 150_000_000 })
+        let polled1 = omega_notes.terminal.terminal_pty_poll_events(move after_open)
+        let (after_poll1, events1) = polled1
+        let captured: str = ""
+        for event in events1 {
+            match event {
+                .Data { bytes, .. } => {
+                    let text: str = std.text.from_utf8_lossy(bytes.clone())
+                    captured.push(text)
+                }
+                _ => {}
+            }
+        }
+        assert captured.contains("start")
+        let last_seq: u64 = 0
+        for event in events1.clone() {
+            match event { .Data { sequence, .. } => last_seq = sequence, _ => {} }
+        }
+        let written = omega_notes.terminal.terminal_pty_write(move after_poll1, "vault", session.clone(), std.bytes.of_str("hello\n"))
+        let (after_write, write_err) = written
+        assert write_err is .None
+        let resized = omega_notes.terminal.terminal_pty_resize(move after_write, "vault", session.clone(), 100u16, 40u16)
+        let (after_resize, resize_err) = resized
+        assert resize_err is .None
+        let acked = omega_notes.terminal.terminal_pty_ack(move after_resize, "vault", session.clone(), last_seq)
+        let (after_ack, ack_err) = acked
+        assert ack_err is .None
+        std.sys.Clock.sleep(std.time.Duration { ns: 200_000_000 })
+        let polled2 = omega_notes.terminal.terminal_pty_poll_events(move after_ack)
+        let (after_poll2, events2) = polled2
+        let captured2: str = ""
+        let exit_seen: bool = false
+        for event in events2 {
+            match event {
+                .Data { bytes, .. } => {
+                    let text: str = std.text.from_utf8_lossy(bytes.clone())
+                    captured2.push(text)
+                }
+                .Exit { .. } => exit_seen = true,
+                _ => {}
+            }
+        }
+        assert captured2.contains("got:hello")
+        let closed = omega_notes.terminal.terminal_pty_close(move after_poll2, session)
+        omega_notes.terminal.close_terminal_pty(move closed)
+    }
+}
