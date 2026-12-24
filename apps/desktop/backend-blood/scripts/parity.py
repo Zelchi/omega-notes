@@ -45,6 +45,27 @@ while True:
         text = (p.get("input") or [{}])[0].get("text", "")
         send({"id": i, "result": {"turn": {"id": tid}}})
         send({"method": "turn/started", "params": {"threadId": thread_id, "turn": {"id": tid}}})
+        if text.startswith("link-approval:"):
+            note_id = text.split(":", 1)[1]
+            def call_tool(cid, name, args):
+                send({"id": cid, "method": "item/tool/call", "params": {"threadId": thread_id, "turnId": tid, "tool": name, "arguments": args}})
+                while True:
+                    l = sys.stdin.readline()
+                    if not l:
+                        return None
+                    m = json.loads(l)
+                    if m.get("id") == cid:
+                        return m
+            read_reply = call_tool(9101, "read_note", {"noteId": note_id})
+            read_text = read_reply["result"]["contentItems"][0]["text"]
+            revision = json.loads(read_text).get("revision")
+            link_reply = call_tool(9102, "link_note_mentions", {"noteId": note_id, "revision": revision, "mentions": [{"start": 4, "end": 10, "text": "agente", "targetId": note_id}]})
+            link_text = link_reply["result"]["contentItems"][0]["text"]
+            applied = json.loads(link_text).get("applied")
+            send({"method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": tid, "itemId": "i1", "delta": "link-turn"}})
+            send({"method": "item/completed", "params": {"threadId": thread_id, "turnId": tid, "item": {"type": "agentMessage", "id": "i1", "text": "link applied=" + str(applied)}}})
+            send({"method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": tid, "status": "completed", "error": None}}})
+            continue
         send({"method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": tid, "itemId": "i1", "delta": "ctx:" + text}})
         send({"method": "item/completed", "params": {"threadId": thread_id, "turnId": tid, "item": {"type": "agentMessage", "id": "i1", "text": "hello world"}}})
         send({"method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": tid, "status": "completed", "error": None}}})
@@ -201,6 +222,7 @@ class Backend:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
         )
         self.next_id = 1
+        self.aux_ids = set()
         self.ready = self.proc.stdout.readline().strip()
 
     def call(self, command, args=None):
@@ -229,8 +251,18 @@ class Backend:
             obj = json.loads(line)
             if obj.get("event") == "ai-event":
                 events.append(obj)
+            elif obj.get("event") == "ai-link-request":
+                events.append(obj)
+                payload = obj["payload"]
+                aid = self.next_id
+                self.next_id += 1
+                self.aux_ids.add(aid)
+                self.proc.stdin.write(json.dumps({"id": aid, "command": "complete_ai_link_request", "args": {"ticket": payload["ticket"], "connectionId": payload["connectionId"], "vaultId": payload["vaultId"], "requestId": payload["requestId"], "approved": True, "error": None}}) + "\n")
+                self.proc.stdin.flush()
             elif obj.get("id") == i:
                 response = obj
+            elif obj.get("id") in self.aux_ids:
+                self.aux_ids.discard(obj.get("id"))
             else:
                 events.append(obj)
         return response, events
@@ -338,6 +370,15 @@ def run_ai_flow(backend, vault_id):
     responses.append(backend.call("ai_steer", {"vaultId": vault_id, "requestId": first_request, "text": "mais"}))
     second_request = "22222222-2222-7222-8222-222222222222"
     r, events = backend.call_with_events("ai_send", {"vaultId": vault_id, "requestId": second_request, "text": "segunda", "fast": False}, until_event="completed")
+    responses.append(r)
+    event_groups.append(events)
+    note_created = backend.call("create_note", {"noteTitle": "Alvo Link"}); responses.append(note_created)
+    link_note_id = note_created["result"]["id"]
+    link_doc = json.loads(json.dumps(note_created["result"]["document"]))
+    link_doc["elements"][0]["text"] = "Ver agente confiável"
+    responses.append(backend.call("save_note", {"vaultId": vault_id, "noteId": link_note_id, "noteTitle": "Alvo Link", "document": link_doc, "expectedNote": {"title": "Alvo Link", "document": note_created["result"]["document"]}}))
+    req_link = "12121212-1212-7121-8121-121212121212"
+    r, events = backend.call_with_events("ai_send", {"vaultId": vault_id, "requestId": req_link, "text": "link-approval:" + link_note_id, "fast": False}, until_event="completed")
     responses.append(r)
     event_groups.append(events)
     responses.append(backend.call_with_events("ai_cancel", {"vaultId": vault_id, "clear": False, "requestId": second_request})[0])

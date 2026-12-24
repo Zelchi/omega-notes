@@ -41,7 +41,7 @@ blood build -o ./omega-notes-backend
 
 `scripts/parity.py` executa o binário Rust (`apps/desktop/backend/target/debug/omega-notes-backend`)
 e o binário Blood lado a lado, com diretórios temporários separados, comparando as
-respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 46 comandos base + 46 comandos administrativos/secundários + 5 eventos de canal + fluxo AI/eventos + 11 respostas/12 eventos CLI + 6 respostas/4 eventos OpenCode + 6 respostas MCP: vaults, notas
+respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 46 comandos base + 46 comandos administrativos/secundários (os 81 comandos únicos cobertos) + 5 eventos de canal + fluxo AI/eventos + 11 respostas/12 eventos CLI + 6 respostas/4 eventos OpenCode + 6 respostas MCP: vaults, notas
 (texto/canvas), save/conflito, rename, delete/restore, erros, kanban/pomodoro,
 importação de áudio, URL de streaming, ciclo completo de PDF/highlights, e fluxo
 AI Codex com fake app-server (connect/status/models/login/send com histórico/cancel/
@@ -56,8 +56,9 @@ chats AI (`save/read/clear_ai_chat`), `ai_installed_providers`, administração 
 vaults (`create/rename/reorder/delete`), `fetch_url_title` em caminhos inválidos,
 `updater_ready/check/download/install` em estados determinísticos e
 `start/pause_pomodoro_timer` com normalização de `remainingSeconds`. O
-`ai_cli_login` é validado com terminal fake e o `ai_cli_cancel` cobre turno longo
-interrompido. Também valida `save_study` (quiz,
+`ai_cli_login` é validado com terminal fake, o `ai_cli_cancel` cobre turno longo
+interrompido e `complete_ai_link_request` é validado no fluxo de aprovação de
+`link_note_mentions` pelo fake `codex`. Também valida `save_study` (quiz,
 cloze, correction, progresso) e expõe o servidor MCP `--ai-mcp` (initialize/ping/
 tools/list/tools/call, propósito chat/estudo e bridge TCP opcional), coberto por
 `scripts/mcp_smoke.py`. Sessões CLI persistentes (`claude`/`agy`) mantêm o processo
