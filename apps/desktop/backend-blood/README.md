@@ -30,21 +30,21 @@ blood build -o ./omega-notes-backend
   registro/validação de rádio remota por URL pública.
 - `src/updates.blood` — manifesto, seleção de pacote, download e verificação
   minisign (Ed25519/BLAKE2b).
-- `src/terminal.blood` — sincronização de instruções, sessão e pedidos de estudo.
 - `src/ai.blood` — chats, providers, comandos AI e armazenamento de estudos.
-- `src/dispatch.blood` + `src/main.blood` — todos os 90 comandos e protocolo
-  JSON-lines (`ready`, `id`/`result`/`error`, `protocolError`).
+- `src/dispatch.blood` + `src/main.blood` — dispatch dos comandos restantes e
+  protocolo JSON-lines (`ready`, `id`/`result`/`error`, `protocolError`).
+  O modo Gambiarra e o terminal PTY foram removidos deste backend Blood (e o
+  pacote `pty` foi retirado de `package.blood`).
 
 ## Paridade com o backend Rust
 
 `scripts/parity.py` executa o binário Rust (`apps/desktop/backend/target/debug/omega-notes-backend`)
 e o binário Blood lado a lado, com diretórios temporários separados, comparando as
-respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 36 comandos + fluxo AI/eventos: vaults, notas
+respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 32 comandos + fluxo AI/eventos: vaults, notas
 (texto/canvas), save/conflito, rename, delete/restore, erros, kanban/pomodoro,
 importação de áudio, URL de streaming, ciclo completo de PDF/highlights, e fluxo
 AI Codex com fake app-server (connect/status/models/login/send com histórico/cancel/
-disconnect + eventos `ai-event`) e caminho de terminal (`terminal_sync_instructions`/
-`terminal_open` com canal/erro, `terminal_close`).
+disconnect + eventos `ai-event`).
 
 ```sh
 PATH="$HOME/.cargo/bin:$PATH" cargo build --locked --manifest-path ../backend/Cargo.toml
@@ -65,7 +65,9 @@ python3 scripts/parity.py
   (`delta`/`message`/`completed`/`error`/`account`), `turn/steer` e
   `turn/interrupt` via `ai_cancel`, além de `item/tool/call` executando as
   ferramentas de notas (`list_notes`, `search_notes`, `get_recent_notes`, `read_note`,
-  `read_notes`, `get_note_outline`, `read_note_section`, `get_kanban_board`) e
+  `read_notes`, `get_note_outline`, `read_note_section`, `get_kanban_board`,
+  `list_note_connections`, `get_vault_overview`, `find_unresolved_links`,
+  `find_connection_path`) e
   `dynamicTools`/`developerInstructions` no `thread/start`; antes da thread o worker
   faz `config/read` e envia `config` desabilitando os `mcp_servers` configurados
   (mesmos flags de features/web_search do Rust, MCP desligado). O
@@ -75,16 +77,11 @@ python3 scripts/parity.py
   models/login, histórico no turn/start, tool call, steer, cancel/interrupt, eventos)
   e pela paridade Rust vs Blood de AI/eventos em `scripts/parity.py`. Ainda faltam
   MCP servidor ativo (o Rust também desabilita MCP configurado) e as demais
-  ferramentas de notas (segmentos, conexões/overview/links/estudo).
+  ferramentas de notas (segmentos, link_note_mentions, estudo/contexto).
 - Journal persistente de rename (`.rename-in-progress` + `manifest.json`) foi
   portado com rollback/recover/commit.
 - Observer incremental de mudanças externas portado (snapshot por observer, TTL,
   diff pendente por token, acknowledge e `notes_changes` incremental).
-- `pkg/pty` integrado com PTY real: `terminal_run_pty` e a sessão interativa linear
-  `TerminalPty` (open/write/resize/ack/poll/close) com eventos `TerminalEvent` por
-  channel; o `main` intercepta os comandos `terminal_*`, mantém o handle linear fora
-  do `AppContext` e emite eventos em `{"channel":...,"payload":...}`. Coberto por
-  teste interativo (shell lê entrada e devolve saída pelo PTY).
 - `media/stream`: handler HTTP/1.1 local, ranges, CORS, listener TCP/accept loop,
   proxy ao vivo de rádio (`web.fetch_audio_bytes`) e validação de URL pública;
   o `main` agora inicia o listener em loopback, injeta porta/token reais no

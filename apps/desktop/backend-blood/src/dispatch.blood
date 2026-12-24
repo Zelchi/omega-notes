@@ -457,52 +457,6 @@ pub fn dispatch(
         let result: Option<str> = try { omega_notes.web.fetch_url_title(arg_str(args, "url")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
         return to_value(result)?
     }
-    if command == "terminal_sync_instructions" {
-        let enabled: bool = arg_bool(args, "enabled")?
-        try { omega_notes.terminal.terminal_sync_instructions(mut app, arg_opt<str>(args, "vaultId")?, enabled)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return null_value()
-    }
-    if command == "terminal_open" {
-        let cols: u16 = arg(args, "cols")?
-        let rows: u16 = arg(args, "rows")?
-        try {
-            omega_notes.terminal.terminal_open(mut app, arg_str(args, "vaultId")?, arg_str(args, "sessionId")?, arg_str(args, "providerId")?, cols, rows)?
-        } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return null_value()
-    }
-    if command == "terminal_write" {
-        let data: Vec<u8> = arg(args, "data")?
-        try { omega_notes.terminal.terminal_write(app, arg_str(args, "vaultId")?, arg_str(args, "sessionId")?, data)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return null_value()
-    }
-    if command == "terminal_resize" {
-        let cols: u16 = arg(args, "cols")?
-        let rows: u16 = arg(args, "rows")?
-        try { omega_notes.terminal.terminal_resize(app, arg_str(args, "vaultId")?, arg_str(args, "sessionId")?, cols, rows)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return null_value()
-    }
-    if command == "terminal_ack" {
-        try { omega_notes.terminal.terminal_ack(app, arg_str(args, "vaultId")?, arg_str(args, "sessionId")?, arg(args, "sequence")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return null_value()
-    }
-    if command == "terminal_close" {
-        omega_notes.terminal.terminal_close(mut app, arg_str(args, "sessionId")?)
-        return null_value()
-    }
-    if command == "terminal_create_study_request" {
-        let result = try {
-            omega_notes.terminal.terminal_create_study_request(mut app, arg_str(args, "vaultId")?, arg_str(args, "requestId")?, arg_str(args, "prompt")?, arg_str(args, "purpose")?)?
-        } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
-    }
-    if command == "terminal_read_study_response" {
-        let result = try { omega_notes.terminal.terminal_read_study_response(app, arg_str(args, "vaultId")?, arg_str(args, "requestId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
-    }
-    if command == "terminal_close_study_request" {
-        try { omega_notes.terminal.terminal_close_study_request(mut app, arg_str(args, "requestId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return null_value()
-    }
     if command == "updater_ready" {
         return to_value(omega_notes.updates.ready())?
     }
