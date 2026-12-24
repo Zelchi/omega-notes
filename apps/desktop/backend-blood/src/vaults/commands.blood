@@ -17,7 +17,7 @@ pub fn get_vault_details(
     app: omega_notes.app.runtime.AppContext,
     vault_id: str,
 ) -> omega_notes.vaults.VaultDetails
-    needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError }
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
 {
     try { omega_notes.app.vault_details.get_vault_details(app, vault_id)? } catch {
         omega_notes.vaults.VaultError { message } => fail rerr(message),

@@ -95,8 +95,7 @@ pub fn read_summary_index(directory: str) -> Option<SummaryIndex> needs { std.sy
 }
 
 pub fn write_summary_index(directory: str, index: SummaryIndex) needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
-    let encoded: str = std.json.encode<SummaryIndex>(index.clone())
-    let text: str = try { std.json.format_pretty(encoded)? } catch { std.json.Bad { .. } => fail serr("Índice de resumos inválido.") }
+    let text: str = std.json.encode<SummaryIndex>(index.clone())
     if text.len() > SUMMARY_INDEX_MAX_BYTES {
         fail serr("Índice de resumos excede o limite permitido.")
     }

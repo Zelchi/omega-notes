@@ -4,7 +4,7 @@ pub fn get_vault_details(
     app: omega_notes.app.runtime.AppContext,
     vault_id: str,
 ) -> omega_notes.vaults.VaultDetails
-    needs { std.sys.Fs } fails { omega_notes.vaults.VaultError }
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.vaults.VaultError }
 {
     let parsed: Option<std.Uuid> = try { .Some(std.Uuid.parse(vault_id)?) } catch {
         std.Malformed { .. } => fail omega_notes.vaults.VaultError { message: "Identificador de vault inválido." },
@@ -39,6 +39,9 @@ pub fn get_vault_details(
     }
     let notes_directory: str = notes_opt ?? ""
     let backups_directory: str = omega_notes.vaults.vault_backups_directory(directory, found_vault.id)
+    let _ = try { omega_notes.app.library.list_notes(notes_directory.clone(), backups_directory.clone())? } catch {
+        omega_notes.notes.NoteError { message } => fail omega_notes.vaults.VaultError { message },
+    }
     let content: omega_notes.notes.NoteContentStats = try { omega_notes.notes.content_stats(notes_directory)? } catch {
         omega_notes.notes.NoteError { message } => fail omega_notes.vaults.VaultError { message },
     }

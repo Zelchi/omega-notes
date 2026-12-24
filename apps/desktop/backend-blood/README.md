@@ -35,6 +35,19 @@ blood build -o ./omega-notes-backend
 - `src/dispatch.blood` + `src/main.blood` — todos os 90 comandos e protocolo
   JSON-lines (`ready`, `id`/`result`/`error`, `protocolError`).
 
+## Paridade com o backend Rust
+
+`scripts/parity.py` executa o binário Rust (`apps/desktop/backend/target/debug/omega-notes-backend`)
+e o binário Blood lado a lado, com diretórios temporários separados, comparando as
+respostas JSON normalizadas (UUIDs/timestamps) de 18 comandos: vaults, notas
+(texto/canvas), save/conflito, rename, delete/restore, erros e kanban/pomodoro.
+
+```sh
+PATH="$HOME/.cargo/bin:$PATH" cargo build --locked --manifest-path ../backend/Cargo.toml
+blood build -o ./omega-notes-backend
+python3 scripts/parity.py
+```
+
 ## Limitações atuais (próxima etapa)
 
 - AI: `ai_installed_providers` usa `std.sys.which`; `ai_cli_connect/status/models`

@@ -12,6 +12,7 @@ pub struct Vault {
 }
 
 @derive(std.Json)
+@std.Json(rename_all: "camelCase")
 pub struct VaultRegistry {
     pub version: u8
     pub active_vault_id: Option<str> = .None
@@ -19,12 +20,14 @@ pub struct VaultRegistry {
 }
 
 @derive(std.Json)
+@std.Json(rename_all: "camelCase")
 pub struct VaultLibrary {
     pub vaults: Vec<Vault>
     pub active_vault_id: Option<str>
 }
 
 @derive(std.Json)
+@std.Json(rename_all: "camelCase")
 pub struct VaultDetails {
     pub note_count: u64
     pub image_count: u64
@@ -37,6 +40,7 @@ pub struct VaultDetails {
 }
 
 @derive(std.Json)
+@std.Json(rename_all: "camelCase")
 pub struct VaultDeleteResult {
     pub library: VaultLibrary
     pub cleanup_error: Option<str>
@@ -49,6 +53,7 @@ pub struct VaultDeletionStage {
 }
 
 @derive(std.Json)
+@std.Json(rename_all: "camelCase")
 pub struct VaultDeletionManifest {
     pub version: u8
     pub vault_id: str
