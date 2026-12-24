@@ -264,11 +264,75 @@ priv fn previous_transcript(app: omega_notes.app.runtime.AppContext, vault_id: s
     }
 }
 
+priv fn link_tool_approval(
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    request_id: str,
+    connection_id: str,
+    active_busy: bool,
+    active_cancelled: bool,
+    tool_args: std.json.Value,
+    link_answers: Shared<Mutex<Vec<str>>>,
+) -> Result<std.json.Value, str> needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+    if !active_busy || active_cancelled { return .Err("AI_CANCELLED".clone()) }
+    let patch_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "link_note_mentions", tool_args)
+    let patch: std.json.Value = match patch_res { .Ok(v) => v, .Err(code) => return .Err(code) }
+    let ticket_opt: Option<str> = try { .Some(std.Uuid.v7()?.text()) } catch { std.os.Errno { .. } => .None }
+    if ticket_opt is .None { return .Err("AI_REQUEST_FAILED".clone()) }
+    let ticket: str = ticket_opt ?? ""
+    let patch_json: str = std.json.Value.encode(patch.clone())
+    let event_line: str = "{\"event\":\"ai-link-request\",\"payload\":{\"ticket\":${std.json.encode<str>(ticket.clone())},\"vaultId\":${std.json.encode<str>(vault_id)},\"connectionId\":${std.json.encode<str>(connection_id)},\"requestId\":${std.json.encode<str>(request_id)},\"patch\":${patch_json}}}\n"
+    let emitted: bool = try { std.sys.Stdio.write_out(std.bytes.of_str(event_line))?; true } catch { std.sys.IoError { .. } => false }
+    if !emitted { return .Err("AI_REQUEST_FAILED".clone()) }
+    let start_ns: u64 = std.sys.Clock.now()
+    let answered: bool = false
+    let approved: bool = false
+    let error_text: str = ""
+    while !answered && std.sys.Clock.now() - start_ns < 30_000_000_000u64 {
+        let popped: Option<str> = std.sync.Shared.with_mutex(link_answers, { mut queue => queue.try_remove(0) })
+        match popped {
+            .Some(raw) => {
+                let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(raw)?) } catch { std.json.Bad { .. } => .None }
+                match parsed {
+                    .Some(message) => {
+                        let args_val: std.json.Value = omega_notes.ai.field_value(message, "args")
+                        let ticket_val: str = omega_notes.ai.field_str(args_val.clone(), "ticket")
+                        if ticket_val == ticket {
+                            approved = match omega_notes.ai.field_value(args_val.clone(), "approved").as_bool() { .Some(v) => v, .None => false }
+                            let err_val: std.json.Value = omega_notes.ai.field_value(args_val, "error")
+                            match err_val.as_str() { .Some(text) => error_text = text, .None => error_text = "".clone() }
+                            answered = true
+                        }
+                    },
+                    .None => {},
+                }
+            },
+            .None => std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000 }),
+        }
+    }
+    if !answered { return .Err("AI_LINK_APPLY_TIMEOUT".clone()) }
+    if !error_text.is_empty() { return .Err(error_text) }
+    if !approved {
+        return .Err("AI_LINK_DENIED: The user declined this link change. Do not retry or make the change through another tool.".clone())
+    }
+    let note_id: str = omega_notes.ai.field_str(patch.clone(), "noteId")
+    let links_val: std.json.Value = omega_notes.ai.field_value(patch, "links")
+    let applied: u64 = match links_val.clone() {
+        std.json.Value.List { items } => items.len(),
+        _ => 0u64,
+    }
+    let links_json: str = std.json.Value.encode(links_val)
+    let ref_text: str = "[[${note_id}]]"
+    let result_json: str = "{\"id\":${std.json.encode<str>(note_id)},\"reference\":${std.json.encode<str>(ref_text)},\"applied\":${applied},\"links\":${links_json}}"
+    try { .Ok(std.json.Value.parse(result_json)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR".clone()) }
+}
+
 pub fn codex_event_loop(
     move proc: std.sys.PipeChild,
     app: omega_notes.app.runtime.AppContext,
     requests: Shared<Mutex<Vec<str>>>,
     responses: Shared<Mutex<Vec<str>>>,
+    link_answers: Shared<Mutex<Vec<str>>>,
     stop: Shared<Mutex<u64>>,
     connection_id: str,
     already_pending_cmd: Option<str>,
@@ -548,7 +612,18 @@ pub fn codex_event_loop(
                                         if method == "item/tool/call" {
                                             let tool_name: str = omega_notes.ai.field_str(params_val.clone(), "tool")
                                             let tool_args: std.json.Value = omega_notes.ai.field_value(params_val.clone(), "arguments")
-                                            let tool_result: str = tool_call_response(app.clone(), active_busy, active_cancelled, active_vault.clone(), tool_name, tool_args)
+                                            let tool_result: str = if tool_name == "link_note_mentions" {
+                                                let link_res = link_tool_approval(app.clone(), active_vault.clone(), active_request.clone(), connection_id.clone(), active_busy, active_cancelled, tool_args, link_answers)
+                                                match link_res {
+                                                    .Ok(data) => {
+                                                        let text_json: str = std.json.encode<str>(std.json.Value.encode(data))
+                                                        "{\"success\":true,\"contentItems\":[{\"type\":\"inputText\",\"text\":${text_json}}]}"
+                                                    },
+                                                    .Err(error) => "{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":${std.json.encode<str>(error)}}]}",
+                                                }
+                                            } else {
+                                                tool_call_response(app.clone(), active_busy, active_cancelled, active_vault.clone(), tool_name, tool_args)
+                                            }
                                             let id_text: str = model_value(id_val)
                                             let reply: str = "{\"id\":${id_text},\"result\":${tool_result}}\n"
                                             let _ = write_proc_line(mut proc, reply)
@@ -851,6 +926,7 @@ pub fn codex_worker(
     codex_program: Option<str>,
     requests: Shared<Mutex<Vec<str>>>,
     responses: Shared<Mutex<Vec<str>>>,
+    link_answers: Shared<Mutex<Vec<str>>>,
     stop: Shared<Mutex<u64>>,
 ) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random } {
     let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context(documents, cache)
@@ -983,7 +1059,7 @@ pub fn codex_worker(
                                         } else {
                                             let connection_id: str = connection_opt ?? ""
                                             queue_push(responses, request_line(request.id, account_status_json(connection_id.clone(), account)))
-                                            codex_event_loop(move proc, app.clone(), requests, responses, stop, connection_id, .None)
+                                            codex_event_loop(move proc, app.clone(), requests, responses, link_answers, stop, connection_id, .None)
                                         }
                                     }
                                 }

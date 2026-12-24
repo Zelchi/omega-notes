@@ -68,18 +68,21 @@ python3 scripts/parity.py
   `turn/interrupt` via `ai_cancel`, além de `item/tool/call` executando as
   ferramentas de notas (`list_notes`, `search_notes`, `get_recent_notes`, `read_note`,
   `read_notes`, `get_note_outline`, `read_note_section`, `get_note_segments`,
-  `read_note_segment`, `get_kanban_board`, `list_note_connections`,
-  `get_vault_overview`, `find_unresolved_links`, `find_connection_path`) e
+  `read_note_segment`, `link_note_mentions` (com revisão/proteção e aprovação
+  `ai-link-request`/`complete_ai_link_request`), `get_kanban_board`,
+  `list_note_connections`, `get_vault_overview`, `find_unresolved_links`,
+  `find_connection_path`) e
   `dynamicTools`/`developerInstructions` no `thread/start`; antes da thread o worker
   faz `config/read` e envia `config` desabilitando os `mcp_servers` configurados
   (mesmos flags de features/web_search do Rust, MCP desligado). O
   histórico do chat Codex do vault é restaurado como transcrição JSON no primeiro
   `turn/start` de uma thread (até 40 mensagens / 60k caracteres), igual ao Rust.
   Validado por `scripts/ai_codex_smoke.py` (fake `codex` persistente: connect/status/
-  models/login, histórico no turn/start, tool call, steer, cancel/interrupt, eventos)
+  models/login, histórico no turn/start, tool calls incluindo aprovação de
+  `link_note_mentions`, steer, cancel/interrupt, eventos)
   e pela paridade Rust vs Blood de AI/eventos em `scripts/parity.py`. Ainda faltam
-  MCP servidor ativo (o Rust também desabilita MCP configurado) e as demais
-  ferramentas de notas (`link_note_mentions` e estudo/contexto).
+  MCP servidor ativo (o Rust também desabilita MCP configurado) e as ferramentas
+  de estudo/contexto (`read_study_context` e preparo de estudos).
 - Journal persistente de rename (`.rename-in-progress` + `manifest.json`) foi
   portado com rollback/recover/commit.
 - Observer incremental de mudanças externas portado (snapshot por observer, TTL,

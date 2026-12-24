@@ -21,6 +21,15 @@ def read_msg():
     except Exception:
         return None
 
+def call_tool(tid, thread_id, turn_id, name, args):
+    send({'id':tid,'method':'item/tool/call','params':{'threadId':thread_id,'turnId':turn_id,'tool':name,'arguments':args}})
+    while True:
+        reply = read_msg()
+        if reply is None:
+            return None
+        if reply.get('id') == tid:
+            return reply
+
 while True:
     msg = read_msg()
     if msg is None:
@@ -71,16 +80,17 @@ while True:
                     break
             continue
         send({'id':i,'result':{'turn':{'id':'turn-1'}}})
-        send({'id':99,'method':'item/tool/call','params':{'threadId':thread_id,'turnId':'turn-1','tool':'list_notes','arguments':{}}})
-        reply=None
-        while reply is None:
-            candidate=read_msg()
-            if candidate is None: break
-            if candidate.get('id') == 99: reply=candidate
+        reply=call_tool(99, thread_id, 'turn-1', 'list_notes', {})
         tool_text=reply['result']['contentItems'][0]['text'] if reply else 'missing'
+        note_id=json.loads(tool_text)['notes'][0]['id']
+        read_reply=call_tool(98, thread_id, 'turn-1', 'read_note', {'noteId': note_id})
+        read_text=read_reply['result']['contentItems'][0]['text'] if read_reply else '{}'
+        revision=json.loads(read_text).get('revision')
+        link_reply=call_tool(97, thread_id, 'turn-1', 'link_note_mentions', {'noteId': note_id, 'revision': revision, 'mentions': [{'start': 4, 'end': 10, 'text': 'agente', 'targetId': note_id}]})
+        link_text=link_reply['result']['contentItems'][0]['text'] if link_reply else 'missing'
         send({'method':'item/agentMessage/delta','params':{'threadId':thread_id,'turnId':'turn-1','itemId':'i0','delta':'ctx:'+text}})
         send({'method':'item/agentMessage/delta','params':{'threadId':thread_id,'turnId':'turn-1','itemId':'i1','delta':'hello '}})
-        send({'method':'item/completed','params':{'threadId':thread_id,'turnId':'turn-1','item':{'type':'agentMessage','id':'i1','text':'hello world '+tool_text}}})
+        send({'method':'item/completed','params':{'threadId':thread_id,'turnId':'turn-1','item':{'type':'agentMessage','id':'i1','text':'hello world '+tool_text+'\nLINK '+link_text}}})
         send({'method':'turn/completed','params':{'threadId':thread_id,'turn':{'id':'turn-1','status':'completed','error':None}}})
 '''
 def main():
@@ -104,10 +114,16 @@ def main():
         p.stdin.flush()
         events = []
         response = None
-        while response is None or (until_event and not any(e["payload"]["kind"] == until_event for e in events)):
+        while response is None or (until_event and not any(e.get("event") == "ai-event" and e.get("payload", {}).get("kind") == until_event for e in events)):
             obj = json.loads(p.stdout.readline())
             if obj.get("event") == "ai-event":
                 events.append(obj)
+            elif obj.get("event") == "ai-link-request":
+                events.append(obj)
+                payload = obj["payload"]
+                approval_id = 900000 + len(events)
+                p.stdin.write(json.dumps({"id": approval_id, "command": "complete_ai_link_request", "args": {"ticket": payload["ticket"], "connectionId": payload["connectionId"], "vaultId": payload["vaultId"], "requestId": payload["requestId"], "approved": True, "error": None}}) + "\n")
+                p.stdin.flush()
             elif obj.get("id") == next_id:
                 response = obj
         return response, events
@@ -125,18 +141,30 @@ def main():
     send("switch_vault", {"vaultId": vid})
     r, _ = send("create_note", {"noteTitle": "Nota Ferramenta"})
     note_id = r["result"]["id"]
+    original_document = r["result"]["document"]
+    edited_document = json.loads(json.dumps(original_document))
+    edited_document["elements"][0]["text"] = "Ver agente confiável"
+    saved = send("save_note", {"vaultId": vid, "noteId": note_id, "noteTitle": "Nota Ferramenta", "document": edited_document, "expectedNote": {"title": "Nota Ferramenta", "document": original_document}})
+    assert saved[0].get("result"), saved[0]
     save, _ = send("save_ai_chat", {"vaultId": vid, "providerId": "codex", "chat": {"messages": [{"id": "old-1", "role": "user", "text": "previous context"}], "referenceTitles": {}, "draft": "", "model": "", "effort": "", "fast": False}})
     assert save.get("result") is None, save
     r, events = send("ai_send", {"vaultId": vid, "requestId": str(uuid.uuid4()), "text": "oi"}, until_event="completed")
     assert r["result"]["threadId"].startswith("thread-"), r
-    kinds = [e["payload"]["kind"] for e in events]
+    link_requests = [e for e in events if e.get("event") == "ai-link-request"]
+    assert len(link_requests) == 1, link_requests
+    ai_events = [e for e in events if e.get("event") == "ai-event"]
+    kinds = [e["payload"]["kind"] for e in ai_events]
     assert kinds == ["delta", "delta", "message", "completed"], kinds
-    assert "Previous conversation from this vault" in events[0]["payload"]["text"] and "previous context" in events[0]["payload"]["text"], events[0]
-    assert events[1]["payload"]["text"] == "hello "
-    assert events[2]["payload"]["text"].startswith("hello world "), events[2]
-    tool_payload = json.loads(events[2]["payload"]["text"][len("hello world "):])
+    assert "Previous conversation from this vault" in ai_events[0]["payload"]["text"] and "previous context" in ai_events[0]["payload"]["text"], ai_events[0]
+    assert ai_events[1]["payload"]["text"] == "hello ", ai_events[1]
+    message_text = ai_events[2]["payload"]["text"]
+    assert message_text.startswith("hello world "), ai_events[2]
+    list_text, link_text = message_text[len("hello world "):].split("\nLINK ", 1)
+    tool_payload = json.loads(list_text)
     assert tool_payload["total"] == 1 and tool_payload["notes"][0]["id"] == note_id, tool_payload
-    assert events[3]["payload"]["status"] == "completed"
+    link_payload = json.loads(link_text)
+    assert link_payload["applied"] == 1 and link_payload["id"] == note_id and link_payload["links"][0]["label"] == "agente", link_payload
+    assert ai_events[3]["payload"]["status"] == "completed", ai_events[3]
     assert r["result"]["threadId"].startswith("thread-"), r
     long_request = str(uuid.uuid4())
     r, _ = send("ai_send", {"vaultId": vid, "requestId": long_request, "text": "long"})
@@ -145,13 +173,14 @@ def main():
     assert r["result"] == {"turnId": "turn-long"}, r
     r, cancel_events = send("ai_cancel", {"vaultId": vid, "clear": False, "requestId": long_request}, until_event="completed")
     assert r["result"] is None, r
-    cancel_kinds = [e["payload"]["kind"] for e in cancel_events]
+    cancel_ai_events = [e for e in cancel_events if e.get("event") == "ai-event"]
+    cancel_kinds = [e["payload"]["kind"] for e in cancel_ai_events]
     assert "completed" in cancel_kinds, cancel_kinds
-    assert any(e["payload"].get("status") == "interrupted" for e in cancel_events), cancel_events
+    assert any(e["payload"].get("status") == "interrupted" for e in cancel_ai_events), cancel_ai_events
     r, _ = send("ai_steer", {"vaultId": vid, "requestId": long_request, "text": "late"})
     assert r["error"] == "AI_TURN_FINISHED", r
     p.stdin.close(); p.wait(timeout=5)
-    print("ai codex smoke ok: persistent connect/status/models/send/history/tool-call/steer/cancel")
+    print("ai codex smoke ok: persistent connect/status/models/send/history/tool-call/link-approval/steer/cancel")
 
 if __name__ == "__main__":
     main()
