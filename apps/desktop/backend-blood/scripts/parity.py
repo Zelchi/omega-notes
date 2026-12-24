@@ -23,8 +23,13 @@ def norm(value):
         return out
     if isinstance(value, list):
         return [norm(v) for v in value]
-    if isinstance(value, str) and UUID_RE.fullmatch(value):
-        return "<uuid>"
+    if isinstance(value, str):
+        if UUID_RE.fullmatch(value):
+            return "<uuid>"
+        value = re.sub(r"127\.0\.0\.1:\d+", "127.0.0.1:<port>", value)
+        value = re.sub(r"/media/[0-9a-f-]{36}/", "/media/<token>/", value)
+        value = re.sub(r"/audio/[0-9a-f-]{36}\.", "/audio/<uuid>.", value)
+        return value
     return value
 
 class Backend:
@@ -55,7 +60,7 @@ class Backend:
         self.proc.stdin.close()
         self.proc.wait(timeout=10)
 
-def run_flow(backend):
+def run_flow(backend, base):
     out = []
     out.append(backend.call("list_vaults"))
     r = backend.call("create_vault", {"name": "Principal"})
@@ -80,6 +85,27 @@ def run_flow(backend):
     out.append(backend.call("unknown_command", {}))
     out.append(backend.call("read_kanban", {"vaultId": vault_id}))
     out.append(backend.call("read_pomodoro_tasks", {"vaultId": vault_id}))
+    audio = base / "song.mp3"
+    audio.write_bytes(b"0123456789")
+    r = backend.call("import_note_media", {"sourcePath": str(audio), "mediaType": "audio"})
+    out.append(r)
+    r = backend.call("note_media_stream_url", {"mediaId": r["result"], "mediaType": "audio"})
+    out.append(r)
+    pdf = base / "book.pdf"
+    pdf.write_bytes(b"%PDF-1.7\nminimal fixture")
+    out.append(backend.call("read_pdf_documents", {"vaultId": vault_id}))
+    r = backend.call("import_pdf_document", {"vaultId": vault_id, "sourcePath": str(pdf), "title": "  Meu livro  "})
+    out.append(r)
+    doc_id = r["result"]["id"]
+    out.append(backend.call("rename_pdf_document", {"vaultId": vault_id, "documentId": doc_id, "title": "Renomeado"}))
+    out.append(backend.call("save_pdf_progress", {"vaultId": vault_id, "documentId": doc_id, "page": 2, "pageCount": 10}))
+    out.append(backend.call("read_pdf_documents", {"vaultId": vault_id}))
+    hid = "018f4f1a-7b2c-7abc-8def-0123456789ab"
+    highlight = {"id": hid, "page": 2, "text": "trecho", "rects": [{"x": 0.1, "y": 0.2, "width": 0.3, "height": 0.04}]}
+    out.append(backend.call("add_pdf_highlight", {"vaultId": vault_id, "documentId": doc_id, "highlight": highlight}))
+    out.append(backend.call("read_pdf_highlights", {"vaultId": vault_id, "documentId": doc_id}))
+    out.append(backend.call("delete_pdf_highlight", {"vaultId": vault_id, "documentId": doc_id, "highlightId": hid}))
+    out.append(backend.call("delete_pdf_document", {"vaultId": vault_id, "documentId": doc_id}))
     return out
 
 def main():
@@ -93,8 +119,8 @@ def main():
         blood = Backend(BLOOD, base / "blood")
         try:
             assert rust.ready == blood.ready == '{"ready":true}', (rust.ready, blood.ready)
-            rr = run_flow(rust)
-            br = run_flow(blood)
+            rr = run_flow(rust, base)
+            br = run_flow(blood, base)
         finally:
             rust.close(); blood.close()
         mismatches = 0

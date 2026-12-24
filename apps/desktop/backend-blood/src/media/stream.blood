@@ -436,8 +436,24 @@ pub fn serve_connection_full(
 ) -> () needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl } {
     let data: std.bytes.Bytes = std.bytes.Bytes.new()
     let closed: bool = false
-    while data.len() < MAX_REQUEST_BYTES {
-        let read: u64 = try { std.sys.Net.recv_upto(fd, mut data, MAX_REQUEST_BYTES - data.len())? } catch { std.sys.IoError { .. } => { closed = true; break } }
+    let attempts: u64 = 0
+    while data.len() < MAX_REQUEST_BYTES && attempts < 1000 {
+        attempts += 1
+        let read_res: Option<u64> = try { .Some(std.sys.Net.recv_upto(fd, mut data, MAX_REQUEST_BYTES - data.len())?) } catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .WouldBlock || kind is .TimedOut {
+                    std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000 })
+                    .None
+                } else {
+                    closed = true
+                    .Some(0)
+                }
+            },
+        }
+        if read_res is .None {
+            continue
+        }
+        let read: u64 = read_res ?? 0
         if read == 0 { closed = true; break }
         let view: [u8] = data.view_of()
         let found: bool = false
@@ -450,7 +466,10 @@ pub fn serve_connection_full(
     }
     let request: str = std.text.from_utf8_lossy(data.view_of())
     let response: Vec<u8> = serve_request_full(request, token, remote_source, resolve_media_path)
-    let _ = try { std.sys.Net.send(fd, response)? } catch { std.sys.IoError { .. } => () }
+    let sent_ok: bool = try { std.sys.Net.send(fd, response)?; true } catch { std.sys.IoError { kind, .. } => kind is .WouldBlock }
+    if !sent_ok {
+        std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000 })
+    }
     let _ = closed
     try { std.sys.Net.shutdown_write(fd)? } catch { std.sys.IoError { .. } => () }
 }
@@ -486,6 +505,85 @@ pub fn serve_media_loop(
                 std.sys.Net.close_quiet(move fd)
             }
             .None => stop = true,
+        }
+    }
+}
+
+pub fn resolve_media_for_documents(documents: str, media_id: str, media_type: str) -> Option<str> needs { std.sys.Fs } {
+    let app = omega_notes.app.runtime.new_app_context(documents.clone(), "")
+    let directory: Option<str> = try { .Some(omega_notes.app.runtime.app_directory(app)?) } catch {
+        omega_notes.app.runtime.RuntimeError { .. } => return .None,
+    }
+    let dir: str = directory ?? ""
+    let registry: omega_notes.vaults.VaultRegistry = try { omega_notes.vaults.read_vault_registry(dir.clone())? } catch {
+        omega_notes.vaults.VaultError { .. } => return .None,
+    }
+    if media_type == "pdf" {
+        let parts: Vec<str> = media_id.split("~")
+        if parts.len() != 2 {
+            return .None
+        }
+        try {
+            .Some(omega_notes.vaults.pdfs.pdf_document_path(app, parts[0].clone(), parts[1].clone())?)
+        } catch { omega_notes.app.runtime.RuntimeError { .. } => .None }
+    } else {
+        let active_opt: Option<str> = registry.active_vault_id
+        match active_opt {
+            .None => .None,
+            .Some(active_id) => {
+                let vault_opt: Option<omega_notes.vaults.Vault> = .None
+                for candidate in registry.vaults {
+                    if candidate.id == active_id {
+                        vault_opt = .Some(candidate.clone())
+                    }
+                }
+                match vault_opt {
+                    .None => .None,
+                    .Some(vault) => {
+                        let vault_dir_opt: Option<str> = try { .Some(omega_notes.vaults.vault_directory(dir, vault)?) } catch { omega_notes.vaults.VaultError { .. } => .None }
+                        match vault_dir_opt {
+                            .None => .None,
+                            .Some(vault_dir) => {
+                                let notes: str = std.path.join(vault_dir, "notes")
+                                try { .Some(omega_notes.media.media_file_path(notes, media_id, media_type)?) } catch { omega_notes.app.runtime.RuntimeError { .. } => .None }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn media_worker(
+    listener: std.os.Fd,
+    token: str,
+    documents: str,
+    stop: std.sync.Shared<std.sync.Mutex<u64>>,
+) -> () needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Stdio, http.Client, http.ClientFetchCtrl } {
+    let running: bool = true
+    while running {
+        let stop_now: u64 = std.sync.Shared.with_mutex(stop, { mut flag => flag.clone() })
+        if stop_now != 0 {
+            running = false
+        } else {
+            let accepted: Option<std.os.Fd> = try { .Some(std.sys.Net.accept(listener)?) } catch {
+                std.sys.IoError { kind, .. } => {
+                    if kind is .WouldBlock {
+                        std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
+                    }
+                    .None
+                },
+            }
+            match accepted {
+                .None => {}
+                .Some(fd) => {
+                    serve_connection_full(fd, token.clone(), .None, { id: str, kind: str =>
+                        resolve_media_for_documents(documents.clone(), id, kind)
+                    })
+                    std.sys.Net.close_quiet(move fd)
+                }
+            }
         }
     }
 }

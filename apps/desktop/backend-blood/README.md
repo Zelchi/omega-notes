@@ -39,8 +39,9 @@ blood build -o ./omega-notes-backend
 
 `scripts/parity.py` executa o binário Rust (`apps/desktop/backend/target/debug/omega-notes-backend`)
 e o binário Blood lado a lado, com diretórios temporários separados, comparando as
-respostas JSON normalizadas (UUIDs/timestamps) de 18 comandos: vaults, notas
-(texto/canvas), save/conflito, rename, delete/restore, erros e kanban/pomodoro.
+respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 29 comandos: vaults, notas
+(texto/canvas), save/conflito, rename, delete/restore, erros, kanban/pomodoro,
+importação de áudio, URL de streaming e ciclo completo de PDF/highlights.
 
 ```sh
 PATH="$HOME/.cargo/bin:$PATH" cargo build --locked --manifest-path ../backend/Cargo.toml
@@ -64,9 +65,10 @@ python3 scripts/parity.py
   do `AppContext` e emite eventos em `{"channel":...,"payload":...}`. Coberto por
   teste interativo (shell lê entrada e devolve saída pelo PTY).
 - `media/stream`: handler HTTP/1.1 local, ranges, CORS, listener TCP/accept loop,
-  `serve_connection_full`, proxy ao vivo de rádio (`web.fetch_audio_bytes`) e
-  validação de URL pública foram portados; falta apenas o start automático do
-  listener pelo `AppContext`/main (as funções de servidor já existem e são testadas
-  via socketpair real).
+  proxy ao vivo de rádio (`web.fetch_audio_bytes`) e validação de URL pública;
+  o `main` agora inicia o listener em loopback, injeta porta/token reais no
+  `AppContext` e serve requisições em paralelo ao protocolo via task `PoolTasks`
+  (encerrando com flag de shutdown). Streaming real via URL tokenizada foi testado
+  com o binário do backend.
 - Cache `.note-summaries.json`, journal persistente de rename e observer
   incremental de mudanças externas já foram portados.

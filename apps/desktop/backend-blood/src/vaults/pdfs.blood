@@ -57,7 +57,7 @@ pub struct PdfHighlight {
     pub text: str
     pub rects: Vec<PdfHighlightRect>
     pub color: PdfHighlightColor = .Yellow
-    @std.Json(omit_empty: true) pub note_id: Option<str> = .None
+    pub note_id: Option<str> = .None
 }
 
 @derive(std.Json)

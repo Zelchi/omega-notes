@@ -275,11 +275,40 @@ pub fn main() -> u8 needs {
     if !initialized {
         return 1
     }
-    provide { std.sys.Host } {
+    let token_opt: Option<str> = try { .Some(std.Uuid.v7()?.text()) } catch { std.os.Errno { .. } => .None }
+    if token_opt is .None {
+        return 1
+    }
+    let media_token: str = token_opt ?? ""
+    provide { std.tasks.PoolTasks, std.sys.Host } {
         provide { pty.PtySys, std.os.Libc } {
             provide { http.ClientFetch(http.ClientFetchConfig.default().with_allow_http(true)), http.DnsLookup } {
-                run_protocol(mut app) catch {
-                    std.sys.IoError { .. } => return 1,
+                let bound = omega_notes.media.stream.bind_loopback_listener()?
+                let (listener, media_port) = bound
+                std.sys.Net.set_nonblocking(listener, true) catch {
+                    std.sys.IoError { .. } => {
+                        std.sys.Net.close_quiet(move listener)
+                        return 1
+                    },
+                }
+                app.media_stream = omega_notes.media.stream.new_media_stream(media_port, media_token.clone())
+                let stop = std.sync.Shared.new_mutex<u64>(0)
+                let documents_dir: str = app.documents.clone()
+                let failed: bool = false
+                scope {
+                    let worker = fork {
+                        omega_notes.media.stream.media_worker(listener, media_token.clone(), documents_dir, stop)
+                    }
+                    run_protocol(mut app) catch {
+                        std.sys.IoError { .. } => failed = true,
+                    }
+                    std.sync.Shared.with_mutex(stop, { mut flag => flag = 1u64 })
+                    std.tasks.Task.join_ok(move worker)
+                }
+                std.sys.Net.close_quiet(move listener)
+                std.sync.Shared.release_mutex(move stop)
+                if failed {
+                    return 1
                 }
             }
         }
