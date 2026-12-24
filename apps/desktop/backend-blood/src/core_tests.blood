@@ -433,3 +433,22 @@ test "ai installed providers and cli connection validation work" {
         assert status_err
     }
 }
+
+test "remote radio sources persist and resolve for the media worker" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-radio-src")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let documents: str = std.path.join(base, "docs")
+        let app = omega_notes.app.runtime.new_app_context(documents.clone(), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let app_dir: str = omega_notes.app.runtime.app_directory(app)?
+        let id: str = std.Uuid.v7()?.text()
+        omega_notes.media.stream.register_remote_source(app_dir.clone(), id.clone(), "https://radio.example/live.mp3")
+        let sources = omega_notes.media.stream.read_remote_sources(app_dir)
+        assert sources.lookup(id.clone()) == .Some("https://radio.example/live.mp3".clone())
+        let resolved = omega_notes.media.stream.resolve_remote_source_for_documents(documents, id.clone())
+        assert resolved == .Some((id.clone(), "https://radio.example/live.mp3".clone()))
+        assert omega_notes.media.stream.resolve_remote_source_for_documents(documents, "00000000-0000-7000-8000-000000000000") is .None
+    }
+}

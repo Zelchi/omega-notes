@@ -578,12 +578,122 @@ pub fn media_worker(
             match accepted {
                 .None => {}
                 .Some(fd) => {
-                    serve_connection_full(fd, token.clone(), .None, { id: str, kind: str =>
-                        resolve_media_for_documents(documents.clone(), id, kind)
-                    })
+                    serve_connection_media(fd, token.clone(), documents.clone())
                     std.sys.Net.close_quiet(move fd)
                 }
             }
         }
     }
+}
+
+priv const REMOTE_SOURCES_FILE: str = ".media-remote.json"
+
+fn remote_registry_path(app_directory: str) -> str {
+    std.path.join(app_directory, REMOTE_SOURCES_FILE)
+}
+
+pub fn register_remote_source(app_directory: str, source_id: str, source_url: str) -> () needs { std.sys.Fs } {
+    let path: str = remote_registry_path(app_directory)
+    let sources: Map<str, str> = read_remote_sources(app_directory)
+    if sources.len() >= 32 && !sources.contains(source_id.clone()) {
+        let keys: [str] = sources.keys_view()
+        if keys.len() > 0 {
+            let _ = sources.remove(keys[0].clone())
+        }
+    }
+    sources.insert(source_id.clone(), source_url.clone())
+    let encoded: str = std.json.encode<Map<str, str>>(sources)
+    let _ = try { omega_notes.storage.atomic_write(path, std.bytes.of_str(encoded))? } catch { omega_notes.storage.StorageError { .. } => () }
+}
+
+pub fn read_remote_sources(app_directory: str) -> Map<str, str> needs { std.sys.Fs } {
+    let path: str = remote_registry_path(app_directory)
+    if !omega_notes.storage.is_safe_regular_file(path) {
+        return Map.new<str, str>()
+    }
+    let text: str = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => return Map.new<str, str>(),
+        std.Malformed { .. } => return Map.new<str, str>(),
+    }
+    try { std.json.decode<Map<str, str>>(text)? } catch { std.json.Bad { .. } => Map.new<str, str>() }
+}
+
+pub fn resolve_remote_source_for_documents(documents: str, source_id: str) -> Option<(str, str)> needs { std.sys.Fs } {
+    let app = omega_notes.app.runtime.new_app_context(documents.clone(), "")
+    let directory_opt: Option<str> = try { .Some(omega_notes.app.runtime.app_directory(app)?) } catch {
+        omega_notes.app.runtime.RuntimeError { .. } => .None,
+    }
+    if directory_opt is .None {
+        return .None
+    }
+    let directory: str = directory_opt ?? ""
+    let sources: Map<str, str> = read_remote_sources(directory)
+    match sources.lookup(source_id.clone()) {
+        .Some(url) => .Some((source_id.clone(), url)),
+        .None => .None,
+    }
+}
+
+fn request_path(request: str) -> str {
+    let lines: Vec<str> = request.lines()
+    if lines.len() == 0 {
+        return ""
+    }
+    let parts: Vec<str> = lines[0].split_whitespace()
+    if parts.len() >= 2 {
+        parts[1].clone()
+    } else {
+        ""
+    }
+}
+
+pub fn serve_connection_media(
+    fd: std.os.Fd,
+    token: str,
+    documents: str,
+) -> () needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl } {
+    let data: std.bytes.Bytes = std.bytes.Bytes.new()
+    let attempts: u64 = 0
+    let got_headers: bool = false
+    while data.len() < MAX_REQUEST_BYTES && attempts < 1000 && !got_headers {
+        attempts += 1
+        let read_res: Option<u64> = try { .Some(std.sys.Net.recv_upto(fd, mut data, MAX_REQUEST_BYTES - data.len())?) } catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .WouldBlock || kind is .TimedOut {
+                    std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000 })
+                    .None
+                } else {
+                    .Some(0)
+                }
+            },
+        }
+        if read_res is .None {
+            continue
+        }
+        let read: u64 = read_res ?? 0
+        if read == 0 { break }
+        let view: [u8] = data.view_of()
+        let i: u64 = 0
+        while i + 4 <= view.len() {
+            if view[i] == '\r' && view[i+1] == '\n' && view[i+2] == '\r' && view[i+3] == '\n' {
+                got_headers = true
+                break
+            }
+            i += 1
+        }
+    }
+    let request: str = std.text.from_utf8_lossy(data.view_of())
+    let path: str = request_path(request.clone())
+    let remote_pair: Option<(str, str)> = match parse_music_path(path.clone(), token.clone()) {
+        .Some(source_id) => resolve_remote_source_for_documents(documents.clone(), source_id),
+        .None => .None,
+    }
+    let response: Vec<u8> = serve_request_full(request, token, remote_pair, { id: str, kind: str =>
+        resolve_media_for_documents(documents.clone(), id, kind)
+    })
+    let sent: bool = try { std.sys.Net.send(fd, response)?; true } catch { std.sys.IoError { kind, .. } => kind is .WouldBlock }
+    if !sent {
+        std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000 })
+    }
+    try { std.sys.Net.shutdown_write(fd)? } catch { std.sys.IoError { .. } => () }
 }

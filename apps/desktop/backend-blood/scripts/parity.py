@@ -29,6 +29,7 @@ def norm(value):
         value = re.sub(r"127\.0\.0\.1:\d+", "127.0.0.1:<port>", value)
         value = re.sub(r"/media/[0-9a-f-]{36}/", "/media/<token>/", value)
         value = re.sub(r"/audio/[0-9a-f-]{36}\.", "/audio/<uuid>.", value)
+        value = re.sub(r"/music/[0-9a-f-]{36}/[0-9a-f-]{36}", "/music/<token>/<uuid>", value)
         return value
     return value
 
@@ -106,6 +107,9 @@ def run_flow(backend, base):
     out.append(backend.call("read_pdf_highlights", {"vaultId": vault_id, "documentId": doc_id}))
     out.append(backend.call("delete_pdf_highlight", {"vaultId": vault_id, "documentId": doc_id, "highlightId": hid}))
     out.append(backend.call("delete_pdf_document", {"vaultId": vault_id, "documentId": doc_id}))
+    out.append(backend.call("music_stream_url", {"url": "https://radio.example/live.mp3"}))
+    out.append(backend.call("music_stream_url", {"url": "http://radio.example/live.mp3"}))
+    out.append(backend.call("music_stream_url", {"url": "https://127.0.0.1/live.mp3"}))
     return out
 
 def main():

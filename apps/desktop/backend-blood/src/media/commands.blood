@@ -58,13 +58,30 @@ pub fn pdf_document_stream_url(
 pub fn music_stream_url(
     mut app: omega_notes.app.runtime.AppContext,
     source_url: str,
-) -> str needs { std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
     let source: str = omega_notes.web.parse_public_https_url(source_url)?
     let stream = ensure_stream(mut app)?
     let url_opt: Option<str> = try { omega_notes.media.stream.remote_url(mut stream, source)? } catch { std.os.Errno { .. } => fail omega_notes.app.runtime.error("Não foi possível preparar a estação.") }
     app.media_stream = stream
     match url_opt {
-        .Some(url) => url,
+        .Some(url) => {
+            let last_slash: Option<u64> = .None
+            for i in 0..url.len() {
+                if url.byte(i) == '/' {
+                    last_slash = .Some(i)
+                }
+            }
+            if last_slash is .Some(cut) {
+                let source_id: str = url[cut + 1..].clone()
+                let app_directory: Option<str> = try { .Some(omega_notes.app.runtime.app_directory(app)?) } catch {
+                    omega_notes.app.runtime.RuntimeError { .. } => .None,
+                }
+                if app_directory is .Some(dir) {
+                    omega_notes.media.stream.register_remote_source(dir, source_id, source.clone())
+                }
+            }
+            url
+        }
         .None => fail omega_notes.app.runtime.error("MUSIC_URL_INVALID"),
     }
 }
