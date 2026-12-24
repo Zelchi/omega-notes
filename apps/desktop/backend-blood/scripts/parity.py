@@ -138,6 +138,12 @@ def run_flow(backend, base):
     time.sleep(0.02)
     out.append(backend.call("create_note", {"noteTitle": "Canvas", "kind": "canvas"}))
     out.append(backend.call("list_notes", {}))
+    stream_resp, stream_events = backend.call_with_events("stream_note_summaries", {"vaultId": vault_id, "observerId": "parity-observer", "resetObserverSnapshot": True, "external": True, "operationId": None, "onItem": {"__omegaChannel": "018f4f1a-7b2c-7abc-8def-0123456789ab"}})
+    out.append(stream_resp)
+    def stream_key(event):
+        payload = event.get("payload", {})
+        return (0, payload.get("data", {}).get("title", "")) if isinstance(payload, dict) and payload.get("event") == "item" else (1, "")
+    stream_events.sort(key=stream_key)
     doc = r["result"]["document"]
     out.append(backend.call("save_note", {"vaultId": vault_id, "noteId": note_id, "noteTitle": "Título novo", "document": doc, "expectedNote": {"title": "Minha nota", "document": doc}}))
     out.append(backend.call("save_note", {"vaultId": vault_id, "noteId": note_id, "noteTitle": "Conflito", "document": doc, "expectedNote": {"title": "Old", "document": doc}}))
@@ -173,7 +179,7 @@ def run_flow(backend, base):
     out.append(backend.call("music_stream_url", {"url": "https://radio.example/live.mp3"}))
     out.append(backend.call("music_stream_url", {"url": "http://radio.example/live.mp3"}))
     out.append(backend.call("music_stream_url", {"url": "https://127.0.0.1/live.mp3"}))
-    return out
+    return out, stream_events
 
 def run_ai_flow(backend, vault_id):
     responses = []
@@ -215,12 +221,11 @@ def main():
         blood = Backend(BLOOD, base / "blood", env=env)
         try:
             assert rust.ready == blood.ready == '{"ready":true}', (rust.ready, blood.ready)
-            rr = run_flow(rust, base)
-            blood_vault = None
+            rr, rse = run_flow(rust, base)
             # Reuse the vault created by the base flow for AI parity.
             vaults = rust.call("list_vaults")
             rust_vault = vaults["result"]["vaults"][0]["id"] if vaults.get("result") else None
-            br = run_flow(blood, base)
+            br, bse = run_flow(blood, base)
             blood_vaults = blood.call("list_vaults")
             blood_vault = blood_vaults["result"]["vaults"][0]["id"] if blood_vaults.get("result") else None
             air, aie = run_ai_flow(rust, rust_vault)
@@ -228,14 +233,19 @@ def main():
         finally:
             rust.close(); blood.close()
         mismatches = 0
-        if len(rr) != len(br) or len(air) != len(aib) or len(aie) != len(aieb):
+        if len(rr) != len(br) or len(rse) != len(bse) or len(air) != len(aib) or len(aie) != len(aieb):
             mismatches += 1
-            print(f"COUNT MISMATCH: flows={len(rr)}/{len(br)} ai={len(air)}/{len(aib)} events={len(aie)}/{len(aieb)}")
+            print(f"COUNT MISMATCH: flows={len(rr)}/{len(br)} stream={len(rse)}/{len(bse)} ai={len(air)}/{len(aib)} events={len(aie)}/{len(aieb)}")
         for i, (a, b) in enumerate(zip(rr, br)):
             na, nb = norm(a), norm(b)
             if na != nb:
                 mismatches += 1
                 print(f"MISMATCH #{i}\n  rust:  {json.dumps(na, ensure_ascii=False)}\n  blood: {json.dumps(nb, ensure_ascii=False)}")
+        for i, (a, b) in enumerate(zip(rse, bse)):
+            na, nb = norm(a), norm(b)
+            if na != nb:
+                mismatches += 1
+                print(f"CHANNEL EVENT MISMATCH #{i}\n  rust:  {json.dumps(na, ensure_ascii=False)}\n  blood: {json.dumps(nb, ensure_ascii=False)}")
         for i, (a, b) in enumerate(zip(air, aib)):
             na, nb = norm(a), norm(b)
             if na != nb:
@@ -248,7 +258,7 @@ def main():
                 print(f"AI EVENT MISMATCH #{i}\n  rust:  {json.dumps(na, ensure_ascii=False)}\n  blood: {json.dumps(nb, ensure_ascii=False)}")
         if mismatches:
             sys.exit(1)
-        print(f"parity ok: {len(rr)} command responses + {len(air)} AI responses + {sum(len(x) for x in aie)} AI events matched")
+        print(f"parity ok: {len(rr)} command responses + {len(rse)} channel events + {len(air)} AI responses + {sum(len(x) for x in aie)} AI events matched")
     finally:
         shutil.rmtree(base, ignore_errors=True)
 

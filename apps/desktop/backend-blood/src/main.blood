@@ -25,6 +25,51 @@ priv fn is_ai_codex_command(command: str) -> bool {
     command == "ai_connect" || command == "ai_status" || command == "ai_login" || command == "ai_models" || command == "ai_send" || command == "ai_steer" || command == "ai_cancel" || command == "ai_disconnect"
 }
 
+priv fn channel_id(args: std.json.Value, key: str) -> Option<str> {
+    let value_opt: Option<std.json.Value> = try { .Some(args.get(key)?) } catch { NotFound { .. } => .None }
+    match value_opt {
+        .Some(value) => match value.get_view("__omegaChannel") {
+            .Some(channel) => channel.as_str(),
+            .None => .None,
+        },
+        .None => .None,
+    }
+}
+
+priv fn write_channel_line(channel: str, payload_json: str) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let channel_json: str = std.json.encode<str>(channel.clone())
+    write_line("{\"channel\":${channel_json},\"payload\":${payload_json}}\n")?
+}
+
+priv fn valid_uuid_text(value: str) -> bool {
+    try {
+        let _ = std.Uuid.parse(value)?
+        true
+    } catch {
+        std.Malformed { .. } => false,
+    }
+}
+
+priv fn arg_str_result(args: std.json.Value, key: str) -> Result<str, str> {
+    match args.get_view(key) {
+        .Some(value) => match value.as_str() {
+            .Some(text) => .Ok(text),
+            .None => .Err("Invalid argument ${key}".clone()),
+        },
+        .None => .Err("Invalid argument ${key}".clone()),
+    }
+}
+
+priv fn arg_bool_result(args: std.json.Value, key: str) -> Result<bool, str> {
+    match args.get_view(key) {
+        .Some(value) => match value.as_bool() {
+            .Some(flag) => .Ok(flag),
+            .None => .Err("Invalid argument ${key}".clone()),
+        },
+        .None => .Err("Invalid argument ${key}".clone()),
+    }
+}
+
 priv fn process_line(
     mut app: omega_notes.app.runtime.AppContext,
     line: str,
@@ -55,6 +100,78 @@ priv fn process_line(
             std.sys.Stdio.write_out(std.bytes.of_str("{\"protocolError\":${encoded}}\n")) catch { std.sys.IoError { .. } => {} }
             return
         },
+    }
+    if request.command == "stream_note_summaries" {
+        let vault_res = arg_str_result(request.args.clone(), "vaultId")
+        let vault_id: str = match vault_res { .Ok(v) => v, .Err(message) => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return } }
+        let observer_res = arg_str_result(request.args.clone(), "observerId")
+        let observer_id: str = match observer_res { .Ok(v) => v, .Err(message) => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return } }
+        let reset_res = arg_bool_result(request.args.clone(), "resetObserverSnapshot")
+        let reset: bool = match reset_res { .Ok(v) => v, .Err(message) => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return } }
+        let external: bool = match request.args.get_view("external") {
+            .Some(value) => match value.as_bool() { .Some(v) => v, .None => false },
+            .None => false,
+        }
+        let channel_opt: Option<str> = channel_id(request.args.clone(), "onItem")
+        let channel: str = match channel_opt {
+            .Some(id) => if valid_uuid_text(id.clone()) { id } else { write_error(request.id, "Invalid channel onItem") catch { std.sys.IoError { .. } => {} }; return },
+            .None => { write_error(request.id, "Invalid channel onItem") catch { std.sys.IoError { .. } => {} }; return },
+        }
+        if observer_id.is_empty() || observer_id.len() > 128 {
+            write_error(request.id, "NOTE_READ_FAILED") catch { std.sys.IoError { .. } => {} }
+            return
+        }
+        let active_ok: bool = match app.active.clone() {
+            .Some(active) => active.id == vault_id,
+            .None => false,
+        }
+        if !active_ok {
+            write_error(request.id, "NOTE_LOAD_VAULT_CHANGED") catch { std.sys.IoError { .. } => {} }
+            return
+        }
+        let dirs_opt: Option<(str, str)> = try { .Some(omega_notes.app.runtime.notes_and_backups_dirs(app.clone())?) } catch {
+            omega_notes.app.runtime.RuntimeError { .. } => .None,
+        }
+        if dirs_opt is .None {
+            write_error(request.id, "NOTE_LOAD_VAULT_CHANGED") catch { std.sys.IoError { .. } => {} }
+            return
+        }
+        let dirs: (str, str) = dirs_opt ?? ("".clone(), "".clone())
+        let directory: str = dirs.0
+        let backups: str = dirs.1
+        if reset && external {
+            let snapshot_opt: Option<Map<str, omega_notes.notes.ExternalFileStamp>> = try { .Some(omega_notes.notes.scan_external_snapshot(directory.clone())?) } catch {
+                omega_notes.notes.NoteError { .. } => .None,
+            }
+            if snapshot_opt is .Some(snapshot) {
+                omega_notes.notes.store_external_snapshot(mut app.observers, observer_id.clone(), directory.clone(), snapshot)
+            }
+        }
+        let collected_opt: Option<(Vec<omega_notes.notes.NoteSummary>, Vec<omega_notes.notes.NoteLoadIssue>, Map<str, str>)> = try {
+            .Some(omega_notes.app.library.collect_note_summaries(directory.clone(), backups.clone())?)
+        } catch {
+            omega_notes.notes.NoteError { message } => {
+                write_error(request.id, message) catch { std.sys.IoError { .. } => {} }
+                return
+            },
+        }
+        if collected_opt is .None {
+            write_error(request.id, "NOTE_READ_FAILED") catch { std.sys.IoError { .. } => {} }
+            return
+        }
+        let collected = collected_opt ?? (Vec.new(), Vec.new(), Map.new<str, str>())
+        let summaries: Vec<omega_notes.notes.NoteSummary> = collected.0
+        let issues: Vec<omega_notes.notes.NoteLoadIssue> = collected.1
+        let titles: Map<str, str> = collected.2
+        for summary in summaries {
+            let encoded: str = std.json.encode<omega_notes.notes.NoteSummary>(summary)
+            write_channel_line(channel.clone(), "{\"event\":\"item\",\"data\":${encoded}}") catch { std.sys.IoError { .. } => {} }
+        }
+        let issues_json: str = std.json.encode<Vec<omega_notes.notes.NoteLoadIssue>>(issues)
+        let titles_json: str = std.json.encode<Map<str, str>>(titles)
+        write_channel_line(channel, "{\"event\":\"complete\",\"data\":{\"issues\":${issues_json},\"referenceTitles\":${titles_json}}}") catch { std.sys.IoError { .. } => {} }
+        write_result(request.id, std.json.Value.Null) catch { std.sys.IoError { .. } => {} }
+        return
     }
     if is_ai_codex_command(request.command.clone()) {
         std.sync.Shared.with_mutex(ai_requests, { mut queue => queue.push(trimmed.clone()) })

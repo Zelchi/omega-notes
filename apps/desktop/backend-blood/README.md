@@ -34,17 +34,20 @@ blood build -o ./omega-notes-backend
 - `src/dispatch.blood` + `src/main.blood` — dispatch dos comandos restantes e
   protocolo JSON-lines (`ready`, `id`/`result`/`error`, `protocolError`).
   O modo Gambiarra e o terminal PTY foram removidos deste backend Blood (e o
-  pacote `pty` foi retirado de `package.blood`).
+  pacote `pty` foi retirado de `package.blood`). O backend Rust/frontend de
+  referência mantém esses comandos; essa divergência é intencional e o harness
+  de paridade não compara `terminal_*`.
 
 ## Paridade com o backend Rust
 
 `scripts/parity.py` executa o binário Rust (`apps/desktop/backend/target/debug/omega-notes-backend`)
 e o binário Blood lado a lado, com diretórios temporários separados, comparando as
-respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 32 comandos + fluxo AI/eventos: vaults, notas
+respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 33 comandos + 3 eventos de canal + fluxo AI/eventos: vaults, notas
 (texto/canvas), save/conflito, rename, delete/restore, erros, kanban/pomodoro,
 importação de áudio, URL de streaming, ciclo completo de PDF/highlights, e fluxo
 AI Codex com fake app-server (connect/status/models/login/send com histórico/cancel/
-disconnect + eventos `ai-event`).
+disconnect + eventos `ai-event`) e `stream_note_summaries` via canal (`onItem`
+com eventos `item`/`complete`).
 
 ```sh
 PATH="$HOME/.cargo/bin:$PATH" cargo build --locked --manifest-path ../backend/Cargo.toml
@@ -82,6 +85,7 @@ python3 scripts/parity.py
   portado com rollback/recover/commit.
 - Observer incremental de mudanças externas portado (snapshot por observer, TTL,
   diff pendente por token, acknowledge e `notes_changes` incremental).
+- Canais: `stream_note_summaries` emite eventos `{"channel":"<id>","payload":{"event":"item"|"complete","data":...}}` e atualiza snapshot externo quando solicitado; paridade validada no harness.
 - `media/stream`: handler HTTP/1.1 local, ranges, CORS, listener TCP/accept loop,
   proxy ao vivo de rádio (`web.fetch_audio_bytes`) e validação de URL pública;
   o `main` agora inicia o listener em loopback, injeta porta/token reais no
