@@ -173,6 +173,10 @@ def run_flow(backend, base):
     out.append(backend.call("music_stream_url", {"url": "https://radio.example/live.mp3"}))
     out.append(backend.call("music_stream_url", {"url": "http://radio.example/live.mp3"}))
     out.append(backend.call("music_stream_url", {"url": "https://127.0.0.1/live.mp3"}))
+    out.append(backend.call("terminal_sync_instructions", {"vaultId": vault_id, "enabled": True}))
+    out.append(backend.call("terminal_open", {"vaultId": vault_id, "sessionId": "not-a-uuid", "providerId": "codex", "cols": 80, "rows": 24, "output": {"__omegaChannel": "018f4f1a-7b2c-7abc-8def-0123456789ab"}}))
+    out.append(backend.call("terminal_close", {"sessionId": "018f4f1a-7b2c-7abc-8def-0123456789ab"}))
+    out.append(backend.call("terminal_sync_instructions", {"enabled": False}))
     return out
 
 def run_ai_flow(backend, vault_id):

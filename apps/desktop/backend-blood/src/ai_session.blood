@@ -181,12 +181,41 @@ priv fn send_rpc(mut proc: std.sys.PipeChild, id: u64, method: str, params_json:
     write_proc_line(mut proc, line)
 }
 
-priv fn thread_start_params(model: Option<str>, cwd: str) -> str {
+priv fn thread_start_params(model: Option<str>, cwd: str, config_json: str) -> str {
     let model_json: str = match model {
         .Some(m) => std.json.encode<str>(m),
         .None => "null",
     }
-    "{\"model\":${model_json},\"ephemeral\":true,\"environments\":[],\"selectedCapabilityRoots\":[],\"approvalPolicy\":\"never\",\"sandbox\":\"read-only\",\"cwd\":${std.json.encode<str>(cwd)},\"developerInstructions\":${std.json.encode<str>(omega_notes.ai.CODEX_DEVELOPER_INSTRUCTIONS)},\"dynamicTools\":${omega_notes.ai.ai_tool_definitions_json()}}"
+    "{\"model\":${model_json},\"ephemeral\":true,\"environments\":[],\"selectedCapabilityRoots\":[],\"approvalPolicy\":\"never\",\"sandbox\":\"read-only\",\"config\":${config_json},\"cwd\":${std.json.encode<str>(cwd)},\"developerInstructions\":${std.json.encode<str>(omega_notes.ai.CODEX_DEVELOPER_INSTRUCTIONS)},\"dynamicTools\":${omega_notes.ai.ai_tool_definitions_json()}}"
+}
+
+priv fn build_codex_config(effective: std.json.Value) -> Result<str, str> {
+    let config_val: std.json.Value = omega_notes.ai.field_value(effective, "config")
+    let mut_json: str = ""
+    let servers_val: std.json.Value = omega_notes.ai.field_value(config_val, "mcp_servers")
+    match servers_val {
+        std.json.Value.Object { keys, values } => {
+            let count: u64 = keys.len()
+            let entries: Vec<str> = Vec.new()
+            let idx: u64 = 0u64
+            while idx < count {
+                let name: str = keys.get(idx)
+                let server: std.json.Value = values.get(idx)
+                let command: str = omega_notes.ai.field_str(server.clone(), "command")
+                let url: str = omega_notes.ai.field_str(server, "url")
+                let transport_field: str = if !command.trim().is_empty() { "command".clone() } else if !url.trim().is_empty() { "url".clone() } else { return .Err("AI_PROTOCOL_ERROR".clone()) }
+                let transport_value: str = if transport_field == "command" { std.json.encode<str>(command) } else { std.json.encode<str>(url) }
+                entries.push("${std.json.encode<str>(name)}:{\"enabled\":false,\"${transport_field}\":${transport_value}}")
+                idx += 1u64
+            }
+            if entries.len() > 0u64 {
+                let joined: str = std.text.join(entries, ",")
+                mut_json = ",\"mcp_servers\":{${joined}}"
+            }
+        },
+        _ => {},
+    }
+    .Ok("{\"features.shell_tool\":false,\"features.unified_exec\":false,\"features.apps\":false,\"features.plugins\":false,\"features.memories\":false,\"features.hooks\":false,\"features.computer_use\":false,\"features.browser_use\":false,\"features.browser_use_external\":false,\"features.image_generation\":false,\"features.view_image\":false,\"features.code_mode\":false,\"features.code_mode_host\":false,\"features.goals\":false,\"features.fast_mode\":true,\"web_search\":\"disabled\",\"model_provider\":\"openai\"${mut_json}}")
 }
 
 
@@ -409,9 +438,9 @@ pub fn codex_event_loop(
                             } else {
                                 next_rpc += 1u64
                                 pending_rpc_id = next_rpc
-                                pending_kind = "thread_start"
+                                pending_kind = "config_read"
                                 pending_cmd_id = request.id
-                                let sent: bool = send_rpc(mut proc, next_rpc, "thread/start", thread_start_params(model.clone(), vault_root.clone()))
+                                let sent: bool = send_rpc(mut proc, next_rpc, "config/read", "{\"includeLayers\":false}")
                                 if !sent {
                                     pending_rpc_id = 0u64
                                     queue_push(responses, error_line(request.id, "AI_DISCONNECTED"))
@@ -677,6 +706,33 @@ pub fn codex_event_loop(
                                                     queue_push(responses, request_line(pending_cmd_id, "[${joined}]"))
                                                     pending_rpc_id = 0u64
                                                     pending_kind = ""
+                                                }
+                                            }
+                                        } else if pending_kind == "config_read" {
+                                            if had_error {
+                                                queue_push(responses, error_line(pending_cmd_id, error_message))
+                                                pending_rpc_id = 0u64
+                                                pending_kind = ""
+                                            } else {
+                                                let built = build_codex_config(result)
+                                                match built {
+                                                    .Ok(config_json) => {
+                                                        next_rpc += 1u64
+                                                        pending_rpc_id = next_rpc
+                                                        pending_kind = "thread_start"
+                                                        let sent: bool = send_rpc(mut proc, next_rpc, "thread/start", thread_start_params(pending_model.clone(), pending_cwd.clone(), config_json))
+                                                        if !sent {
+                                                            queue_push(responses, error_line(pending_cmd_id, "AI_DISCONNECTED"))
+                                                            pending_rpc_id = 0u64
+                                                            pending_kind = ""
+                                                            connected = false
+                                                        }
+                                                    },
+                                                    .Err(code) => {
+                                                        queue_push(responses, error_line(pending_cmd_id, code))
+                                                        pending_rpc_id = 0u64
+                                                        pending_kind = ""
+                                                    },
                                                 }
                                             }
                                         } else if pending_kind == "thread_start" {

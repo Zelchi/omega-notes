@@ -39,11 +39,12 @@ blood build -o ./omega-notes-backend
 
 `scripts/parity.py` executa o binário Rust (`apps/desktop/backend/target/debug/omega-notes-backend`)
 e o binário Blood lado a lado, com diretórios temporários separados, comparando as
-respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 32 comandos + fluxo AI/eventos: vaults, notas
+respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 36 comandos + fluxo AI/eventos: vaults, notas
 (texto/canvas), save/conflito, rename, delete/restore, erros, kanban/pomodoro,
 importação de áudio, URL de streaming, ciclo completo de PDF/highlights, e fluxo
 AI Codex com fake app-server (connect/status/models/login/send com histórico/cancel/
-disconnect + eventos `ai-event`).
+disconnect + eventos `ai-event`) e caminho de terminal (`terminal_sync_instructions`/
+`terminal_open` com canal/erro, `terminal_close`).
 
 ```sh
 PATH="$HOME/.cargo/bin:$PATH" cargo build --locked --manifest-path ../backend/Cargo.toml
@@ -64,13 +65,17 @@ python3 scripts/parity.py
   (`delta`/`message`/`completed`/`error`/`account`), `turn/steer` e
   `turn/interrupt` via `ai_cancel`, além de `item/tool/call` executando as
   ferramentas de notas (`list_notes`, `search_notes`, `get_recent_notes`, `read_note`,
-  `read_notes`) e `dynamicTools`/`developerInstructions` no `thread/start`. O
+  `read_notes`, `get_note_outline`, `read_note_section`, `get_kanban_board`) e
+  `dynamicTools`/`developerInstructions` no `thread/start`; antes da thread o worker
+  faz `config/read` e envia `config` desabilitando os `mcp_servers` configurados
+  (mesmos flags de features/web_search do Rust, MCP desligado). O
   histórico do chat Codex do vault é restaurado como transcrição JSON no primeiro
   `turn/start` de uma thread (até 40 mensagens / 60k caracteres), igual ao Rust.
   Validado por `scripts/ai_codex_smoke.py` (fake `codex` persistente: connect/status/
   models/login, histórico no turn/start, tool call, steer, cancel/interrupt, eventos)
   e pela paridade Rust vs Blood de AI/eventos em `scripts/parity.py`. Ainda faltam
-  MCP completo e as demais ferramentas de notas (estrutura/links/kanban/estudo).
+  MCP servidor ativo (o Rust também desabilita MCP configurado) e as demais
+  ferramentas de notas (segmentos, conexões/overview/links/estudo).
 - Journal persistente de rename (`.rename-in-progress` + `manifest.json`) foi
   portado com rollback/recover/commit.
 - Observer incremental de mudanças externas portado (snapshot por observer, TTL,

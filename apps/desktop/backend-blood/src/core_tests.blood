@@ -480,3 +480,82 @@ test "ai note tools list recent and read many with per-note errors" {
         assert missing_code == "AI_NOTE_NOT_FOUND"
     }
 }
+
+test "ai note tools outline and read note section" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-ai-structure")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+        let (notes_dir, backups_dir) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+        let markup: str = "Antes\n# Título\ncorpo\n## Sub\nmais\n```\n# não título\n```\nfim"
+        let doc: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+            version: 1,
+            page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
+            elements: [omega_notes.notes.NoteElement.Text {
+                id: std.Uuid.v7()?.text(),
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 100.0,
+                text: markup,
+                alignment: .Left,
+            }],
+        }
+        let note_id: str = std.Uuid.v7()?.text()
+        let _ = omega_notes.notes.write_note(notes_dir, backups_dir, note_id.clone(), "Estruturada", doc)?
+        let outline_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let outline_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "get_note_outline", outline_args)
+        let outline: std.json.Value = match outline_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let outline_text: str = std.json.Value.encode(outline)
+        assert outline_text.contains("\"total\":2")
+        assert outline_text.contains("Título") && outline_text.contains("Sub")
+        let section_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\",\"sectionId\":1}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let section_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "read_note_section", section_args)
+        let section: std.json.Value = match section_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let section_text: str = std.json.Value.encode(section)
+        assert section_text.contains("corpo") && section_text.contains("## Sub") && section_text.contains("não título")
+        let missing_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\",\"sectionId\":99}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let missing_res = omega_notes.ai.run_note_tool(app, vault_id, "read_note_section", missing_args)
+        let missing_code: str = match missing_res { .Ok(_) => "".clone(), .Err(code) => code }
+        assert missing_code == "AI_SECTION_NOT_FOUND"
+    }
+}
+
+test "ai note tool reads kanban board with filters and positions" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-ai-kanban")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+        let item: omega_notes.vaults.kanban.Item = omega_notes.vaults.kanban.Item {
+            id: std.Uuid.v7()?.text(),
+            title: "Cartão IA",
+            status: .ToDo,
+            priority: .High,
+            labels: ["ia", "teste"],
+            due_date: .Some("2026-01-01".clone()),
+        }
+        let limits: Map<str, u64> = Map.new<str, u64>()
+        limits.insert("toDo".clone(), 3u64)
+        omega_notes.vaults.kanban.save_kanban(app, vault_id.clone(), [item], limits)?
+        let args: std.json.Value = std.json.Value.parse("{\"column\":\"toDo\",\"priority\":\"high\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let result = omega_notes.ai.run_note_tool(app, vault_id.clone(), "get_kanban_board", args)
+        let board: std.json.Value = match result { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let text: str = std.json.Value.encode(board)
+        assert text.contains("Cartão IA") && text.contains("\"column\":\"toDo\"") && text.contains("\"priority\":\"high\"")
+        assert text.contains("2026-01-01") && text.contains("\"wipLimit\":3") && text.contains("\"total\":1")
+        let bad_args: std.json.Value = std.json.Value.parse("{\"offset\":5}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let bad_res = omega_notes.ai.run_note_tool(app, vault_id, "get_kanban_board", bad_args)
+        let bad_code: str = match bad_res { .Ok(_) => "".clone(), .Err(code) => code }
+        assert bad_code == "AI_OFFSET_OUT_OF_RANGE"
+    }
+}

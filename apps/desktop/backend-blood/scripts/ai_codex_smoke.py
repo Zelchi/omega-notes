@@ -34,9 +34,20 @@ while True:
         send({'id':i,'result':{'authUrl':'https://auth.openai.com/login'}})
     elif m=='model/list':
         send({'id':i,'result':{'data':[{'model':'gpt-5','displayName':'GPT-5','isDefault':True}]}})
+    elif m=='config/read':
+        send({'id':i,'result':{'config':{'mcp_servers':{'local':{'command':'npx','args':['server']},'remote':{'url':'https://mcp.example'}}}}})
     elif m=='thread/start':
-        thread_id = 'thread-' + str(i)
-        send({'id':i,'result':{'thread':{'id':thread_id}}})
+        cfg = msg.get('params', {}).get('config', {})
+        servers = cfg.get('mcp_servers', {})
+        local = servers.get('local', {})
+        remote = servers.get('remote', {})
+        if (local.get('enabled') is not False or local.get('command') != 'npx'
+                or remote.get('enabled') is not False or remote.get('url') != 'https://mcp.example'
+                or cfg.get('features.fast_mode') is not True or cfg.get('web_search') != 'disabled'):
+            send({'id':i,'error':{'message':'MCP_CONFIG_BAD'}})
+        else:
+            thread_id = 'thread-' + str(i)
+            send({'id':i,'result':{'thread':{'id':thread_id}}})
     elif m=='turn/start':
         params = msg.get('params', {})
         text = params.get('input', [{}])[0].get('text', '')
