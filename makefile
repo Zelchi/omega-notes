@@ -1,4 +1,4 @@
-.PHONY: install dev dev\:linux dev\:win typecheck test test-backend test-electron build build-desktop
+.PHONY: install dev dev\:linux dev\:blood dev\:win typecheck test test-backend test-blood test-electron build build-desktop
 
 WINE ?= wine
 WINEPREFIX ?= $(HOME)/.local/share/omega-notes-wine64
@@ -11,6 +11,9 @@ dev:
 
 dev\:linux:
 	yarn dev:desktop:electron
+
+dev\:blood:
+	PATH="$(HOME)/.blood/bin:$$PATH" yarn dev:desktop:blood
 
 dev\:win:
 	@command -v "$(WINE)" >/dev/null 2>&1 || { printf '%s\n' 'Wine não encontrado; instale-o ou defina WINE=/caminho/para/wine.'; exit 1; }
@@ -26,6 +29,16 @@ test:
 
 test-backend:
 	yarn test:backend
+
+test-blood:
+	cd apps/desktop/backend-blood && PATH="$(HOME)/.blood/bin:$$PATH" blood check
+	cd apps/desktop/backend-blood && PATH="$(HOME)/.blood/bin:$$PATH" blood test
+	cd apps/desktop/backend-blood && PATH="$(HOME)/.blood/bin:$$PATH" blood build -o ./omega-notes-backend
+	cd apps/desktop/backend-blood && python3 scripts/ai_codex_smoke.py
+	cd apps/desktop/backend-blood && python3 scripts/mcp_smoke.py
+	cd apps/desktop/backend-blood && python3 scripts/cli_smoke.py
+	cd apps/desktop/backend-blood && python3 scripts/opencode_smoke.py
+	cd apps/desktop/backend-blood && python3 scripts/parity.py
 
 test-electron:
 	yarn test:electron

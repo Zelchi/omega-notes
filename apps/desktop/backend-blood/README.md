@@ -19,10 +19,10 @@ blood build -o ./omega-notes-backend
 export PATH="$HOME/.blood/bin:$PATH"
 OMEGA_DEV_DOCUMENTS=/tmp/omega-notes-test \
 OMEGA_DEV_PROFILE=/tmp/omega-notes-profile \
-yarn dev:desktop:blood
+make dev:blood
 ```
 
-`yarn dev:desktop:blood` compila este pacote e passa o binário ao Electron via
+`make dev:blood` compila este pacote e passa o binário ao Electron via
 `OMEGA_BACKEND`. Alternativamente, compile e rode `yarn dev:desktop:electron`
 com `OMEGA_BACKEND=/caminho/absoluto/omega-notes-backend`. Use
 `OMEGA_DEV_DOCUMENTS`/`OMEGA_DEV_PROFILE` para dados isolados: o backend Blood usa

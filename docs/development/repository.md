@@ -35,11 +35,11 @@ yarn dev:desktop
 ### Testar o app com o backend Blood
 
 No Linux/Electron em desenvolvimento, o backend pode ser trocado pelo binário Blood.
-O script compila `apps/desktop/backend-blood` e injeta `OMEGA_BACKEND` no Electron:
+`make dev:blood` compila `apps/desktop/backend-blood` e injeta `OMEGA_BACKEND` no Electron:
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"
-yarn dev:desktop:blood
+make dev:blood
 ```
 
 Para testar sem tocar nos dados reais, use diretórios isolados:
@@ -47,7 +47,7 @@ Para testar sem tocar nos dados reais, use diretórios isolados:
 ```sh
 OMEGA_DEV_DOCUMENTS=/tmp/omega-notes-test \
 OMEGA_DEV_PROFILE=/tmp/omega-notes-profile \
-yarn dev:desktop:blood
+make dev:blood
 ```
 
 O backend Blood grava em `Ômega Notes` (o Rust de debug usa `Ômega Notes Dev`), por
