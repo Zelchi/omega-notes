@@ -312,7 +312,9 @@ pub fn ai_tool_definitions_json() -> str {
     let overview_tool: str = "{\"type\":\"function\",\"name\":\"get_vault_overview\",\"description\":\"Summarize the authorized vault: readable notes, directed references, unique undirected connections, isolated notes and unresolved references. unreadableNotes reports incomplete results. Does not return note contents.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{},\"required\":[],\"additionalProperties\":false}}"
     let unresolved_tool: str = "{\"type\":\"function\",\"name\":\"find_unresolved_links\",\"description\":\"Find references to missing notes, excluding code and self-links. Returns source ID/title and the unresolved target, deduplicated per source. Optional noteId restricts the source note. unreadableNotes can make references appear missing. Paginate with offset, 100 per page. Targets are capped at 600 characters with targetTruncated; read the source note for full text.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"noteId\":${note_id_schema},\"offset\":${offset_schema}},\"required\":[],\"additionalProperties\":false}}"
     let path_tool: str = "{\"type\":\"function\",\"name\":\"find_connection_path\",\"description\":\"Find a shortest connection path between two note IDs in the authorized vault. Defaults to both directions (like the canvas); outgoing follows arrows only. maxDepth defaults to 12, maximum 32 links. depthLimited=true means a path may exist beyond the depth limit. unreadableNotes reports incomplete results.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"sourceId\":${note_id_schema},\"targetId\":${note_id_schema},\"direction\":{\"type\":\"string\",\"enum\":[\"outgoing\",\"both\"]},\"maxDepth\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":32}},\"required\":[\"sourceId\",\"targetId\"],\"additionalProperties\":false}}"
-    "[${list_tool},${search_tool},${recent_tool},${read_tool},${read_many_tool},${outline_tool},${read_section_tool},${kanban_tool},${connections_tool},${overview_tool},${unresolved_tool},${path_tool}]"
+    let segments_tool: str = "{\"type\":\"function\",\"name\":\"get_note_segments\",\"description\":\"Index a note's readable text into compact segments for targeted retrieval. Segments carry their h1-h6 heading path; Markdown tables are separate segments, fenced code is preserved, and image elements are omitted. Each entry includes its kind, heading path and character count. Returns 100 per page; continue with offset only when nextOffset is non-null. Segment IDs are note-revision local; refresh this index after edits.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"noteId\":${note_id_schema},\"offset\":${offset_schema}},\"required\":[\"noteId\"],\"additionalProperties\":false}}"
+    let read_segment_tool: str = "{\"type\":\"function\",\"name\":\"read_note_segment\",\"description\":\"Read one text or Markdown table segment by segmentId from get_note_segments. The result includes its title and heading path. offset and limit count Unicode characters within that segment; defaults/max 16000. Empty segments and out-of-range offsets return explicit errors. Segment IDs are note-revision local; refresh this index after edits.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"noteId\":${note_id_schema},\"segmentId\":{\"type\":\"integer\",\"minimum\":1},\"offset\":${offset_schema},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":16000}},\"required\":[\"noteId\",\"segmentId\"],\"additionalProperties\":false}}"
+    "[${list_tool},${search_tool},${recent_tool},${read_tool},${read_many_tool},${outline_tool},${read_section_tool},${segments_tool},${read_segment_tool},${kanban_tool},${connections_tool},${overview_tool},${unresolved_tool},${path_tool}]"
 }
 
 fn codex_spawn(app: omega_notes.app.runtime.AppContext) -> std.sys.PipeChild needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
@@ -666,6 +668,320 @@ priv fn ai_graph_has_note(graph: AiGraph, id: str) -> bool {
     false
 }
 
+priv struct AiMdHeading {
+    level: u64
+    title: str
+}
+
+priv struct AiSegment {
+    id: u64
+    kind: str
+    title: str
+    heading_path_json: str
+    start: u64
+    end: u64
+}
+
+priv fn ai_is_ws_char(c: std.text.Char) -> bool {
+    std.text.is_whitespace(c)
+}
+
+priv fn ai_line_body(line: str) -> str {
+    let end: u64 = line.len()
+    while end > 0u64 && (line.byte(end - 1u64) == '\n' || line.byte(end - 1u64) == '\r') {
+        end -= 1u64
+    }
+    line[0..end].clone()
+}
+
+priv fn ai_trim_range(contents: str, start: u64, end: u64) -> Option<(u64, u64)> {
+    if start >= end { return .None }
+    let raw: str = contents[start..end].clone()
+    let len: u64 = raw.len()
+    let lead: u64 = 0u64
+    while lead < len {
+        let b: u8 = raw.byte(lead)
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' { lead += 1u64 } else { break }
+    }
+    if lead >= len { return .None }
+    let tail: u64 = len
+    while tail > lead {
+        let b: u8 = raw.byte(tail - 1u64)
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' { tail -= 1u64 } else { break }
+    }
+    .Some((start + lead, start + tail))
+}
+
+priv fn ai_has_unescaped_pipe(line: str) -> bool {
+    let escaped: bool = false
+    for ch in line.chars() {
+        if ch == '|' && !escaped { return true }
+        if ch == '\\' {
+            escaped = !escaped
+        } else {
+            escaped = false
+        }
+    }
+    false
+}
+
+priv fn ai_is_table_delimiter(line: str) -> bool {
+    if !ai_has_unescaped_pipe(line.clone()) { return false }
+    let trimmed: str = line.trim()
+    let start: u64 = if trimmed.starts_with("|") { 1u64 } else { 0u64 }
+    let end: u64 = if trimmed.len() > start && trimmed.ends_with("|") { trimmed.len() - 1u64 } else { trimmed.len() }
+    let core: str = trimmed[start..end].clone()
+    let cells: Vec<str> = Vec.new()
+    for part in core.split("|") {
+        cells.push(part.clone())
+    }
+    if cells.len() == 0u64 { return false }
+    for cell in cells {
+        let c: str = cell.trim()
+        if c.len() == 0u64 { return false }
+        let hyphens: u64 = 0u64
+        for i in 0..c.len() {
+            let b: u8 = c.byte(i)
+            if b == '-' { hyphens += 1u64 }
+            else if b != ':' { return false }
+        }
+        if hyphens < 3u64 { return false }
+    }
+    true
+}
+
+priv fn ai_fence(line: str) -> Option<(u8, u64)> {
+    let trimmed: str = line.trim()
+    if trimmed.len() == 0u64 { return .None }
+    let marker: u8 = trimmed.byte(0)
+    if marker != '`' && marker != '~' { return .None }
+    let length: u64 = 0u64
+    while length < trimmed.len() && trimmed.byte(length) == marker { length += 1u64 }
+    if length < 3u64 { return .None }
+    let rest: str = trimmed[length..].clone()
+    if marker == '`' && rest.contains("`") { return .None }
+    .Some((marker, length))
+}
+
+priv fn ai_closes_fence(line: str, marker: u8, open_len: u64) -> bool {
+    let trimmed: str = line.trim()
+    let length: u64 = 0u64
+    while length < trimmed.len() && trimmed.byte(length) == marker { length += 1u64 }
+    length >= open_len && trimmed[length..].trim().is_empty()
+}
+
+priv fn ai_md_heading(line: str) -> Option<(u64, str)> {
+    let off: u64 = 0u64
+    while off < line.len() && (line.byte(off) == ' ' || line.byte(off) == '\t') { off += 1u64 }
+    let trimmed: str = line[off..].clone()
+    let level: u64 = 0u64
+    while level < trimmed.len() && trimmed.byte(level) == '#' { level += 1u64 }
+    if level < 1u64 || level > 6u64 { return .None }
+    if level < trimmed.len() && trimmed.byte(level) != ' ' && trimmed.byte(level) != '\t' { return .None }
+    let rest: str = trimmed[level..].clone()
+    let title: str = rest.trim()
+    .Some((level, title.clone()))
+}
+
+priv fn ai_heading_path_json(path: Vec<AiMdHeading>) -> str {
+    let parts: Vec<str> = Vec.new()
+    for heading in path {
+        parts.push("{\"level\":${heading.level},\"title\":${std.json.encode<str>(heading.title)}}")
+    }
+    "[${std.text.join(parts, ",")}]"
+}
+
+priv fn ai_md_heading_title(path: Vec<AiMdHeading>) -> str {
+    let title: str = ""
+    for heading in path {
+        if !heading.title.is_empty() { title = heading.title.clone() }
+    }
+    if title.is_empty() { "Introdução".clone() } else { title }
+}
+
+priv fn ai_char_utf8_len(c: std.text.Char) -> u64 {
+    let s: str = ""
+    s.push_char(c)
+    s.len()
+}
+
+priv fn ai_md_split_range(
+    contents: str,
+    kind: str,
+    heading_path: Vec<AiMdHeading>,
+    start_in: u64,
+    end: u64,
+    mut segments: Vec<AiSegment>,
+    mut table_number: u64,
+) -> u64 {
+    let trimmed = ai_trim_range(contents.clone(), start_in, end)
+    if trimmed is .None { return table_number }
+    let pair = trimmed ?? (start_in, end)
+    let mut_start: u64 = pair.0
+    let range_end: u64 = pair.1
+    if kind == "table" {
+        table_number += 1u64
+        let title: str = "Tabela ${table_number}"
+        let hp: str = ai_heading_path_json(heading_path)
+        segments.push(AiSegment { id: segments.len() + 1u64, kind: kind.clone(), title, heading_path_json: hp, start: mut_start, end: range_end })
+        return table_number
+    }
+    let title: str = ai_md_heading_title(heading_path.clone())
+    let hp: str = ai_heading_path_json(heading_path)
+    while mut_start < range_end {
+        let remaining: str = contents[mut_start..range_end].clone()
+        let candidate: str = ai_slice_chars(remaining.clone(), 0u64, 4000u64)
+        let length: u64 = candidate.len()
+        if length < remaining.len() {
+            let nl_opt: Option<u64> = try { .Some(candidate.find_from("\n", 0u64)?) } catch { NotFound { .. } => .None }
+            let last_nl: Option<u64> = .None
+            let scan: u64 = 0u64
+            while scan < candidate.len() {
+                let found: Option<u64> = try { .Some(candidate.find_from("\n", scan)?) } catch { NotFound { .. } => .None }
+                if found is .None { break }
+                let at: u64 = found ?? 0u64
+                last_nl = .Some(at + 1u64)
+                scan = at + 1u64
+            }
+            let boundary: u64 = 0u64
+            match last_nl {
+                .Some(value) => if value > length / 2u64 { boundary = value },
+                .None => {},
+            }
+            if boundary == 0u64 {
+                let ws_boundary: u64 = 0u64
+                let seen: u64 = 0u64
+                for ch in candidate[0..length].chars() {
+                    let blen: u64 = ai_char_utf8_len(ch)
+                    if std.text.is_whitespace(ch) { ws_boundary = seen + blen }
+                    seen += blen
+                }
+                if ws_boundary > length / 2u64 { boundary = ws_boundary }
+            }
+            if boundary > 0u64 { length = boundary }
+        }
+        let chunk_end: u64 = mut_start + length
+        let chunk_trim = ai_trim_range(contents.clone(), mut_start, chunk_end)
+        match chunk_trim {
+            .Some(cp) => segments.push(AiSegment { id: segments.len() + 1u64, kind: kind.clone(), title: title.clone(), heading_path_json: hp.clone(), start: cp.0, end: cp.1 }),
+            .None => {},
+        }
+        mut_start = chunk_end
+        while mut_start < range_end {
+            let next_str: str = contents[mut_start..range_end].clone()
+            let first_opt: Option<std.text.Char> = .None
+            for ch in next_str.chars() {
+                first_opt = .Some(ch)
+                break
+            }
+            match first_opt {
+                .Some(ch) => {
+                    if !std.text.is_whitespace(ch) { break }
+                    mut_start += ai_char_utf8_len(ch)
+                },
+                .None => break,
+            }
+        }
+    }
+    table_number
+}
+
+priv fn ai_markdown_segments(contents: str) -> Vec<AiSegment> {
+    let starts: Vec<u64> = Vec.new()
+    let ends: Vec<u64> = Vec.new()
+    let len: u64 = contents.len()
+    let cursor: u64 = 0u64
+    while cursor < len {
+        let nl_opt: Option<u64> = try { .Some(contents.find_from("\n", cursor)?) } catch { NotFound { .. } => .None }
+        let next: u64 = match nl_opt {
+            .Some(value) => value + 1u64,
+            .None => len,
+        }
+        starts.push(cursor)
+        ends.push(next)
+        cursor = next
+    }
+    let segments: Vec<AiSegment> = Vec.new()
+    let heading_path: Vec<AiMdHeading> = Vec.new()
+    let prose_start: Option<u64> = .None
+    let fence_marker: u8 = 0u8
+    let fence_len: u64 = 0u64
+    let table_number: u64 = 0u64
+    let index: u64 = 0u64
+    let line_count: u64 = starts.len()
+    while index < line_count {
+        let line: str = ai_line_body(contents[starts[index]..ends[index]].clone())
+        if fence_len > 0u64 {
+            if ai_closes_fence(line, fence_marker, fence_len) {
+                fence_marker = 0u8
+                fence_len = 0u64
+            }
+            index += 1u64
+            continue
+        }
+        let open_opt = ai_fence(line.clone())
+        if open_opt is .Some(open) {
+            let (marker, flen) = open
+            fence_marker = marker
+            fence_len = flen
+            if prose_start is .None { prose_start = .Some(starts[index]) }
+            index += 1u64
+            continue
+        }
+        if index + 1u64 < line_count {
+            let next_line: str = ai_line_body(contents[starts[index + 1u64]..ends[index + 1u64]].clone())
+            if ai_has_unescaped_pipe(line.clone()) && ai_is_table_delimiter(next_line) {
+                let table_start: u64 = starts[index]
+                if prose_start is .Some(p0) {
+                    let pstart: u64 = p0
+                    table_number = ai_md_split_range(contents.clone(), "text", heading_path.clone(), pstart, starts[index], mut segments, mut table_number)
+                    prose_start = .None
+                }
+                let table_end: u64 = ends[index + 1u64]
+                index += 2u64
+                while index < line_count {
+                    let row: str = ai_line_body(contents[starts[index]..ends[index]].clone())
+                    if row.trim().is_empty() || !ai_has_unescaped_pipe(row) { break }
+                    table_end = ends[index]
+                    index += 1u64
+                }
+                table_number = ai_md_split_range(contents.clone(), "table", heading_path.clone(), table_start, table_end, mut segments, mut table_number)
+                continue
+            }
+        }
+        let head_opt = ai_md_heading(line.clone())
+        if head_opt is .Some(head) {
+            let (level, title) = head
+            if prose_start is .Some(p0) {
+                let pstart: u64 = p0
+                table_number = ai_md_split_range(contents.clone(), "text", heading_path.clone(), pstart, starts[index], mut segments, mut table_number)
+                prose_start = .None
+            }
+            let kept: Vec<AiMdHeading> = Vec.new()
+            for old in heading_path {
+                if old.level < level { kept.push(AiMdHeading { level: old.level, title: old.title.clone() }) }
+            }
+            heading_path = kept
+            heading_path.push(AiMdHeading { level, title })
+            index += 1u64
+            continue
+        }
+        if prose_start is .None { prose_start = .Some(starts[index]) }
+        index += 1u64
+    }
+    if prose_start is .Some(p0) {
+        let pstart: u64 = p0
+        table_number = ai_md_split_range(contents.clone(), "text", heading_path.clone(), pstart, contents.len(), mut segments, mut table_number)
+    }
+    segments
+}
+
+priv fn ai_segment_descriptor_json(contents: str, seg: AiSegment) -> str {
+    let seg_text: str = contents[seg.start..seg.end].clone()
+    let chars: u64 = ai_char_count(seg_text)
+    "{\"segmentId\":${seg.id},\"kind\":${std.json.encode<str>(seg.kind.clone())},\"title\":${std.json.encode<str>(seg.title.clone())},\"headingPath\":${seg.heading_path_json.clone()},\"totalCharacters\":${chars}}"
+}
+
 pub fn run_note_tool(app: omega_notes.app.runtime.AppContext, vault_id: str, tool: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
     let directory_opt: Option<str> = resolve_vault_dir_for_ai(app, vault_id)
     if directory_opt is .None { return .Err("AI_INVALID_VAULT".clone()) }
@@ -884,6 +1200,64 @@ pub fn run_note_tool(app: omega_notes.app.runtime.AppContext, vault_id: str, too
             return try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR".clone()) }
         }
         let json_text: str = "{\"found\":false,\"path\":[],\"distance\":null,\"depthLimited\":${depth_limited},\"unreadableNotes\":0}"
+        return try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR".clone()) }
+    }
+    if tool == "get_note_segments" {
+        let note_id: str = field_str(args.clone(), "noteId")
+        if note_id.is_empty() { return .Err("AI_NOTE_NOT_FOUND".clone()) }
+        let path: str = omega_notes.notes.note_path(directory.clone(), note_id.clone())
+        let note_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(path)?) } catch { omega_notes.notes.NoteError { .. } => .None }
+        if note_opt is .None { return .Err("AI_NOTE_NOT_FOUND".clone()) }
+        let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
+        let contents: str = omega_notes.notes.document_text(note.document.clone())
+        let segments: Vec<AiSegment> = ai_markdown_segments(contents.clone())
+        let total: u64 = segments.len()
+        let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
+        if offset > 0u64 && offset >= total { return .Err("AI_OFFSET_OUT_OF_RANGE".clone()) }
+        let entries: Vec<str> = Vec.new()
+        let idx: u64 = offset
+        while idx < total && entries.len() < 100u64 {
+            entries.push(ai_segment_descriptor_json(contents.clone(), segments[idx].clone()))
+            idx += 1u64
+        }
+        let end: u64 = offset + entries.len()
+        let next_json: str = if end < total { "${end}" } else { "null" }
+        let message_json: str = if total == 0u64 { std.json.encode<str>("This note has no readable text segments.") } else { "null" }
+        let joined: str = std.text.join(entries, ",")
+        let ref_text: str = "[[${note.id}]]"
+        let json_text: str = "{\"id\":${std.json.encode<str>(note.id)},\"title\":${std.json.encode<str>(note.title)},\"reference\":${std.json.encode<str>(ref_text)},\"updatedAt\":${note.updated_at},\"segments\":[${joined}],\"total\":${total},\"message\":${message_json},\"nextOffset\":${next_json}}"
+        return try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR".clone()) }
+    }
+    if tool == "read_note_segment" {
+        let note_id: str = field_str(args.clone(), "noteId")
+        if note_id.is_empty() { return .Err("AI_NOTE_NOT_FOUND".clone()) }
+        let path: str = omega_notes.notes.note_path(directory.clone(), note_id.clone())
+        let note_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(path)?) } catch { omega_notes.notes.NoteError { .. } => .None }
+        if note_opt is .None { return .Err("AI_NOTE_NOT_FOUND".clone()) }
+        let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
+        let segment_opt: Option<u64> = field_value(args.clone(), "segmentId").as_u64()
+        if segment_opt is .None { return .Err("AI_INVALID_ARGUMENTS".clone()) }
+        let segment_id: u64 = segment_opt ?? 0u64
+        let contents: str = omega_notes.notes.document_text(note.document.clone())
+        let segments: Vec<AiSegment> = ai_markdown_segments(contents.clone())
+        let chosen_opt: Option<AiSegment> = .None
+        for segment in segments {
+            if segment.id == segment_id { chosen_opt = .Some(segment.clone()) }
+        }
+        if chosen_opt is .None { return .Err("AI_SEGMENT_NOT_FOUND".clone()) }
+        let seg: AiSegment = chosen_opt ?? AiSegment { id: 0u64, kind: "text".clone(), title: "".clone(), heading_path_json: "[]".clone(), start: 0u64, end: 0u64 }
+        let seg_text: str = contents[seg.start..seg.end].clone()
+        let total: u64 = ai_char_count(seg_text.clone())
+        if seg_text.trim().is_empty() { return .Err("AI_CONTENT_EMPTY".clone()) }
+        let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
+        let limit: u64 = match field_value(args.clone(), "limit").as_u64() { .Some(v) => v, .None => 16000 }
+        if offset >= total { return .Err("AI_OFFSET_OUT_OF_RANGE".clone()) }
+        let excerpt: str = ai_slice_chars(seg_text, offset, limit)
+        let end_pos: u64 = offset + ai_char_count(excerpt.clone())
+        let next_json: str = if end_pos < total { "${end_pos}" } else { "null" }
+        let descriptor: str = ai_segment_descriptor_json(contents.clone(), seg)
+        let ref_text: str = "[[${note.id}]]"
+        let json_text: str = "{\"text\":${std.json.encode<str>(excerpt)},\"totalCharacters\":${total},\"nextOffset\":${next_json},\"id\":${std.json.encode<str>(note.id)},\"title\":${std.json.encode<str>(note.title)},\"reference\":${std.json.encode<str>(ref_text)},\"updatedAt\":${note.updated_at},\"segment\":${descriptor}}"
         return try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR".clone()) }
     }
     if tool == "get_kanban_board" {
