@@ -164,6 +164,7 @@ priv fn cli_session_loop(
     stop: Shared<Mutex<u64>>,
 ) -> std.os.Fd needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net } {
     let active: bool = true
+    let busy: bool = true
     let active_request: str = first_request.clone()
     let answered: bool = false
     let failed: bool = false
@@ -204,12 +205,13 @@ priv fn cli_session_loop(
                                 let text: str = omega_notes.ai.field_str(request.args.clone(), "text")
                                 let req_model_opt: Option<str> = match omega_notes.ai.field_value(request.args.clone(), "model").as_str() { .Some(v) => .Some(v), .None => .None }
                                 let req_effort_opt: Option<str> = match omega_notes.ai.field_value(request.args.clone(), "effort").as_str() { .Some(v) => .Some(v), .None => .None }
-                                if req_provider != provider || req_vault != vault_id {
-                                    queue_push(responses, error_line(request.id, "AI_BUSY".clone()))
-                                } else if text.trim().is_empty() || text.len() > 32_000u64 || !omega_notes.ai.canonical_uuid(req_id.clone()) {
+                                if text.trim().is_empty() || text.len() > 32_000u64 || !omega_notes.ai.canonical_uuid(req_id.clone()) {
                                     queue_push(responses, error_line(request.id, "AI_INVALID_MESSAGE".clone()))
-                                } else if req_model_opt != model || req_effort_opt != effort {
+                                } else if busy {
                                     queue_push(responses, error_line(request.id, "AI_BUSY".clone()))
+                                } else if req_provider != provider || req_vault != vault_id || req_model_opt != model || req_effort_opt != effort {
+                                    queue_push(requests, raw.clone())
+                                    active = false
                                 } else {
                                     let wrote_turn: bool = write_proc_line(mut proc, user_line(provider.clone(), text.trim().clone()))
                                     if !wrote_turn {
@@ -217,6 +219,7 @@ priv fn cli_session_loop(
                                         active = false
                                     } else {
                                         active_request = req_id.clone()
+                                        busy = true
                                         answered = false
                                         failed = false
                                         completed = false
@@ -228,8 +231,8 @@ priv fn cli_session_loop(
                                 }
                             } else if request.command == "ai_cli_cancel" {
                                 let req_id_opt: Option<str> = match omega_notes.ai.field_value(request.args.clone(), "requestId").as_str() { .Some(v) => .Some(v), .None => .None }
-                                let matches: bool = !active_request.is_empty() && match req_id_opt { .Some(id) => id == active_request, .None => true }
-                                if matches && !completed {
+                                let matches: bool = busy && !active_request.is_empty() && match req_id_opt { .Some(id) => id == active_request, .None => true }
+                                if matches {
                                     emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), "interrupted", false, "", "")
                                     queue_push(responses, request_line(request.id, "null"))
                                     active = false
@@ -256,7 +259,7 @@ priv fn cli_session_loop(
             std.sys.IoError { kind, .. } => if kind is .TimedOut { 0u64 } else { 2u64 },
         }
         if got == 2u64 {
-            if !completed && !active_request.is_empty() {
+            if busy && !completed && !active_request.is_empty() {
                 emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), "failed", true, "AI_REQUEST_FAILED", "")
             }
             active = false
@@ -341,6 +344,7 @@ priv fn cli_session_loop(
                                         let failed_final: bool = failed || (omega_notes.ai.field_value(value.clone(), "is_error").as_bool() == .Some(true))
                                         let ec: str = if failed_final { if error_code.is_empty() { "AI_CLAUDE_REQUEST_FAILED".clone() } else { error_code.clone() } } else { "".clone() }
                                         emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), if failed_final { "failed".clone() } else { "completed".clone() }, failed_final, ec, error_detail.clone())
+                                        busy = false
                                     }
                                 } else {
                                     let event_type: str = omega_notes.ai.field_str(value.clone(), "event")
@@ -367,6 +371,7 @@ priv fn cli_session_loop(
                                         }
                                         let ec: str = if failed { if error_code.is_empty() { "AI_ANTIGRAVITY_REQUEST_FAILED".clone() } else { error_code.clone() } } else { "".clone() }
                                         emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), if failed { "failed".clone() } else { "completed".clone() }, failed, ec, error_detail.clone())
+                                        busy = false
                                     }
                                 }
                             },

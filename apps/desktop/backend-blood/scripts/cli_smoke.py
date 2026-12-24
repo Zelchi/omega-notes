@@ -84,12 +84,34 @@ for line in sys.stdin:
 '''
 
 
+FAKE_AGY = r'''#!/usr/bin/env python3
+import sys, json, os
+if "--version" in sys.argv:
+    print("1.0.0")
+    sys.exit(0)
+def send(obj):
+    print(json.dumps(obj), flush=True)
+pid = os.getpid()
+for line in sys.stdin:
+    try: msg = json.loads(line)
+    except Exception: continue
+    if msg.get("event") != "user":
+        continue
+    send({"event":"init","conversation_id":"conv-" + str(pid)})
+    send({"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"agy "}})
+    send({"event":"result","result":{"status":"SUCCESS","response":"agy world pid=" + str(pid)}})
+'''
+
+
 def main():
     base = Path(tempfile.mkdtemp(prefix="omega-cli-smoke-"))
     fakebin = base / "bin"; fakebin.mkdir()
     claude = fakebin / "claude"
     claude.write_text(FAKE)
     claude.chmod(claude.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    agy = fakebin / "agy"
+    agy.write_text(FAKE_AGY)
+    agy.chmod(agy.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     docs = base / "docs"; cache = base / "cache"; docs.mkdir(); cache.mkdir()
     env = dict(os.environ); env["PATH"] = f"{fakebin}:{env.get('PATH', '')}"
     p = subprocess.Popen([str(BLOOD), "--documents-dir", str(docs), "--cache-dir", str(cache)],
@@ -142,6 +164,21 @@ def main():
     assert r2["result"] == {"threadId": req2}, r2
     assert events2[1]["payload"]["text"].split("pid=")[1] == pid1, "persistent process should be reused"
 
+    req_model = str(uuid.uuid4())
+    rm, model_events = send("ai_cli_send", {"providerId": "claude", "vaultId": vid, "requestId": req_model, "text": "modelo", "model": "sonnet"}, until_event="completed")
+    assert rm["result"] == {"threadId": req_model}, rm
+    model_pid = next(e["payload"]["text"] for e in model_events if e["payload"]["kind"] == "message").split("pid=")[1]
+    assert model_pid != pid1, "model change should restart the CLI process"
+
+    agy_conn, _ = send("ai_cli_connect", {"providerId": "antigravity"})
+    assert agy_conn["result"]["connected"], agy_conn
+    req_agy = str(uuid.uuid4())
+    ra, agy_events = send("ai_cli_send", {"providerId": "antigravity", "vaultId": vid, "requestId": req_agy, "text": "oi"}, until_event="completed")
+    assert ra["result"] == {"threadId": req_agy}, ra
+    assert [e["payload"]["kind"] for e in agy_events] == ["delta", "message", "completed"], agy_events
+    assert agy_events[0]["payload"]["text"] == "agy " and agy_events[1]["payload"]["text"].startswith("agy world pid="), agy_events
+    send("ai_cli_disconnect", {"providerId": "antigravity"})
+
     req_bridge = str(uuid.uuid4())
     rb, bridge_events = send("ai_cli_send", {"providerId": "claude", "vaultId": vid, "requestId": req_bridge, "text": "bridge"}, until_event="completed")
     assert rb["result"] == {"threadId": req_bridge}, rb
@@ -170,7 +207,7 @@ def main():
     status = send("ai_cli_status", {"providerId": "claude"})[0]
     assert status["error"] == "AI_DISCONNECTED", status
     p.stdin.close(); p.wait(timeout=5)
-    print("cli smoke ok: persistent connect/send streaming/reuse/mcp-bridge/link-approval/cancel/disconnect")
+    print("cli smoke ok: persistent connect/send streaming/reuse/model-restart/provider-switch/mcp-bridge/link-approval/cancel/disconnect")
 
 if __name__ == "__main__":
     main()

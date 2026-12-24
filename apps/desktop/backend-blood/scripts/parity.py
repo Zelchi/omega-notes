@@ -288,6 +288,10 @@ def run_cli_flow(backend, vault_id):
     r, events = backend.call_with_events("ai_cli_send", {"providerId": "claude", "vaultId": vault_id, "requestId": req3, "text": "bridge", "model": None, "effort": None, "purpose": "chat"}, until_event="completed")
     responses.append(r)
     event_groups.append(events)
+    req4 = "88888888-8888-7888-8888-888888888888"
+    r, events = backend.call_with_events("ai_cli_send", {"providerId": "claude", "vaultId": vault_id, "requestId": req4, "text": "modelo", "model": "sonnet", "effort": None, "purpose": "chat"}, until_event="completed")
+    responses.append(r)
+    event_groups.append(events)
     responses.append(backend.call_with_events("ai_cli_disconnect", {"providerId": "claude"})[0])
     responses.append(backend.call_with_events("ai_cli_status", {"providerId": "claude"})[0])
     return responses, event_groups
