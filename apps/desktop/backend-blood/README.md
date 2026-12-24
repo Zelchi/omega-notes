@@ -41,7 +41,7 @@ blood build -o ./omega-notes-backend
 
 `scripts/parity.py` executa o binário Rust (`apps/desktop/backend/target/debug/omega-notes-backend`)
 e o binário Blood lado a lado, com diretórios temporários separados, comparando as
-respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 33 comandos + 3 eventos de canal + fluxo AI/eventos: vaults, notas
+respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 39 comandos + 3 eventos de canal + fluxo AI/eventos: vaults, notas
 (texto/canvas), save/conflito, rename, delete/restore, erros, kanban/pomodoro,
 importação de áudio, URL de streaming, ciclo completo de PDF/highlights, e fluxo
 AI Codex com fake app-server (connect/status/models/login/send com histórico/cancel/
@@ -69,7 +69,8 @@ python3 scripts/parity.py
   ferramentas de notas (`list_notes`, `search_notes`, `get_recent_notes`, `read_note`,
   `read_notes`, `get_note_outline`, `read_note_section`, `get_note_segments`,
   `read_note_segment`, `link_note_mentions` (com revisão/proteção e aprovação
-  `ai-link-request`/`complete_ai_link_request`), `get_kanban_board`,
+  `ai-link-request`/`complete_ai_link_request`), `read_study_context`
+  (snapshot preparado por `prepare_study_context`/validate/release), `get_kanban_board`,
   `list_note_connections`, `get_vault_overview`, `find_unresolved_links`,
   `find_connection_path`) e
   `dynamicTools`/`developerInstructions` no `thread/start`; antes da thread o worker
@@ -79,10 +80,11 @@ python3 scripts/parity.py
   `turn/start` de uma thread (até 40 mensagens / 60k caracteres), igual ao Rust.
   Validado por `scripts/ai_codex_smoke.py` (fake `codex` persistente: connect/status/
   models/login, histórico no turn/start, tool calls incluindo aprovação de
-  `link_note_mentions`, steer, cancel/interrupt, eventos)
+  `link_note_mentions` e `read_study_context`, steer, cancel/interrupt, eventos)
   e pela paridade Rust vs Blood de AI/eventos em `scripts/parity.py`. Ainda faltam
-  MCP servidor ativo (o Rust também desabilita MCP configurado) e as ferramentas
-  de estudo/contexto (`read_study_context` e preparo de estudos).
+  MCP servidor ativo (o Rust também desabilita MCP configurado), persistência de
+  progresso de estudo (`save_study_progress` ainda é stub) e outros fluxos
+  secundários do core.
 - Journal persistente de rename (`.rename-in-progress` + `manifest.json`) foi
   portado com rollback/recover/commit.
 - Observer incremental de mudanças externas portado (snapshot por observer, TTL,

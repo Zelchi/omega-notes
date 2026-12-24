@@ -181,12 +181,12 @@ priv fn send_rpc(mut proc: std.sys.PipeChild, id: u64, method: str, params_json:
     write_proc_line(mut proc, line)
 }
 
-priv fn thread_start_params(model: Option<str>, cwd: str, config_json: str) -> str {
+priv fn thread_start_params(model: Option<str>, cwd: str, config_json: str, purpose: str) -> str {
     let model_json: str = match model {
         .Some(m) => std.json.encode<str>(m),
         .None => "null",
     }
-    "{\"model\":${model_json},\"ephemeral\":true,\"environments\":[],\"selectedCapabilityRoots\":[],\"approvalPolicy\":\"never\",\"sandbox\":\"read-only\",\"config\":${config_json},\"cwd\":${std.json.encode<str>(cwd)},\"developerInstructions\":${std.json.encode<str>(omega_notes.ai.CODEX_DEVELOPER_INSTRUCTIONS)},\"dynamicTools\":${omega_notes.ai.ai_tool_definitions_json()}}"
+    "{\"model\":${model_json},\"ephemeral\":true,\"environments\":[],\"selectedCapabilityRoots\":[],\"approvalPolicy\":\"never\",\"sandbox\":\"read-only\",\"config\":${config_json},\"cwd\":${std.json.encode<str>(cwd)},\"developerInstructions\":${std.json.encode<str>(omega_notes.ai.CODEX_DEVELOPER_INSTRUCTIONS)},\"dynamicTools\":${omega_notes.ai.ai_tool_definitions_for_purpose(purpose)}}"
 }
 
 priv fn build_codex_config(effective: std.json.Value) -> Result<str, str> {
@@ -350,6 +350,7 @@ pub fn codex_event_loop(
     let pending_fast: bool = false
     let pending_cwd: str = ""
     let pending_expected_turn: str = ""
+    let pending_purpose: str = "chat".clone()
     let pending_clear: bool = false
     let models_json: Vec<str> = Vec.new()
     let active_busy: bool = false
@@ -462,6 +463,7 @@ pub fn codex_event_loop(
                             let vault_root: str = try { std.path.parent(notes_dir)? } catch { NotFound { .. } => "" }
                             pending_vault = vault_id.clone()
                             pending_request = request_id.clone()
+                            pending_purpose = purpose.clone()
                             let reuse_thread: bool = !last_thread_id.is_empty() && last_thread_vault == vault_id
                             let trimmed_text: str = text.trim().clone()
                             let effective_text: str = if !reuse_thread && !is_study {
@@ -620,6 +622,19 @@ pub fn codex_event_loop(
                                                         "{\"success\":true,\"contentItems\":[{\"type\":\"inputText\",\"text\":${text_json}}]}"
                                                     },
                                                     .Err(error) => "{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":${std.json.encode<str>(error)}}]}",
+                                                }
+                                            } else if tool_name == "read_study_context" {
+                                                if !active_busy || active_cancelled {
+                                                    "{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":\"AI_CANCELLED\"}]}"
+                                                } else {
+                                                    let study_res = omega_notes.ai.read_study_context_tool(app.clone(), active_vault.clone(), active_request.clone(), tool_args)
+                                                    match study_res {
+                                                        .Ok(data) => {
+                                                            let text_json: str = std.json.encode<str>(std.json.Value.encode(data))
+                                                            "{\"success\":true,\"contentItems\":[{\"type\":\"inputText\",\"text\":${text_json}}]}"
+                                                        },
+                                                        .Err(error) => "{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":${std.json.encode<str>(error)}}]}",
+                                                    }
                                                 }
                                             } else {
                                                 tool_call_response(app.clone(), active_busy, active_cancelled, active_vault.clone(), tool_name, tool_args)
@@ -795,7 +810,7 @@ pub fn codex_event_loop(
                                                         next_rpc += 1u64
                                                         pending_rpc_id = next_rpc
                                                         pending_kind = "thread_start"
-                                                        let sent: bool = send_rpc(mut proc, next_rpc, "thread/start", thread_start_params(pending_model.clone(), pending_cwd.clone(), config_json))
+                                                        let sent: bool = send_rpc(mut proc, next_rpc, "thread/start", thread_start_params(pending_model.clone(), pending_cwd.clone(), config_json, pending_purpose.clone()))
                                                         if !sent {
                                                             queue_push(responses, error_line(pending_cmd_id, "AI_DISCONNECTED"))
                                                             pending_rpc_id = 0u64

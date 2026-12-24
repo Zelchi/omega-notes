@@ -61,6 +61,14 @@ while True:
         params = msg.get('params', {})
         text = params.get('input', [{}])[0].get('text', '')
         thread_id = params.get('threadId', 'thread-1')
+        if text == 'estudo':
+            send({'id':i,'result':{'turn':{'id':'turn-study'}}})
+            study_reply=call_tool(110, thread_id, 'turn-study', 'read_study_context', {'itemId':'item-1'})
+            study_text=study_reply['result']['contentItems'][0]['text'] if study_reply else 'missing'
+            send({'method':'item/agentMessage/delta','params':{'threadId':thread_id,'turnId':'turn-study','itemId':'i-study','delta':'study '}})
+            send({'method':'item/completed','params':{'threadId':thread_id,'turnId':'turn-study','item':{'type':'agentMessage','id':'i-study','text':'study result '+study_text}}})
+            send({'method':'turn/completed','params':{'threadId':thread_id,'turn':{'id':'turn-study','status':'completed','error':None}}})
+            continue
         if text == 'long':
             send({'id':i,'result':{'turn':{'id':'turn-long'}}})
             send({'method':'turn/started','params':{'threadId':thread_id,'turn':{'id':'turn-long'}}})
@@ -166,6 +174,22 @@ def main():
     assert link_payload["applied"] == 1 and link_payload["id"] == note_id and link_payload["links"][0]["label"] == "agente", link_payload
     assert ai_events[3]["payload"]["status"] == "completed", ai_events[3]
     assert r["result"]["threadId"].startswith("thread-"), r
+    study_note = send("create_note", {"noteTitle": "Estudo"})[0]["result"]
+    study_id = study_note["id"]
+    study_document = json.loads(json.dumps(study_note["document"]))
+    study_document["elements"][0]["text"] = "Linha um com muitas palavras para estudar e revisar o conteúdo com calma agora.\nLinha dois com muitas palavras para estudar e revisar o conteúdo com calma agora.\nLinha três com muitas palavras para estudar e revisar o conteúdo com calma agora.\nLinha quatro com muitas palavras para estudar e revisar o conteúdo com calma agora."
+    study_saved = send("save_note", {"vaultId": vid, "noteId": study_id, "noteTitle": "Estudo", "document": study_document, "expectedNote": {"title": "Estudo", "document": study_note["document"]}})
+    assert study_saved[0].get("result"), study_saved[0]
+    study_request = "33333333-3333-7333-8333-333333333333"
+    prepared = send("prepare_study_context", {"vaultId": vid, "requestId": study_request, "items": [{"itemId": "item-1", "candidateId": study_id, "noteId": study_id, "sourceIds": [study_id], "supportingNoteIds": []}]})
+    assert prepared[0].get("result") is None, prepared[0]
+    study_send, study_events = send("ai_send", {"vaultId": vid, "requestId": study_request, "text": "estudo", "purpose": "study-generation", "fast": False}, until_event="completed")
+    assert study_send["result"]["threadId"].startswith("thread-"), study_send
+    study_ai_events = [e for e in study_events if e.get("event") == "ai-event"]
+    assert [e["payload"]["kind"] for e in study_ai_events] == ["delta", "message", "completed"], study_ai_events
+    assert "prepared-study-context" in study_ai_events[1]["payload"]["text"] and "\"sourceId\":\"N1\"" in study_ai_events[1]["payload"]["text"], study_ai_events[1]
+    released = send("release_study_context", {"requestId": study_request})
+    assert released[0].get("result") is None, released[0]
     long_request = str(uuid.uuid4())
     r, _ = send("ai_send", {"vaultId": vid, "requestId": long_request, "text": "long"})
     assert r["result"]["threadId"].startswith("thread-"), r
@@ -180,7 +204,7 @@ def main():
     r, _ = send("ai_steer", {"vaultId": vid, "requestId": long_request, "text": "late"})
     assert r["error"] == "AI_TURN_FINISHED", r
     p.stdin.close(); p.wait(timeout=5)
-    print("ai codex smoke ok: persistent connect/status/models/send/history/tool-call/link-approval/steer/cancel")
+    print("ai codex smoke ok: persistent connect/status/models/send/history/tool-call/link-approval/study-context/steer/cancel")
 
 if __name__ == "__main__":
     main()

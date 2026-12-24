@@ -450,7 +450,7 @@ pub fn dispatch(
         return to_value(result)?
     }
     if command == "release_study_context" {
-        omega_notes.ai.release_study_context(arg_str(args, "requestId")?)
+        omega_notes.ai.release_study_context(app, arg_str(args, "requestId")?)
         return null_value()
     }
     if command == "fetch_url_title" {

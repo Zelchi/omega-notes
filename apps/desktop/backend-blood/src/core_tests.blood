@@ -656,3 +656,58 @@ test "ai link note mentions prepares patches, validates revision and protection,
         assert unlink_text.contains("\"operation\":\"unlink\"") && unlink_text.contains("Ver agente fim")
     }
 }
+
+test "ai study context prepare validate read and release lifecycle" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-ai-study")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+        let (notes_dir, backups_dir) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+        let text: str = "Linha um com muitas palavras para estudar e revisar o conteúdo com calma agora.\nLinha dois com muitas palavras para estudar e revisar o conteúdo com calma agora.\nLinha três com muitas palavras para estudar e revisar o conteúdo com calma agora.\nLinha quatro com muitas palavras para estudar e revisar o conteúdo com calma agora."
+        let doc: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+            version: 1,
+            page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
+            elements: [omega_notes.notes.NoteElement.Text { id: std.Uuid.v7()?.text(), x: 0.0, y: 0.0, width: 100.0, height: 100.0, text: text.clone(), alignment: .Left }],
+        }
+        let note_id: str = std.Uuid.v7()?.text()
+        let _ = omega_notes.notes.write_note(notes_dir.clone(), backups_dir.clone(), note_id.clone(), "Estudo", doc.clone())?
+        let request_id: str = std.Uuid.v7()?.text()
+        let items: std.json.Value = std.json.Value.parse("[{\"itemId\":\"item-1\",\"candidateId\":\"${note_id}\",\"noteId\":\"${note_id}\",\"sourceIds\":[\"${note_id}\"],\"supportingNoteIds\":[]}]") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let prepared: std.json.Value = omega_notes.ai.prepare_study_context(app, vault_id.clone(), request_id.clone(), items)?
+        assert prepared.is_null()
+        let validated: std.json.Value = omega_notes.ai.validate_study_context(app, vault_id.clone(), request_id.clone())?
+        assert validated.is_null()
+        let list_args: std.json.Value = std.json.Value.parse("{\"itemId\":\"item-1\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let listed_res = omega_notes.ai.read_study_context_tool(app, vault_id.clone(), request_id.clone(), list_args)
+        let listed: std.json.Value = match listed_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let listed_text: str = std.json.Value.encode(listed)
+        assert listed_text.contains("prepared-study-context") && listed_text.contains("\"sourceId\":\"N1\"")
+        assert listed_text.contains("\"primarySourceId\":\"N1\"") && listed_text.contains("\"totalNotes\":1")
+        let source_args: std.json.Value = std.json.Value.parse("{\"itemId\":\"item-1\",\"sourceId\":\"N1\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let source_res = omega_notes.ai.read_study_context_tool(app, vault_id.clone(), request_id.clone(), source_args)
+        let source: std.json.Value = match source_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let source_text: str = std.json.Value.encode(source)
+        assert source_text.contains("Linha um com muitas palavras") && source_text.contains("\"totalSegments\"")
+        let segment_args: std.json.Value = std.json.Value.parse("{\"itemId\":\"item-1\",\"sourceId\":\"N1\",\"segmentId\":1}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let segment_res = omega_notes.ai.read_study_context_tool(app, vault_id.clone(), request_id.clone(), segment_args)
+        let segment: std.json.Value = match segment_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let segment_text: str = std.json.Value.encode(segment)
+        assert segment_text.contains("\"segmentId\":1") && segment_text.contains("Linha um")
+        let doc_changed: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+            version: 1,
+            page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
+            elements: [omega_notes.notes.NoteElement.Text { id: std.Uuid.v7()?.text(), x: 0.0, y: 0.0, width: 100.0, height: 100.0, text: "${text} mudou", alignment: .Left }],
+        }
+        let _ = omega_notes.notes.write_note(notes_dir, backups_dir, note_id, "Estudo", doc_changed)?
+        let changed_code: str = try { let _ = omega_notes.ai.validate_study_context(app, vault_id.clone(), request_id.clone())?; "".clone() } catch { omega_notes.app.runtime.RuntimeError { message } => message }
+        assert changed_code == "STUDY_SOURCES_CHANGED"
+        omega_notes.ai.release_study_context(app, request_id.clone())
+        let missing_code: str = try { let _ = omega_notes.ai.validate_study_context(app, vault_id, request_id)?; "".clone() } catch { omega_notes.app.runtime.RuntimeError { message } => message }
+        assert missing_code == "AI_STUDY_CONTEXT_UNAVAILABLE"
+    }
+}

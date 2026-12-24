@@ -318,6 +318,18 @@ pub fn ai_tool_definitions_json() -> str {
     "[${list_tool},${search_tool},${recent_tool},${read_tool},${read_many_tool},${outline_tool},${read_section_tool},${segments_tool},${read_segment_tool},${link_tool},${kanban_tool},${connections_tool},${overview_tool},${unresolved_tool},${path_tool}]"
 }
 
+pub fn ai_study_context_tool_json() -> str {
+    "{\"type\":\"function\",\"name\":\"read_study_context\",\"description\":\"Read the host-prepared snapshot for the current study request only. Every call must include itemId from the manifest. Without sourceId, list 50 deduplicated sources for that item per page with short sourceId values (N1, N2...) and metadata; nextOffset continues. With sourceId, inspect segments grouped by Markdown headings; read segment text with sourceId plus segmentId and offset/limit. Cite exact sourceId values, never note UUIDs. Unavailable outside an active prepared study request.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"itemId\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":64},\"sourceId\":{\"type\":\"string\",\"pattern\":\"^N[1-9][0-9]*$\"},\"segmentId\":{\"type\":\"integer\",\"minimum\":1},\"segmentOffset\":{\"type\":\"integer\",\"minimum\":0},\"offset\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":16000}},\"required\":[\"itemId\"],\"additionalProperties\":false}}"
+}
+
+pub fn ai_tool_definitions_for_purpose(purpose: str) -> str {
+    if !purpose.is_empty() && purpose != "chat" {
+        "[${ai_study_context_tool_json()}]"
+    } else {
+        ai_tool_definitions_json()
+    }
+}
+
 fn codex_spawn(app: omega_notes.app.runtime.AppContext) -> std.sys.PipeChild needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
     let program: Option<str> = std.sys.which("codex", .BinaryOnly)
     if program is .None {
@@ -2423,6 +2435,476 @@ fn study_path(app: omega_notes.app.runtime.AppContext, vault_id: str, kind: str,
     path
 }
 
+priv fn study_alias_for(notes: Vec<std.json.Value>, id: str) -> Option<str> {
+    let found: Option<str> = .None
+    for note in notes {
+        if field_str(note.clone(), "id") == id { found = .Some(field_str(note, "alias")) }
+    }
+    found
+}
+
+priv struct StudySourceData {
+    id: str
+    title: str
+    text: str
+    characters: u64
+    words: u64
+    lines: u64
+}
+
+priv struct StudyContextSource {
+    data: StudySourceData
+    alias: str
+    used_by: Vec<u64>
+}
+
+priv struct StudyAssignment {
+    item_id: str
+    candidate_id: str
+    note_id: str
+    source_ids: Vec<str>
+    supporting_note_ids: Vec<str>
+}
+
+priv fn study_text_stats(text: str) -> (u64, u64, u64) {
+    let characters: u64 = ai_char_count(text.clone())
+    let words: u64 = 0u64
+    let in_word: bool = false
+    let has_alnum: bool = false
+    for ch in text.chars() {
+        if std.text.is_whitespace(ch) {
+            if in_word && has_alnum { words += 1u64 }
+            in_word = false
+            has_alnum = false
+        } else {
+            in_word = true
+            if std.text.is_alphanumeric(ch) { has_alnum = true }
+        }
+    }
+    if in_word && has_alnum { words += 1u64 }
+    let lines: u64 = 0u64
+    let len: u64 = text.len()
+    let pos: u64 = 0u64
+    while pos < len {
+        let nl: Option<u64> = try { .Some(text.find_from("\n", pos)?) } catch { NotFound { .. } => .None }
+        let next: u64 = match nl { .Some(v) => v + 1u64, .None => len }
+        let line: str = text[pos..next].clone()
+        if !line.trim().is_empty() {
+            let c: u64 = ai_char_count(line)
+            lines += (c + 79u64) / 80u64
+        }
+        pos = next
+    }
+    (characters, words, lines)
+}
+
+priv fn study_load_source(directory: str, id: str) -> Result<StudySourceData, str> needs { std.sys.Fs } {
+    let valid: bool = try { omega_notes.notes.validate_note_id(id.clone())?; true } catch {
+        omega_notes.notes.NoteError { .. } => false,
+    }
+    if !valid { return .Err("AI_NOTE_NOT_FOUND".clone()) }
+    let path: str = omega_notes.notes.note_path(directory, id.clone())
+    if !omega_notes.storage.is_safe_regular_file(path.clone()) { return .Err("AI_NOTE_NOT_FOUND".clone()) }
+    let note_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(path)?) } catch {
+        omega_notes.notes.NoteError { .. } => .None,
+    }
+    if note_opt is .None { return .Err("AI_NOTE_NOT_FOUND".clone()) }
+    let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
+    let text: str = omega_notes.notes.document_text(note.document.clone())
+    let (characters, words, lines) = study_text_stats(text.clone())
+    .Ok(StudySourceData { id: note.id, title: note.title, text, characters, words, lines })
+}
+
+priv fn study_context_dir(app: omega_notes.app.runtime.AppContext) -> str {
+    std.path.join(app.cache.clone(), "study-context")
+}
+
+priv fn study_context_path(app: omega_notes.app.runtime.AppContext, request_id: str) -> str {
+    std.path.join(study_context_dir(app), "${request_id}.json")
+}
+
+priv fn study_load_context(app: omega_notes.app.runtime.AppContext, request_id: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let path: str = study_context_path(app, request_id)
+    if !omega_notes.storage.is_safe_regular_file(path.clone()) { return .None }
+    let text: str = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None,
+    }
+    try { .Some(std.json.Value.parse(text)?) } catch { std.json.Bad { .. } => .None }
+}
+
+priv fn study_u64_array_json(values: Vec<u64>) -> str {
+    let parts: Vec<str> = Vec.new()
+    for v in values { parts.push("${v}") }
+    "[${std.text.join(parts, ",")}]"
+}
+
+priv fn study_source_ids_match(ids: Vec<str>, target: str) -> bool {
+    for id in ids {
+        if id == target { return true }
+    }
+    false
+}
+
+priv fn study_json_u64_array(value: std.json.Value) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new()
+    match value {
+        std.json.Value.List { items } => {
+            let i: u64 = 0u64
+            while i < items.len() {
+                let item: std.json.Value = items.get(i)
+                match item.as_u64() { .Some(v) => out.push(v), .None => {} }
+                i += 1u64
+            }
+        },
+        _ => {},
+    }
+    out
+}
+
+pub fn prepare_study_context(app: omega_notes.app.runtime.AppContext, vault_id: str, request_id: str, items: std.json.Value) -> std.json.Value needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    if !canonical_uuid(request_id.clone()) { fail aerr("AI_INVALID_MESSAGE") }
+    let directory_opt: Option<str> = resolve_vault_dir_for_ai(app.clone(), vault_id.clone())
+    if directory_opt is .None { fail aerr("AI_INVALID_VAULT") }
+    let directory: str = directory_opt ?? ""
+    let raw_items: Vec<std.json.Value> = match items {
+        std.json.Value.List { items: list } => {
+            let out: Vec<std.json.Value> = Vec.new()
+            let i: u64 = 0u64
+            while i < list.len() { out.push(list.get(i).clone()); i += 1u64 }
+            out
+        },
+        _ => fail aerr("AI_INVALID_MESSAGE"),
+    }
+    if raw_items.len() == 0u64 || raw_items.len() > 30u64 { fail aerr("AI_INVALID_MESSAGE") }
+    let assignments: Vec<StudyAssignment> = Vec.new()
+    let seen_item_ids: Set<str> = Set.new<str>()
+    for raw in raw_items {
+        let item_id: str = field_str(raw.clone(), "itemId")
+        let candidate_id: str = field_str(raw.clone(), "candidateId")
+        let note_id: str = field_str(raw.clone(), "noteId")
+        let source_ids: Vec<str> = match field_value(raw.clone(), "sourceIds") {
+            std.json.Value.List { items: list } => {
+                let out: Vec<str> = Vec.new()
+                let i: u64 = 0u64
+                while i < list.len() {
+                    match list.get(i).as_str() { .Some(v) => out.push(v), .None => {} }
+                    i += 1u64
+                }
+                out
+            },
+            _ => fail aerr("AI_INVALID_MESSAGE"),
+        }
+        let supporting: Vec<str> = match field_value(raw.clone(), "supportingNoteIds") {
+            std.json.Value.List { items: list } => {
+                let out: Vec<str> = Vec.new()
+                let i: u64 = 0u64
+                while i < list.len() {
+                    match list.get(i).as_str() { .Some(v) => out.push(v), .None => {} }
+                    i += 1u64
+                }
+                out
+            },
+            _ => fail aerr("AI_INVALID_MESSAGE"),
+        }
+        if item_id.is_empty() || item_id.len() > 64u64 || seen_item_ids.contains(item_id.clone())
+            || !study_source_ids_match(source_ids.clone(), note_id.clone()) || source_ids.len() > 16u64 {
+            fail aerr("AI_INVALID_MESSAGE")
+        }
+        for sid in supporting.clone() {
+            if !study_source_ids_match(source_ids.clone(), sid) { fail aerr("AI_INVALID_MESSAGE") }
+        }
+        seen_item_ids.insert(item_id.clone())
+        match study_load_source(directory.clone(), candidate_id.clone()) {
+            .Ok(_) => {},
+            .Err(code) => {
+                if code == "AI_NOTE_NOT_FOUND" { fail aerr("STUDY_SOURCE_MISSING") } else { fail aerr(code) }
+            },
+        }
+        assignments.push(StudyAssignment { item_id, candidate_id, note_id, source_ids, supporting_note_ids: supporting })
+    }
+    let notes: Vec<StudyContextSource> = Vec.new()
+    let index: Map<str, u64> = Map.new<str, u64>()
+    let pos: u64 = 0u64
+    for assignment in assignments.clone() {
+        let seen: Set<str> = Set.new<str>()
+        for sid in assignment.source_ids.clone() {
+            if !seen.insert(sid.clone()) { continue }
+            match index.lookup(sid.clone()) {
+                .Some(existing_idx) => {
+                    let idx: u64 = existing_idx
+                    notes[idx].used_by.push(pos + 1u64)
+                },
+                .None => {
+                    let data: StudySourceData = match study_load_source(directory.clone(), sid.clone()) {
+                        .Ok(v) => v,
+                        .Err(code) => fail aerr(code),
+                    }
+                    if data.text.trim().is_empty() && sid == assignment.note_id { fail aerr("AI_STUDY_SOURCE_EMPTY") }
+                    let alias: str = "N${notes.len() + 1u64}"
+                    index.insert(sid.clone(), notes.len())
+                    notes.push(StudyContextSource { data, alias, used_by: [pos + 1u64] })
+                },
+            }
+        }
+        pos += 1u64
+    }
+    for assignment in assignments.clone() {
+        let seen: Set<str> = Set.new<str>()
+        let characters: u64 = 0u64
+        let words: u64 = 0u64
+        let lines: u64 = 0u64
+        for sid in assignment.source_ids.clone() {
+            if !seen.insert(sid.clone()) { continue }
+            match index.lookup(sid.clone()) {
+                .Some(idx) => {
+                    let source: u64 = idx
+                    if !notes[source].data.text.trim().is_empty() {
+                        characters += notes[source].data.characters
+                        words += notes[source].data.words
+                        lines += notes[source].data.lines
+                    }
+                },
+                .None => fail aerr("AI_INVALID_MESSAGE"),
+            }
+        }
+        if characters < 180u64 || words < 25u64 || lines < 3u64 { fail aerr("STUDY_INSUFFICIENT_CONTENT") }
+    }
+    let dir_now: Option<str> = resolve_vault_dir_for_ai(app.clone(), vault_id.clone())
+    if dir_now != .Some(directory.clone()) { fail aerr("AI_STUDY_PREPARATION_VAULT_CHANGED") }
+    let dir: str = study_context_dir(app.clone())
+    if omega_notes.storage.file_exists(dir.clone()) {
+        if !omega_notes.storage.is_safe_directory(dir.clone()) { fail aerr("AI_BUSY") }
+        let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(dir.clone())? } catch { std.sys.IoError { .. } => fail aerr("AI_REQUEST_FAILED") }
+        if entries.len() >= 8u64 { fail aerr("AI_BUSY") }
+    } else {
+        try { std.sys.Fs.make_dir_all(dir.clone())? } catch { std.sys.IoError { .. } => fail aerr("AI_REQUEST_FAILED") }
+    }
+    let path: str = study_context_path(app.clone(), request_id.clone())
+    if omega_notes.storage.file_exists(path.clone()) { fail aerr("AI_BUSY") }
+    let item_json: Vec<str> = Vec.new()
+    for a in assignments {
+        let sources_json: Vec<str> = Vec.new()
+        for sid in a.source_ids { sources_json.push(std.json.encode<str>(sid)) }
+        let supporting_json: Vec<str> = Vec.new()
+        for sid in a.supporting_note_ids { supporting_json.push(std.json.encode<str>(sid)) }
+        item_json.push("{\"itemId\":${std.json.encode<str>(a.item_id)},\"candidateId\":${std.json.encode<str>(a.candidate_id)},\"noteId\":${std.json.encode<str>(a.note_id)},\"sourceIds\":[${std.text.join(sources_json, ",")}],\"supportingNoteIds\":[${std.text.join(supporting_json, ",")}]}")
+    }
+    let note_json: Vec<str> = Vec.new()
+    for n in notes {
+        note_json.push("{\"id\":${std.json.encode<str>(n.data.id)},\"alias\":${std.json.encode<str>(n.alias)},\"title\":${std.json.encode<str>(n.data.title)},\"text\":${std.json.encode<str>(n.data.text)},\"characters\":${n.data.characters},\"words\":${n.data.words},\"lines\":${n.data.lines},\"usedBy\":${study_u64_array_json(n.used_by)}}")
+    }
+    let context_json: str = "{\"directory\":${std.json.encode<str>(directory)},\"items\":[${std.text.join(item_json, ",")}],\"notes\":[${std.text.join(note_json, ",")}]}"
+    if context_json.len() > 64_000_000u64 { fail aerr("AI_INVALID_MESSAGE") }
+    try { omega_notes.storage.atomic_write(path, std.bytes.of_str(context_json))? } catch {
+        omega_notes.storage.StorageError { .. } => fail aerr("AI_REQUEST_FAILED"),
+    }
+    std.json.Value.Null
+}
+
+pub fn validate_study_context(app: omega_notes.app.runtime.AppContext, vault_id: str, request_id: str) -> std.json.Value needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let directory_opt: Option<str> = resolve_vault_dir_for_ai(app.clone(), vault_id.clone())
+    if directory_opt is .None { fail aerr("AI_INVALID_VAULT") }
+    let directory: str = directory_opt ?? ""
+    let ctx_opt: Option<std.json.Value> = study_load_context(app.clone(), request_id.clone())
+    if ctx_opt is .None { fail aerr("AI_STUDY_CONTEXT_UNAVAILABLE") }
+    let ctx: std.json.Value = ctx_opt ?? std.json.Value.Null
+    let ctx_dir: str = field_str(ctx.clone(), "directory")
+    if ctx_dir != directory { fail aerr("AI_STUDY_VAULT_MISMATCH") }
+    let notes_val: std.json.Value = field_value(ctx, "notes")
+    match notes_val {
+        std.json.Value.List { items } => {
+            let i: u64 = 0u64
+            while i < items.len() {
+                let note: std.json.Value = items.get(i)
+                let id: str = field_str(note.clone(), "id")
+                let title: str = field_str(note.clone(), "title")
+                let text: str = field_str(note, "text")
+                match study_load_source(directory.clone(), id) {
+                    .Ok(data) => {
+                        if data.title != title || data.text != text { fail aerr("STUDY_SOURCES_CHANGED") }
+                    },
+                    .Err(_) => fail aerr("STUDY_SOURCES_CHANGED"),
+                }
+                i += 1u64
+            }
+        },
+        _ => fail aerr("AI_STUDY_CONTEXT_UNAVAILABLE"),
+    }
+    let dir_now: Option<str> = resolve_vault_dir_for_ai(app.clone(), vault_id)
+    if dir_now != .Some(directory) { fail aerr("AI_STUDY_VALIDATION_VAULT_CHANGED") }
+    std.json.Value.Null
+}
+
+pub fn release_study_context(app: omega_notes.app.runtime.AppContext, request_id: str) -> () needs { std.sys.Fs } {
+    let path: str = study_context_path(app, request_id)
+    if omega_notes.storage.file_exists(path.clone()) {
+        try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} }
+    }
+}
+
+pub fn read_study_context_tool(
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    request_id: str,
+    args: std.json.Value,
+) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+    let directory_opt: Option<str> = resolve_vault_dir_for_ai(app.clone(), vault_id)
+    if directory_opt is .None { return .Err("AI_INVALID_VAULT".clone()) }
+    let directory: str = directory_opt ?? ""
+    let ctx_opt: Option<std.json.Value> = study_load_context(app, request_id)
+    if ctx_opt is .None { return .Err("AI_STUDY_CONTEXT_UNAVAILABLE".clone()) }
+    let ctx: std.json.Value = ctx_opt ?? std.json.Value.Null
+    let ctx_dir: str = field_str(ctx.clone(), "directory")
+    if ctx_dir != directory { return .Err("AI_STUDY_VAULT_MISMATCH".clone()) }
+    let item_id: str = field_str(args.clone(), "itemId")
+    if item_id.is_empty() { return .Err("AI_STUDY_ITEM_NOT_FOUND".clone()) }
+    let items_val: std.json.Value = field_value(ctx.clone(), "items")
+    let mut_item: std.json.Value = std.json.Value.Null
+    let mut_number: u64 = 0u64
+    let mut_found: bool = false
+    match items_val {
+        std.json.Value.List { items } => {
+            let i: u64 = 0u64
+            while i < items.len() {
+                let item: std.json.Value = items.get(i)
+                if field_str(item.clone(), "itemId") == item_id {
+                    mut_item = item.clone()
+                    mut_number = i + 1u64
+                    mut_found = true
+                    break
+                }
+                i += 1u64
+            }
+        },
+        _ => {},
+    }
+    if !mut_found { return .Err("AI_STUDY_ITEM_NOT_FOUND".clone()) }
+    let item: std.json.Value = mut_item.clone()
+    let primary_note_id: str = field_str(item.clone(), "noteId")
+    let source_ids: Vec<str> = match field_value(item.clone(), "sourceIds") {
+        std.json.Value.List { items } => {
+            let out: Vec<str> = Vec.new()
+            let i: u64 = 0u64
+            while i < items.len() { match items.get(i).as_str() { .Some(v) => out.push(v), .None => {} }; i += 1u64 }
+            out
+        },
+        _ => Vec.new(),
+    }
+    let supporting_ids: Vec<str> = match field_value(item.clone(), "supportingNoteIds") {
+        std.json.Value.List { items } => {
+            let out: Vec<str> = Vec.new()
+            let i: u64 = 0u64
+            while i < items.len() { match items.get(i).as_str() { .Some(v) => out.push(v), .None => {} }; i += 1u64 }
+            out
+        },
+        _ => Vec.new(),
+    }
+    let notes_val: std.json.Value = field_value(ctx, "notes")
+    let notes_items: Vec<std.json.Value> = match notes_val {
+        std.json.Value.List { items } => {
+            let out: Vec<std.json.Value> = Vec.new()
+            let i: u64 = 0u64
+            while i < items.len() { out.push(items.get(i).clone()); i += 1u64 }
+            out
+        },
+        _ => Vec.new(),
+    }
+    let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
+    let source_arg: str = field_str(args.clone(), "sourceId")
+    if !source_arg.is_empty() {
+        let found_opt: Option<std.json.Value> = .None
+        for note in notes_items.clone() {
+            if field_str(note.clone(), "alias") == source_arg { found_opt = .Some(note.clone()) }
+        }
+        if found_opt is .None { return .Err("AI_NOTE_NOT_FOUND".clone()) }
+        let note: std.json.Value = found_opt ?? std.json.Value.Null
+        let note_id: str = field_str(note.clone(), "id")
+        if !study_source_ids_match(source_ids, note_id) { return .Err("AI_STUDY_SOURCE_NOT_ASSIGNED".clone()) }
+        let text: str = field_str(note.clone(), "text")
+        if text.trim().is_empty() { return .Err("AI_CONTENT_EMPTY".clone()) }
+        let title: str = field_str(note.clone(), "title")
+        let used_by: Vec<u64> = study_json_u64_array(field_value(note.clone(), "usedBy"))
+        let used_json: str = study_u64_array_json(used_by)
+        let limit: u64 = match field_value(args.clone(), "limit").as_u64() { .Some(v) => v, .None => 16000 }
+        let segments: Vec<AiSegment> = ai_markdown_segments(text.clone())
+        let segment_id_opt: Option<u64> = field_value(args.clone(), "segmentId").as_u64()
+        if segment_id_opt is .Some(segment_id) {
+            let chosen_opt: Option<AiSegment> = .None
+            for seg in segments { if seg.id == segment_id { chosen_opt = .Some(seg.clone()) } }
+            if chosen_opt is .None { return .Err("AI_SEGMENT_NOT_FOUND".clone()) }
+            let seg: AiSegment = chosen_opt ?? AiSegment { id: 0u64, kind: "text".clone(), title: "".clone(), heading_path_json: "[]".clone(), start: 0u64, end: 0u64 }
+            let seg_text: str = text[seg.start..seg.end].clone()
+            let total: u64 = ai_char_count(seg_text.clone())
+            if seg_text.trim().is_empty() { return .Err("AI_CONTENT_EMPTY".clone()) }
+            if offset >= total { return .Err("AI_OFFSET_OUT_OF_RANGE".clone()) }
+            let excerpt: str = ai_slice_chars(seg_text, offset, limit)
+            let end_pos: u64 = offset + ai_char_count(excerpt.clone())
+            let next_json: str = if end_pos < total { "${end_pos}" } else { "null" }
+            let descriptor: str = ai_segment_descriptor_json(text.clone(), seg)
+            let json_text: str = "{\"text\":${std.json.encode<str>(excerpt)},\"totalCharacters\":${total},\"nextOffset\":${next_json},\"sourceId\":${std.json.encode<str>(source_arg)},\"title\":${std.json.encode<str>(title)},\"usedByItems\":${used_json},\"segment\":${descriptor}}"
+            return try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR".clone()) }
+        }
+        let segment_offset: u64 = match field_value(args.clone(), "segmentOffset").as_u64() { .Some(v) => v, .None => 0 }
+        if segment_offset > 0u64 && segment_offset >= segments.len() { return .Err("AI_OFFSET_OUT_OF_RANGE".clone()) }
+        let summaries: Vec<str> = Vec.new()
+        let si: u64 = segment_offset
+        while si < segments.len() && summaries.len() < 100u64 {
+            summaries.push(ai_segment_descriptor_json(text.clone(), segments[si].clone()))
+            si += 1u64
+        }
+        let next_seg: u64 = segment_offset + summaries.len()
+        let next_seg_json: str = if next_seg < segments.len() { "${next_seg}" } else { "null" }
+        let total_segments: u64 = segments.len()
+        let chars: u64 = ai_char_count(text.clone())
+        let segs_joined: str = std.text.join(summaries, ",")
+        let fields_json: str = "{\"sourceId\":${std.json.encode<str>(source_arg)},\"title\":${std.json.encode<str>(title)},\"usedByItems\":${used_json},\"contentAvailable\":true,\"totalCharacters\":${chars},\"segments\":[${segs_joined}],\"totalSegments\":${total_segments},\"nextSegmentOffset\":${next_seg_json}"
+        if chars <= 8000u64 {
+            if offset >= chars { return .Err("AI_OFFSET_OUT_OF_RANGE".clone()) }
+            let excerpt: str = ai_slice_chars(text, offset, limit)
+            let end_pos: u64 = offset + ai_char_count(excerpt.clone())
+            let next_json: str = if end_pos < chars { "${end_pos}" } else { "null" }
+            fields_json = "${fields_json},\"text\":${std.json.encode<str>(excerpt)},\"nextOffset\":${next_json}}"
+        } else if offset > 0u64 {
+            return .Err("AI_STUDY_SEGMENT_REQUIRED".clone())
+        } else {
+            fields_json = "${fields_json},\"message\":${std.json.encode<str>("This source is segmented. Select relevant text or table segments and read them by segmentId.")}}"
+        }
+        return try { .Ok(std.json.Value.parse(fields_json)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR".clone()) }
+    }
+    let assigned: Vec<std.json.Value> = Vec.new()
+    for note in notes_items.clone() {
+        let nid: str = field_str(note.clone(), "id")
+        if study_source_ids_match(source_ids.clone(), nid) { assigned.push(note.clone()) }
+    }
+    let total_notes: u64 = assigned.len()
+    let note_summaries: Vec<str> = Vec.new()
+    let idx: u64 = offset
+    while idx < total_notes && note_summaries.len() < 50u64 {
+        let note: std.json.Value = assigned[idx].clone()
+        let text: str = field_str(note.clone(), "text")
+        let segments: Vec<AiSegment> = ai_markdown_segments(text.clone())
+        let table_count: u64 = 0u64
+        for seg in segments.clone() { if seg.kind == "table" { table_count += 1u64 } }
+        let used_by: Vec<u64> = study_json_u64_array(field_value(note.clone(), "usedBy"))
+        let chars: u64 = ai_char_count(text.clone())
+        note_summaries.push("{\"sourceId\":${std.json.encode<str>(field_str(note.clone(), "alias"))},\"title\":${std.json.encode<str>(field_str(note.clone(), "title"))},\"contentAvailable\":${!text.trim().is_empty()},\"totalCharacters\":${chars},\"segmentCount\":${segments.len()},\"tableCount\":${table_count},\"usedByItems\":${study_u64_array_json(used_by)}}")
+        idx += 1u64
+    }
+    let end: u64 = offset + note_summaries.len()
+    let next_json: str = if end < total_notes { "${end}" } else { "null" }
+    let primary_alias_opt: Option<str> = study_alias_for(notes_items.clone(), primary_note_id)
+    let primary_alias_json: str = match primary_alias_opt { .Some(v) => std.json.encode<str>(v), .None => "null".clone() }
+    let supporting_aliases: Vec<str> = Vec.new()
+    for sid in supporting_ids {
+        match study_alias_for(notes_items.clone(), sid) { .Some(alias) => supporting_aliases.push(std.json.encode<str>(alias)), .None => {} }
+    }
+    let items_json: str = "{\"number\":${mut_number},\"itemId\":${std.json.encode<str>(item_id.clone())},\"primarySourceId\":${primary_alias_json},\"supportingSourceIds\":[${std.text.join(supporting_aliases, ",")}]}"
+    let joined: str = std.text.join(note_summaries, ",")
+    let json_text: str = "{\"items\":[${items_json}],\"notes\":[${joined}],\"totalNotes\":${total_notes},\"nextOffset\":${next_json},\"scope\":\"prepared-study-context\"}"
+    try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR".clone()) }
+}
+
 pub fn read_studies(app: omega_notes.app.runtime.AppContext, vault_id: str) -> Vec<std.json.Value> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     let ia: str = data_directory(app, vault_id)?
     let base: str = std.path.join(ia, "studies")
@@ -2480,17 +2962,3 @@ pub fn save_study_progress(app: omega_notes.app.runtime.AppContext, vault_id: st
     let _path: str = study_path(app, vault_id, kind, study_id, false)?
 }
 
-pub fn prepare_study_context(app: omega_notes.app.runtime.AppContext, vault_id: str, request_id: str, _items: std.json.Value) -> std.json.Value needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
-    if !canonical_uuid(request_id) { fail aerr("AI_INVALID_MESSAGE") }
-    let _ = data_directory(app, vault_id)?
-    decode_default_chat("{\"requestId\":\"${request_id}\"}")
-}
-
-pub fn validate_study_context(app: omega_notes.app.runtime.AppContext, vault_id: str, request_id: str) -> bool needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
-    if !canonical_uuid(request_id) { fail aerr("AI_INVALID_MESSAGE") }
-    let _ = data_directory(app, vault_id)?
-    true
-}
-
-pub fn release_study_context(_request_id: str) -> () {
-}

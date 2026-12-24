@@ -179,6 +179,18 @@ def run_flow(backend, base):
     out.append(backend.call("music_stream_url", {"url": "https://radio.example/live.mp3"}))
     out.append(backend.call("music_stream_url", {"url": "http://radio.example/live.mp3"}))
     out.append(backend.call("music_stream_url", {"url": "https://127.0.0.1/live.mp3"}))
+    study_created = backend.call("create_note", {"noteTitle": "Estudo"})
+    out.append(study_created)
+    study_id = study_created["result"]["id"]
+    study_document = json.loads(json.dumps(study_created["result"]["document"]))
+    study_document["elements"][0]["text"] = "Linha um com muitas palavras para estudar e revisar o conteúdo com calma agora.\nLinha dois com muitas palavras para estudar e revisar o conteúdo com calma agora.\nLinha três com muitas palavras para estudar e revisar o conteúdo com calma agora.\nLinha quatro com muitas palavras para estudar e revisar o conteúdo com calma agora."
+    out.append(backend.call("save_note", {"vaultId": vault_id, "noteId": study_id, "noteTitle": "Estudo", "document": study_document, "expectedNote": {"title": "Estudo", "document": study_created["result"]["document"]}}))
+    study_request = "33333333-3333-7333-8333-333333333333"
+    study_items = [{"itemId": "item-1", "candidateId": study_id, "noteId": study_id, "sourceIds": [study_id], "supportingNoteIds": []}]
+    out.append(backend.call("prepare_study_context", {"vaultId": vault_id, "requestId": study_request, "items": study_items}))
+    out.append(backend.call("validate_study_context", {"vaultId": vault_id, "requestId": study_request}))
+    out.append(backend.call("release_study_context", {"requestId": study_request}))
+    out.append(backend.call("validate_study_context", {"vaultId": vault_id, "requestId": study_request}))
     return out, stream_events
 
 def run_ai_flow(backend, vault_id):
