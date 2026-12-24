@@ -352,6 +352,32 @@ fn codex_spawn(app: omega_notes.app.runtime.AppContext) -> std.sys.PipeChild nee
 }
 
 
+pub fn resolve_vault_directory_in(directory: str, vault_id: str) -> Option<str> needs { std.sys.Fs } {
+    if !canonical_uuid(vault_id.clone()) {
+        return .None
+    }
+    let registry: omega_notes.vaults.VaultRegistry = try { omega_notes.vaults.read_vault_registry(directory.clone())? } catch { omega_notes.vaults.VaultError { .. } => return .None }
+    match registry.active_vault_id {
+        .None => .None,
+        .Some(active) => {
+            if active != vault_id { return .None }
+            let vault_opt: Option<omega_notes.vaults.Vault> = .None
+            for candidate in registry.vaults {
+                if candidate.id == vault_id { vault_opt = .Some(candidate.clone()) }
+            }
+            match vault_opt {
+                .None => .None,
+                .Some(vault) => {
+                    let root: str = try { omega_notes.vaults.vault_directory(directory, vault)? } catch { omega_notes.vaults.VaultError { .. } => return .None }
+                    let notes: str = std.path.join(root, "notes")
+                    if !omega_notes.storage.is_safe_directory(notes) { return .None }
+                    .Some(notes)
+                }
+            }
+        }
+    }
+}
+
 fn resolve_vault_dir_for_ai(app: omega_notes.app.runtime.AppContext, vault_id: str) -> Option<str> needs { std.sys.Fs } {
     if !canonical_uuid(vault_id.clone()) {
         return .None
@@ -1448,8 +1474,11 @@ pub fn run_note_tool(app: omega_notes.app.runtime.AppContext, vault_id: str, too
             if tool == "search_notes" && !title_match && !text_match { continue }
             if total >= offset && emitted < limit {
                 let ref_text: str = "[[${note.id}]]"
-                let matched_in: str = if title_match && text_match { "both" } else if title_match { "title" } else { "text" }
-                items.push("{\"id\":${std.json.encode<str>(note.id)},\"title\":${std.json.encode<str>(note.title)},\"reference\":${std.json.encode<str>(ref_text)},\"contentAvailable\":${!content.trim().is_empty()},\"matchedIn\":${std.json.encode<str>(matched_in)}}")
+                let matched_json: str = if tool == "search_notes" {
+                    let matched_in: str = if title_match && text_match { "both" } else if title_match { "title" } else { "text" }
+                    ",\"matchedIn\":${std.json.encode<str>(matched_in)}"
+                } else { "" }
+                items.push("{\"id\":${std.json.encode<str>(note.id)},\"title\":${std.json.encode<str>(note.title)},\"reference\":${std.json.encode<str>(ref_text)},\"contentAvailable\":${!content.trim().is_empty()}${matched_json}}")
                 emitted += 1
             }
             total += 1
@@ -3023,6 +3052,108 @@ priv fn study_progress_valid(progress: std.json.Value, deck: std.json.Value) -> 
     true
 }
 
+priv fn study_valid_text(value: str, max_chars: u64) -> bool {
+    !value.trim().is_empty() && ai_char_count(value) <= max_chars
+}
+
+priv fn study_valid_cloze(item: std.json.Value) -> bool {
+    let explanation: str = field_str(item.clone(), "explanation")
+    if !study_valid_text(explanation, 4000u64) { return false }
+    let blanks_val: std.json.Value = field_value(item.clone(), "blanks")
+    match blanks_val {
+        std.json.Value.List { items: blanks } => {
+            if blanks.len() == 0u64 || blanks.len() > 5u64 { return false }
+            let question: str = field_str(item.clone(), "question")
+            let answer: str = field_str(item, "answer")
+            let mut_remaining: str = question.clone()
+            let mut_completed: str = ""
+            let mut_visible: str = ""
+            let bi: u64 = 0u64
+            while bi < blanks.len() {
+                let answers_val: std.json.Value = blanks.get(bi)
+                match answers_val {
+                    std.json.Value.List { items: answers } => {
+                        if answers.len() == 0u64 || answers.len() > 5u64 { return false }
+                        let ai: u64 = 0u64
+                        while ai < answers.len() {
+                            match answers.get(ai).as_str() { .Some(ans) => if !study_valid_text(ans, 200u64) { return false }, .None => return false }
+                            ai += 1u64
+                        }
+                    },
+                    _ => return false,
+                }
+                let marker: str = "{{${bi + 1u64}}}"
+                let marker_pos: Option<u64> = try { .Some(mut_remaining.find_from(marker.clone(), 0u64)?) } catch { NotFound { .. } => .None }
+                if marker_pos is .None { return false }
+                let at: u64 = marker_pos ?? 0u64
+                let before: str = mut_remaining[0..at].clone()
+                let after: str = mut_remaining[at + marker.len()..].clone()
+                if before.contains("{{") || before.contains("}}") { return false }
+                mut_visible.push(before.clone())
+                mut_completed.push(before)
+                let first_ans: str = match blanks.get(bi) {
+                    std.json.Value.List { items: arr } => match arr.get(0).as_str() { .Some(v) => v, .None => "" },
+                    _ => "",
+                }
+                mut_completed.push(first_ans)
+                mut_remaining = after
+                bi += 1u64
+            }
+            mut_visible.push(mut_remaining.clone())
+            mut_completed.push(mut_remaining.clone())
+            !mut_remaining.contains("{{") && !mut_remaining.contains("}}") && !mut_visible.trim().is_empty() && mut_completed == answer
+        },
+        _ => false,
+    }
+}
+
+priv fn study_valid_correction(item: std.json.Value) -> bool {
+    let explanation: str = field_str(item.clone(), "explanation")
+    if !study_valid_text(explanation, 4000u64) { return false }
+    match field_value(item.clone(), "options") {
+        std.json.Value.List { items } => if items.len() != 0u64 { return false },
+        _ => return false,
+    }
+    if !field_value(item.clone(), "correctIndex").is_null() { return false }
+    let segments_val: std.json.Value = field_value(item.clone(), "segments")
+    match segments_val {
+        std.json.Value.List { items: segments } => {
+            if segments.len() < 3u64 || segments.len() > 16u64 { return false }
+            let mut_errors: u64 = 0u64
+            let mut_original: str = ""
+            let mut_corrected: str = ""
+            let si: u64 = 0u64
+            while si < segments.len() {
+                let seg: std.json.Value = segments.get(si)
+                si += 1u64
+                let text: str = field_str(seg.clone(), "text")
+                if !study_valid_text(text.clone(), 1000u64) { return false }
+                mut_original.push(text.clone())
+                let incorrect: bool = match field_value(seg.clone(), "incorrect").as_bool() { .Some(v) => v, .None => false }
+                let correction_val: std.json.Value = field_value(seg, "correction")
+                if incorrect {
+                    mut_errors += 1u64
+                    match correction_val.as_str() {
+                        .Some(correction) => {
+                            if !study_valid_text(correction.clone(), 1000u64) || correction.trim() == text.trim() { return false }
+                            mut_corrected.push(correction)
+                        },
+                        .None => return false,
+                    }
+                } else {
+                    if !correction_val.is_null() { return false }
+                    mut_corrected.push(text.clone())
+                }
+            }
+            let question: str = field_str(item.clone(), "question")
+            let answer: str = field_str(item, "answer")
+            mut_errors > 0u64 && mut_errors < segments.len() && mut_original.trim() == question.trim()
+                && mut_corrected.trim() == answer.trim() && study_valid_text(answer, 8000u64)
+        },
+        _ => false,
+    }
+}
+
 priv fn study_deck_valid(deck: std.json.Value) -> bool {
     if !deck.is_object() { return false }
     let id: str = field_str(deck.clone(), "id")
@@ -3069,6 +3200,8 @@ priv fn study_deck_valid(deck: std.json.Value) -> bool {
     let answer: str = field_str(item.clone(), "answer")
     let options_val: std.json.Value = field_value(item.clone(), "options")
     let explanation: str = field_str(item.clone(), "explanation")
+    if kind != "cloze" && !field_value(item.clone(), "blanks").is_null() { return false }
+    if kind != "correction" && !field_value(item.clone(), "segments").is_null() { return false }
     if kind == "quiz" {
         match options_val {
             std.json.Value.List { items: opts } => {
@@ -3083,6 +3216,10 @@ priv fn study_deck_valid(deck: std.json.Value) -> bool {
         }
         match field_value(item.clone(), "correctIndex").as_u64() { .Some(ci) => if ci >= 4u64 { return false }, .None => return false }
         if explanation.trim().is_empty() || ai_char_count(explanation) > 4000u64 { return false }
+    } else if kind == "cloze" {
+        if !study_valid_cloze(item.clone()) { return false }
+    } else if kind == "correction" {
+        if !study_valid_correction(item.clone()) { return false }
     } else {
         if answer.trim().is_empty() || ai_char_count(answer) > 8000u64 { return false }
     }
@@ -3250,6 +3387,7 @@ pub fn read_study(app: omega_notes.app.runtime.AppContext, vault_id: str, study_
 }
 
 pub fn save_study(app: omega_notes.app.runtime.AppContext, vault_id: str, study: std.json.Value) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    if !study_deck_valid(study.clone()) { fail aerr("STUDY_INVALID_RESPONSE") }
     let id: str = match study.get_view("id") { .Some(v) => v.as_str() ?? "", .None => fail aerr("STUDY_INVALID") }
     let kind: str = match study.get_view("kind") { .Some(v) => v.as_str() ?? "", .None => fail aerr("STUDY_INVALID") }
     let path: str = study_path(app, vault_id, kind, id, true)?

@@ -314,13 +314,16 @@ pub fn main() -> u8 needs {
     std.sys.TlsRoots,
 } fails { std.sys.IoError } {
     let cli: Vec<str> = std.os.args()
-    if cli.len() >= 2 && cli[1] == "--verify-update" {
-        if cli.len() != 4 {
+    if cli.len() >= 1 && cli[0] == "--ai-mcp" {
+        return omega_notes.mcp.run(cli)
+    }
+    if cli.len() >= 1 && cli[0] == "--verify-update" {
+        if cli.len() != 3 {
             std.sys.Stdio.eprintln("Use --verify-update PACKAGE SIGNATURE")
             return 1
         }
         let ok: bool = try {
-            omega_notes.updates.verify_release(cli[2].clone(), cli[3].clone())?
+            omega_notes.updates.verify_release(cli[1].clone(), cli[2].clone())?
             true
         } catch {
             omega_notes.app.runtime.RuntimeError { message } => {

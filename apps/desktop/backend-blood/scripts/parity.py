@@ -72,6 +72,7 @@ def norm(value):
         value = re.sub(r"/media/[0-9a-f-]{36}/", "/media/<token>/", value)
         value = re.sub(r"/audio/[0-9a-f-]{36}\.", "/audio/<uuid>.", value)
         value = re.sub(r"/music/[0-9a-f-]{36}/[0-9a-f-]{36}", "/music/<token>/<uuid>", value)
+        value = UUID_RE.sub("<uuid>", value)
         return value
     return value
 
@@ -194,6 +195,8 @@ def run_flow(backend, base):
     deck_id = "44444444-4444-7444-8444-444444444444"
     deck = {"id": deck_id, "kind": "flashcards", "title": "Deck parity", "createdAt": 1700000000000, "sourceNoteId": study_id, "items": [{"question": "Pergunta?", "answer": "Resposta", "options": [], "correctIndex": None, "explanation": "", "sources": [study_id]}]}
     out.append(backend.call("save_study", {"vaultId": vault_id, "study": deck}))
+    invalid_deck = {"id": deck_id, "kind": "flashcards", "title": "Deck inválido", "createdAt": 1700000000000, "sourceNoteId": study_id, "items": []}
+    out.append(backend.call("save_study", {"vaultId": vault_id, "study": invalid_deck}))
     out.append(backend.call("read_study", {"vaultId": vault_id, "studyId": deck_id, "kind": "flashcards"}))
     progress = {"items": [{"itemIndex": 0, "attempts": 1, "correct": 1, "timeouts": 0, "lastOutcome": "correct", "lastReviewedAt": 1700000000000, "dueAt": 1700086400000, "intervalDays": 1, "streak": 1}]}
     out.append(backend.call("save_study_progress", {"vaultId": vault_id, "studyId": deck_id, "kind": "flashcards", "progress": progress}))
@@ -226,6 +229,31 @@ def run_ai_flow(backend, vault_id):
     responses.append(backend.call_with_events("ai_status")[0])
     return responses, event_groups
 
+def run_mcp(binary, app_dir, vault_id):
+    proc = subprocess.Popen([str(binary), "--ai-mcp", str(app_dir), vault_id], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    def ask(payload):
+        proc.stdin.write(json.dumps(payload) + "\n")
+        proc.stdin.flush()
+        line = proc.stdout.readline()
+        if not line:
+            raise RuntimeError("mcp closed: " + proc.stderr.read())
+        return json.loads(line)
+    out = []
+    out.append(norm(ask({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})))
+    out.append(norm(ask({"jsonrpc": "2.0", "id": 2, "method": "ping"})))
+    listed = ask({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
+    tools = sorted((tool["name"], norm(tool["annotations"])) for tool in listed["result"]["tools"])
+    out.append(tools)
+    listed_notes = ask({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "list_notes", "arguments": {}}})
+    text = listed_notes["result"]["content"][0]["text"]
+    out.append(norm(json.loads(text)))
+    missing = ask({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "read_note", "arguments": {"noteId": "00000000-0000-7000-8000-000000000000"}}})
+    out.append(norm(missing))
+    unknown = ask({"jsonrpc": "2.0", "id": 6, "method": "nope"})
+    out.append(norm(unknown))
+    proc.stdin.close(); proc.wait(timeout=10)
+    return out
+
 def main():
     if not RUST.exists():
         sys.exit(f"missing Rust backend: {RUST}")
@@ -253,6 +281,10 @@ def main():
             blood_vault = blood_vaults["result"]["vaults"][0]["id"] if blood_vaults.get("result") else None
             air, aie = run_ai_flow(rust, rust_vault)
             aib, aieb = run_ai_flow(blood, blood_vault)
+            rust_app_dir = base / "rust" / "docs" / "Ômega Notes Dev"
+            blood_app_dir = base / "blood" / "docs" / "Ômega Notes"
+            mcp_rust = run_mcp(RUST, rust_app_dir, rust_vault)
+            mcp_blood = run_mcp(BLOOD, blood_app_dir, blood_vault)
         finally:
             rust.close(); blood.close()
         mismatches = 0
@@ -279,9 +311,13 @@ def main():
             if na != nb:
                 mismatches += 1
                 print(f"AI EVENT MISMATCH #{i}\n  rust:  {json.dumps(na, ensure_ascii=False)}\n  blood: {json.dumps(nb, ensure_ascii=False)}")
+        for i, (a, b) in enumerate(zip(mcp_rust, mcp_blood)):
+            if a != b:
+                mismatches += 1
+                print(f"MCP MISMATCH #{i}\n  rust:  {json.dumps(a, ensure_ascii=False)}\n  blood: {json.dumps(b, ensure_ascii=False)}")
         if mismatches:
             sys.exit(1)
-        print(f"parity ok: {len(rr)} command responses + {len(rse)} channel events + {len(air)} AI responses + {sum(len(x) for x in aie)} AI events matched")
+        print(f"parity ok: {len(rr)} command responses + {len(rse)} channel events + {len(air)} AI responses + {sum(len(x) for x in aie)} AI events + {len(mcp_rust)} MCP responses matched")
     finally:
         shutil.rmtree(base, ignore_errors=True)
 

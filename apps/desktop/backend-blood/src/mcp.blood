@@ -1,0 +1,220 @@
+namespace omega_notes.mcp
+
+priv fn field_str(value: std.json.Value, key: str) -> str {
+    omega_notes.ai.field_str(value, key)
+}
+
+priv fn field_value(value: std.json.Value, key: str) -> std.json.Value {
+    omega_notes.ai.field_value(value, key)
+}
+
+priv fn json_line(id_text: str, result_json: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"result\":${result_json}}"
+}
+
+priv fn error_line(id_text: str, code: i64, message: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"error\":{\"code\":${code},\"message\":${std.json.encode<str>(message)}}}"
+}
+
+priv fn is_mutation(name: str) -> bool {
+    name == "link_note_mentions"
+}
+
+priv fn allowed_for(purpose: str, name: str) -> bool {
+    if purpose != "chat" && !purpose.is_empty() {
+        name == "read_study_context"
+    } else {
+        name != "read_study_context"
+    }
+}
+
+priv fn tools_list_json(purpose: str) -> str {
+    let definitions_text: str = omega_notes.ai.ai_tool_definitions_for_purpose(purpose)
+    let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(definitions_text)?) } catch { std.json.Bad { .. } => .None }
+    let tools: Vec<str> = Vec.new()
+    match parsed {
+        .Some(std.json.Value.List { items }) => {
+            let i: u64 = 0u64
+            while i < items.len() {
+                let tool: std.json.Value = items.get(i)
+                let name: str = field_str(tool.clone(), "name")
+                let description: std.json.Value = field_value(tool.clone(), "description")
+                let schema: std.json.Value = field_value(tool.clone(), "inputSchema")
+                let mutation: bool = is_mutation(name.clone())
+                let read_only: bool = !mutation
+                tools.push("{\"name\":${std.json.encode<str>(name)},\"description\":${std.json.Value.encode(description)},\"inputSchema\":${std.json.Value.encode(schema)},\"annotations\":{\"readOnlyHint\":${read_only},\"destructiveHint\":${mutation},\"openWorldHint\":false}}")
+                i += 1u64
+            }
+        },
+        _ => {},
+    }
+    "{\"tools\":[${std.text.join(tools, ",")}]}"
+}
+
+priv fn forward_tool(port_text: str, token: str, tool: str, arguments: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Net, std.sys.Clock } {
+    let port_opt: Option<u16> = try { .Some(std.num.parse_u16(port_text)?) } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+    if port_opt is .None { return .Err("AI_PROTOCOL_ERROR".clone()) }
+    let port: u16 = port_opt ?? 0u16
+    let fd: std.os.Fd = try { std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)? } catch {
+        std.sys.IoError { .. } => return .Err("AI_DISCONNECTED".clone()),
+    }
+    let message: str = "{\"token\":${std.json.encode<str>(token)},\"tool\":${std.json.encode<str>(tool)},\"arguments\":${std.json.Value.encode(arguments)}}\n"
+    let sent: bool = try { std.sys.Net.send(fd, std.bytes.of_str(message))?; true } catch { std.sys.IoError { .. } => false }
+    if !sent {
+        std.sys.Net.close_quiet(move fd)
+        return .Err("AI_REQUEST_FAILED".clone())
+    }
+    try { std.sys.Net.set_nonblocking(fd, true)? } catch { std.sys.IoError { .. } => {} }
+    let data: std.bytes.Bytes = std.bytes.Bytes.new()
+    let start_ns: u64 = std.sys.Clock.now()
+    let got_line: bool = false
+    while !got_line && std.sys.Clock.now() - start_ns < 35_000_000_000u64 {
+        let read_res: Option<u64> = try { .Some(std.sys.Net.recv_upto(fd, mut data, 1_048_576u64)?) } catch {
+            std.sys.IoError { kind, .. } => if kind is .WouldBlock || kind is .TimedOut { .Some(0u64) } else { .Some(0u64) },
+        }
+        let n: u64 = read_res ?? 0u64
+        if n == 0u64 {
+            std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000 })
+        }
+        let view: [u8] = data.view_of()
+        for i in 0..view.len() {
+            if view[i] == '\n' { got_line = true; break }
+        }
+    }
+    std.sys.Net.close_quiet(move fd)
+    if !got_line { return .Err("AI_REQUEST_FAILED".clone()) }
+    let line: str = data.to_str() catch { std.Malformed { .. } => return .Err("AI_PROTOCOL_ERROR".clone()) }
+    let response: Option<std.json.Value> = try { .Some(std.json.Value.parse(line.trim().clone())?) } catch { std.json.Bad { .. } => .None }
+    if response is .None { return .Err("AI_PROTOCOL_ERROR".clone()) }
+    let parsed: std.json.Value = response ?? std.json.Value.Null
+    let error_val: std.json.Value = field_value(parsed.clone(), "error")
+    match error_val.as_str() {
+        .Some(message) => return .Err(message),
+        .None => {},
+    }
+    let result_val: std.json.Value = field_value(parsed, "result")
+    if result_val.is_null() { return .Err("AI_PROTOCOL_ERROR".clone()) }
+    .Ok(result_val)
+}
+
+priv fn call_tool(
+    directory: str,
+    vault_id: str,
+    purpose: str,
+    bridge: Option<(str, str)>,
+    params: std.json.Value,
+) -> Result<std.json.Value, str> needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random } {
+    let name: str = field_str(params.clone(), "name")
+    let arguments: std.json.Value = field_value(params, "arguments")
+    let notes_opt: Option<str> = omega_notes.ai.resolve_vault_directory_in(directory.clone(), vault_id.clone())
+    if notes_opt is .None { return .Err("AI_INVALID_VAULT".clone()) }
+    if !allowed_for(purpose.clone(), name.clone()) { return .Err("AI_UNKNOWN_TOOL".clone()) }
+    if name == "read_study_context" || is_mutation(name.clone()) {
+        let bridge_opt: Option<(str, str)> = bridge
+        match bridge_opt {
+            .Some(pair) => {
+                let error_code: str = if name == "read_study_context" { "AI_STUDY_CONTEXT_UNAVAILABLE".clone() } else { "AI_LINK_BRIDGE_REQUIRED".clone() }
+                let _ = error_code
+                return forward_tool(pair.0, pair.1, name, arguments)
+            },
+            .None => {
+                if name == "read_study_context" { return .Err("AI_STUDY_CONTEXT_UNAVAILABLE".clone()) }
+                return .Err("AI_LINK_BRIDGE_REQUIRED".clone())
+            },
+        }
+    }
+    let parent_opt: Option<str> = try { .Some(std.path.parent(directory.clone())?) } catch { NotFound { .. } => .None }
+    let documents: str = parent_opt ?? directory.clone()
+    let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context(documents, std.path.join(directory.clone(), ".mcp-cache"))
+    omega_notes.ai.run_note_tool(app, vault_id, name, arguments)
+}
+
+priv fn handle_message(
+    directory: str,
+    vault_id: str,
+    purpose: str,
+    bridge: Option<(str, str)>,
+    message: std.json.Value,
+) -> Option<str> needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random } {
+    let id_opt: Option<std.json.Value> = try { .Some(message.get("id")?) } catch { NotFound { .. } => .None }
+    if id_opt is .None { return .None }
+    let id_val: std.json.Value = id_opt ?? std.json.Value.Null
+    let id_text: str = std.json.Value.encode(id_val)
+    let method: str = field_str(message.clone(), "method")
+    if method == "initialize" {
+        return .Some(json_line(id_text, "{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"omega-notes\",\"version\":\"0.8.15\"}}"))
+    }
+    if method == "ping" {
+        return .Some(json_line(id_text, "{}"))
+    }
+    if method == "tools/list" {
+        return .Some(json_line(id_text, tools_list_json(purpose)))
+    }
+    if method == "tools/call" {
+        let params: std.json.Value = field_value(message, "params")
+        let result = call_tool(directory, vault_id, purpose, bridge, params)
+        return match result {
+            .Ok(value) => .Some(json_line(id_text, "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode<str>(std.json.Value.encode(value))}}]}")),
+            .Err(error) => .Some(json_line(id_text, "{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":${std.json.encode<str>(error)}}]}")),
+        }
+    }
+    .Some(error_line(id_text, -32601i64, "Unknown method".clone()))
+}
+
+pub fn run(cli: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Clock, std.sys.Random } {
+    if cli.len() != 3u64 && cli.len() != 5u64 && cli.len() != 6u64 {
+        return 0u8
+    }
+    let directory: str = cli[1].clone()
+    let vault_id: str = cli[2].clone()
+    let bridge: Option<(str, str)> = if cli.len() >= 5u64 { .Some((cli[3].clone(), cli[4].clone())) } else { .None }
+    let purpose: str = if cli.len() == 6u64 { cli[5].clone() } else { "chat".clone() }
+    let resolved: Option<str> = omega_notes.ai.resolve_vault_directory_in(directory.clone(), vault_id.clone())
+    if resolved is .None { return 0u8 }
+    let pending: std.bytes.Bytes = std.bytes.Bytes.new()
+    let chunk: std.bytes.Bytes = std.bytes.Bytes.new()
+    let done: bool = false
+    while !done {
+        chunk.clear()
+        let read_res: Option<u64> = try { .Some(std.sys.Stdio.read_in(mut chunk)?) } catch { std.sys.IoError { .. } => .None }
+        if read_res is .None || (read_res ?? 0) == 0u64 {
+            done = true
+        } else {
+            pending.push_bytes(chunk.view_of())
+            let more: bool = true
+            while more {
+                let view: [u8] = pending.view_of()
+                let nl: Option<u64> = .None
+                for i in 0..view.len() {
+                    if view[i] == '\n' { nl = .Some(i); break }
+                }
+                match nl {
+                    .None => more = false,
+                    .Some(cut) => {
+                        let line: str = std.text.from_utf8_lossy(view[0..cut])
+                        let tail: std.bytes.Bytes = std.bytes.Bytes.new()
+                        if cut + 1u64 < view.len() { tail.push_bytes(view[cut + 1u64..]) }
+                        pending.clear()
+                        pending.push_bytes(tail.view_of())
+                        let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(line)?) } catch { std.json.Bad { .. } => .None }
+                        let response_opt: Option<str> = match parsed {
+                            .Some(message) => handle_message(directory.clone(), vault_id.clone(), purpose.clone(), bridge.clone(), message),
+                            .None => .Some(error_line("null".clone(), -32700i64, "Invalid JSON".clone())),
+                        }
+                        match response_opt {
+                            .Some(response) => {
+                                let sent: bool = try { std.sys.Stdio.write_out(std.bytes.of_str("${response}\n"))?; true } catch { std.sys.IoError { .. } => false }
+                                if !sent { done = true; more = false }
+                            },
+                            .None => {},
+                        }
+                    },
+                }
+            }
+        }
+    }
+    0u8
+}
