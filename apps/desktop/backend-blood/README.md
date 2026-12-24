@@ -41,7 +41,7 @@ blood build -o ./omega-notes-backend
 
 `scripts/parity.py` executa o binário Rust (`apps/desktop/backend/target/debug/omega-notes-backend`)
 e o binário Blood lado a lado, com diretórios temporários separados, comparando as
-respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 46 comandos + 5 eventos de canal + fluxo AI/eventos + 5 respostas/6 eventos CLI + 6 respostas MCP: vaults, notas
+respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 46 comandos + 5 eventos de canal + fluxo AI/eventos + 6 respostas/8 eventos CLI + 6 respostas MCP: vaults, notas
 (texto/canvas), save/conflito, rename, delete/restore, erros, kanban/pomodoro,
 importação de áudio, URL de streaming, ciclo completo de PDF/highlights, e fluxo
 AI Codex com fake app-server (connect/status/models/login/send com histórico/cancel/
@@ -54,8 +54,11 @@ tools/list/tools/call, propósito chat/estudo e bridge TCP opcional), coberto po
 `scripts/mcp_smoke.py`. Sessões CLI persistentes (`claude`/`agy`) mantêm o processo
 vivo entre turnos, fazem streaming de eventos `ai-event` (`delta`/`message`/
 `completed`), suportam `ai_cli_cancel` e `ai_cli_disconnect` e recebem
-`--mcp-config` apontando para o modo `--ai-mcp`; validado por
-`scripts/cli_smoke.py` e pela paridade Rust vs Blood.
+`--mcp-config` apontando para o modo `--ai-mcp` e um bridge TCP local automático
+(porta efêmera + token) para aprovação de mutações (`ai-link-request`/
+`complete_ai_link_request`); validado por `scripts/cli_smoke.py` (ferramentas
+read-only via MCP e aprovação de `link_note_mentions` pelo bridge) e pela
+paridade Rust vs Blood.
 
 ```sh
 PATH="$HOME/.cargo/bin:$PATH" cargo build --locked --manifest-path ../backend/Cargo.toml

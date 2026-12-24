@@ -88,7 +88,66 @@ priv fn user_line(provider: str, text: str) -> str {
     }
 }
 
+priv fn handle_bridge_connection(
+    move fd: std.os.Fd,
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    active_request: str,
+    connection_id: str,
+    link_answers: Shared<Mutex<Vec<str>>>,
+    bridge_token: str,
+) -> () needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process } {
+    try { std.sys.Net.set_nonblocking(fd, true)? } catch { std.sys.IoError { .. } => {} }
+    let data: std.bytes.Bytes = std.bytes.Bytes.new()
+    let start_ns: u64 = std.sys.Clock.now()
+    let got_line: bool = false
+    while !got_line && std.sys.Clock.now() - start_ns < 10_000_000_000u64 {
+        let n: u64 = try {
+            std.sys.Net.recv_upto(fd, mut data, 1_048_576u64)?
+        } catch {
+            std.sys.IoError { kind, .. } => if kind is .WouldBlock || kind is .TimedOut { 0u64 } else { 0u64 },
+        }
+        if n == 0u64 { std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 }) }
+        let view: [u8] = data.view_of()
+        for i in 0..view.len() {
+            if view[i] == '\n' { got_line = true; break }
+        }
+    }
+    let response: str = if !got_line {
+        "{\"error\":\"AI_PROTOCOL_ERROR\"}"
+    } else {
+        let text: str = data.to_str() catch { std.Malformed { .. } => "" }
+        let parsed_opt: Option<std.json.Value> = try { .Some(std.json.Value.parse(text.trim().clone())?) } catch { std.json.Bad { .. } => .None }
+        match parsed_opt {
+            .None => "{\"error\":\"AI_PROTOCOL_ERROR\"}",
+            .Some(message) => {
+                let token: str = omega_notes.ai.field_str(message.clone(), "token")
+                if token != bridge_token {
+                    "{\"error\":\"AI_CANCELLED\"}"
+                } else {
+                    let tool: str = omega_notes.ai.field_str(message.clone(), "tool")
+                    let args: std.json.Value = omega_notes.ai.field_value(message, "arguments")
+                    let result: Result<std.json.Value, str> = if tool == "link_note_mentions" {
+                        omega_notes.ai_session.link_tool_approval(app, vault_id, active_request, connection_id, true, false, args, link_answers)
+                    } else {
+                        .Err("AI_UNKNOWN_TOOL".clone())
+                    }
+                    match result {
+                        .Ok(value) => "{\"result\":${std.json.Value.encode(value)}}",
+                        .Err(error) => "{\"error\":${std.json.encode<str>(error)}}",
+                    }
+                }
+            },
+        }
+    };
+    let out_bytes: Vec<u8> = std.bytes.of_str("${response}\n")
+    let sent: bool = try { std.sys.Net.send(fd, out_bytes.view_of())?; true } catch { std.sys.IoError { .. } => false }
+    let _ = sent
+    std.sys.Net.close_quiet(move fd)
+}
+
 priv fn cli_session_loop(
+    move listener: std.os.Fd,
     move proc: std.sys.PipeChild,
     provider: str,
     vault_id: str,
@@ -97,10 +156,13 @@ priv fn cli_session_loop(
     effort: Option<str>,
     first_request: str,
     first_text: str,
+    app: omega_notes.app.runtime.AppContext,
     requests: Shared<Mutex<Vec<str>>>,
     responses: Shared<Mutex<Vec<str>>>,
+    link_answers: Shared<Mutex<Vec<str>>>,
+    bridge_token: str,
     stop: Shared<Mutex<u64>>,
-) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random } {
+) -> std.os.Fd needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net } {
     let active: bool = true
     let active_request: str = first_request.clone()
     let answered: bool = false
@@ -114,9 +176,20 @@ priv fn cli_session_loop(
     if !wrote {
         queue_push(responses, error_line(1u64, "AI_SEND_FAILED".clone()))
         proc.abort()
-        return
+        return listener
     }
     while active && !stop_requested(stop) {
+        let accepted_opt: Option<std.os.Fd> = try {
+            .Some(std.sys.Net.accept(listener)?)
+        } catch {
+            std.sys.IoError { .. } => .None,
+        }
+        match accepted_opt {
+            .Some(conn_fd) => {
+                handle_bridge_connection(move conn_fd, app.clone(), vault_id.clone(), active_request.clone(), connection_id.clone(), link_answers, bridge_token.clone())
+            },
+            .None => {},
+        }
         while active {
             let cmd_opt: Option<str> = queue_pop(requests)
             match cmd_opt {
@@ -306,6 +379,7 @@ priv fn cli_session_loop(
         std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 })
     }
     proc.abort()
+    listener
 }
 
 priv fn let_error(value: std.json.Value) -> bool {
@@ -320,9 +394,17 @@ pub fn cli_worker(
     self_exe: str,
     requests: Shared<Mutex<Vec<str>>>,
     responses: Shared<Mutex<Vec<str>>>,
+    link_answers: Shared<Mutex<Vec<str>>>,
     stop: Shared<Mutex<u64>>,
-) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random } {
+) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net } {
     let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context(documents, cache)
+    let listener: std.os.Fd = try { std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})? } catch {
+        std.sys.IoError { .. } => return,
+    }
+    try { std.sys.Net.set_nonblocking(listener, true)? } catch { std.sys.IoError { .. } => {} }
+    let bridge_port: u16 = std.sys.Net.local_port(listener) catch { std.sys.IoError { .. } => 0u16 }
+    let token_opt: Option<str> = try { .Some(std.Uuid.v7()?.text()) } catch { std.os.Errno { .. } => .None }
+    let bridge_token: str = token_opt ?? ""
     let alive: bool = true
     while alive && !stop_requested(stop) {
         let cmd_opt: Option<str> = queue_pop(requests)
@@ -363,7 +445,7 @@ pub fn cli_worker(
                                             let command: std.sys.Command = std.sys.command(program_opt ?? "")
                                             let args: Vec<str> = Vec.new()
                                             if provider_id == "claude" {
-                                                let mcp: str = "{\"mcpServers\":{\"omega\":{\"command\":${std.json.encode<str>(self_exe.clone())},\"args\":[\"--ai-mcp\",${std.json.encode<str>(app_dir)},\"${vault_id}\"]}}}"
+                                                let mcp: str = "{\"mcpServers\":{\"omega\":{\"command\":${std.json.encode<str>(self_exe.clone())},\"args\":[\"--ai-mcp\",${std.json.encode<str>(app_dir)},\"${vault_id}\",\"${bridge_port}\",${std.json.encode<str>(bridge_token.clone())},\"chat\"]}}}"
                                                 args.push("--restricted")
                                                 args.push("--setting-sources")
                                                 args.push("")
@@ -410,7 +492,7 @@ pub fn cli_worker(
                                                 .None => queue_push(responses, error_line(request.id, "AI_START_FAILED".clone())),
                                                 .Some(proc) => {
                                                     queue_push(responses, request_line(request.id, "{\"threadId\":${std.json.encode<str>(request_id.clone())}}"))
-                                                    cli_session_loop(move proc, provider_id, vault_id, connection_id, model_opt, effort_opt, request_id, text, requests, responses, stop)
+                                                    listener = cli_session_loop(move listener, move proc, provider_id, vault_id, connection_id, model_opt, effort_opt, request_id, text, app.clone(), requests, responses, link_answers, bridge_token.clone(), stop)
                                                 },
                                             }
                                         }
@@ -425,4 +507,5 @@ pub fn cli_worker(
             },
         }
     }
+    std.sys.Net.close_quiet(move listener)
 }

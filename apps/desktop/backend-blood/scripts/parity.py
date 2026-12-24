@@ -51,7 +51,7 @@ while True:
 '''
 
 FAKE_CLAUDE = r'''#!/usr/bin/env python3
-import sys, json
+import sys, json, subprocess
 
 def send(obj):
     print(json.dumps(obj), flush=True)
@@ -69,6 +69,20 @@ for line in sys.stdin:
     except Exception:
         continue
     if msg.get("type") != "user":
+        continue
+    text = msg.get("message", {}).get("content", [{}])[0].get("text", "")
+    if text == "bridge":
+        config_arg = sys.argv[sys.argv.index("--mcp-config") + 1]
+        server = json.loads(config_arg)["mcpServers"]["omega"]
+        cmd = [server["command"]] + server["args"]
+        mcp = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        mcp.stdin.write(json.dumps({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_notes","arguments":{}}}) + "\n"); mcp.stdin.flush()
+        response = json.loads(mcp.stdout.readline())
+        mcp.stdin.close(); mcp.wait(timeout=5)
+        bridged = json.loads(response["result"]["content"][0]["text"])
+        text = "bridge=" + json.dumps(bridged, sort_keys=True, separators=(",", ":"))
+        send({"type":"assistant","parent_tool_use_id":None,"message":{"id":"msg-bridge","content":[{"type":"text","text":text}]}})
+        send({"type":"result","is_error":False,"result":text})
         continue
     send({"type":"system","subtype":"init","mcp_servers":[{"name":"omega","status":"connected"}]})
     send({"type":"stream_event","parent_tool_use_id":None,"index":0,"event":{"type":"message_start","message":{"id":"msg-1"}}})
@@ -268,6 +282,10 @@ def run_cli_flow(backend, vault_id):
     event_groups.append(events)
     req2 = "66666666-6666-7666-8666-666666666666"
     r, events = backend.call_with_events("ai_cli_send", {"providerId": "claude", "vaultId": vault_id, "requestId": req2, "text": "de novo", "model": None, "effort": None, "purpose": "chat"}, until_event="completed")
+    responses.append(r)
+    event_groups.append(events)
+    req3 = "77777777-7777-7777-8777-777777777777"
+    r, events = backend.call_with_events("ai_cli_send", {"providerId": "claude", "vaultId": vault_id, "requestId": req3, "text": "bridge", "model": None, "effort": None, "purpose": "chat"}, until_event="completed")
     responses.append(r)
     event_groups.append(events)
     responses.append(backend.call_with_events("ai_cli_disconnect", {"providerId": "claude"})[0])

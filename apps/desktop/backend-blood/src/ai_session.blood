@@ -264,7 +264,7 @@ priv fn previous_transcript(app: omega_notes.app.runtime.AppContext, vault_id: s
     }
 }
 
-priv fn link_tool_approval(
+pub fn link_tool_approval(
     app: omega_notes.app.runtime.AppContext,
     vault_id: str,
     request_id: str,

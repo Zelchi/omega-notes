@@ -442,7 +442,7 @@ pub fn main() -> u8 needs {
                         omega_notes.ai_session.codex_worker(documents_dir.clone(), cache_dir.clone(), codex_program.clone(), ai_requests, ai_responses, ai_link_answers, stop)
                     }
                     let cli_worker = fork {
-                        omega_notes.cli_session.cli_worker(documents_dir.clone(), cache_dir.clone(), claude_program.clone(), agy_program.clone(), self_exe.clone(), cli_requests, cli_responses, stop)
+                        omega_notes.cli_session.cli_worker(documents_dir.clone(), cache_dir.clone(), claude_program.clone(), agy_program.clone(), self_exe.clone(), cli_requests, cli_responses, ai_link_answers, stop)
                     }
                     run_protocol(mut app, ai_requests, ai_responses, ai_link_answers, cli_requests, cli_responses) catch {
                         std.sys.IoError { .. } => failed = true,
