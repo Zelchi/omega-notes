@@ -53,8 +53,12 @@ python3 scripts/parity.py
 
 - AI: `ai_installed_providers` usa `std.sys.which`; `ai_cli_connect/status/models`
   e `ai_cli_send` one-shot executam os CLIs reais (`claude`/`opencode`/`agy`) via
-  processo. Ainda faltam o app-server JSON-RPC do Codex, sessões persistentes,
-  streaming de eventos do provedor, MCP e ferramentas de notas.
+  processo. O cliente Codex app-server JSON-RPC foi iniciado (`initialize`/
+  `initialized`/`account/read`/`model/list`/`account/login/start`) com I/O por
+  `spawn_stdin`; `ai_connect`/`ai_status`/`ai_login`/`ai_models` já usam o
+  app-server. Ainda faltam `turn/start`/`turn/steer`/`turn/interrupt` persistentes,
+  streaming de eventos do provedor, MCP e ferramentas de notas (hoje `ai_send`/
+  `ai_steer` seguem `AI_DISCONNECTED`).
 - Journal persistente de rename (`.rename-in-progress` + `manifest.json`) foi
   portado com rollback/recover/commit.
 - Observer incremental de mudanças externas portado (snapshot por observer, TTL,

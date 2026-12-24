@@ -338,7 +338,7 @@ pub fn dispatch(
         return null_value()
     }
     if command == "ai_connect" {
-        let result = try { omega_notes.ai.ai_connect(app)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
+        let result = try { omega_notes.ai.ai_connect(mut app)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
         return result
     }
     if command == "ai_status" {
