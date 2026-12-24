@@ -2,7 +2,7 @@ name: Verificações de qualidade
 on:
   pull_request:
   push:
-    branches: [main, experiment/electron-rust]
+    branches: [main, blood, experiment/electron-rust]
 permissions:
   contents: read
 concurrency:
@@ -30,6 +30,12 @@ jobs:
             apps/desktop/bridge/tauri -> target
       - if: runner.os == 'Windows'
         run: cargo install tauri-cli --version 2.12.3 --locked
+      - name: Install Blood 0.0.22
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+          sh install.sh --version 0.0.22
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: yarn install --frozen-lockfile --non-interactive
       - run: yarn typecheck
       - if: runner.os == 'Linux'
@@ -52,3 +58,44 @@ jobs:
       - name: Testar sincronização do menu Tauri
         if: runner.os == 'Windows'
         run: cargo test --locked --manifest-path apps/desktop/bridge/tauri/Cargo.toml
+
+  blood-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: yarn
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
+      - name: Install Blood 0.0.22
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+          sh install.sh --version 0.0.22
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: yarn install --frozen-lockfile --non-interactive
+      - run: node apps/desktop/backend-blood/scripts/generate-updater-config.mjs
+      - run: git diff --exit-code apps/desktop/backend-blood/src/updater_config.blood
+      - name: Build Rust reference backend for parity
+        run: cargo build --locked --manifest-path apps/desktop/backend/Cargo.toml
+      - name: Blood check, unit tests and build
+        working-directory: apps/desktop/backend-blood
+        run: |
+          blood check
+          blood test
+          blood build -o ./omega-notes-backend
+      - name: Blood smoke and parity
+        working-directory: apps/desktop/backend-blood
+        run: |
+          python3 scripts/ai_codex_smoke.py
+          python3 scripts/mcp_smoke.py
+          python3 scripts/cli_smoke.py
+          python3 scripts/opencode_smoke.py
+          python3 scripts/parity.py
+      - name: Electron host tests against Blood
+        run: node --test apps/desktop/bridge/electron/test/*.test.mjs
+      - name: Electron smoke against Blood
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+          OMEGA_BACKEND="$PWD/apps/desktop/backend-blood/omega-notes-backend" xvfb-run -a node_modules/electron/dist/electron --no-sandbox apps/desktop/bridge/electron/smoke.mjs

@@ -7,16 +7,16 @@ priv struct Request {
     args: std.json.Value = std.json.Value.Null
 }
 
-priv fn write_line(line: str) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(std.bytes.of_str(line))?
+priv fn write_line(line: str) -> () needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    omega_notes.protocol_io.write_line(line)?
 }
 
-priv fn write_result(id: u64, result: std.json.Value) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+priv fn write_result(id: u64, result: std.json.Value) -> () needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
     let body: str = std.json.Value.encode(result)
     write_line("{\"id\":${id},\"result\":${body}}\n")?
 }
 
-priv fn write_error(id: u64, message: str) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+priv fn write_error(id: u64, message: str) -> () needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
     let encoded_message: str = std.json.encode<str>(message)
     write_line("{\"id\":${id},\"error\":${encoded_message}}\n")?
 }
@@ -36,7 +36,7 @@ priv fn channel_id(args: std.json.Value, key: str) -> Option<str> {
     }
 }
 
-priv fn write_channel_line(channel: str, payload_json: str) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+priv fn write_channel_line(channel: str, payload_json: str) -> () needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
     let channel_json: str = std.json.encode<str>(channel.clone())
     write_line("{\"channel\":${channel_json},\"payload\":${payload_json}}\n")?
 }
@@ -85,34 +85,26 @@ priv fn arg_bool_result(args: std.json.Value, key: str) -> Result<bool, str> {
 }
 
 priv fn dispatch_to_worker(
-    requests: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
-    responses: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
-    line: str,
-) -> str needs { std.sys.Clock } {
-    std.sync.Shared.with_mutex(requests, { mut queue => queue.push(line.clone()) })
-    let waiting: bool = true
-    let result: str = ""
-    while waiting {
-        let response_opt: Option<str> = std.sync.Shared.with_mutex(responses, { mut queue => queue.try_remove(0) })
-        match response_opt {
-            .Some(response) => {
-                result = response
-                waiting = false
-            },
-            .None => std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 }),
-        }
+    requests: std.sync.Sink<str>,
+    responses: std.sync.Channel<str>,
+    move line: str,
+) -> str {
+    let _ = requests.send(move line)
+    let outcome: Result<str, str> = try { .Ok(responses.recv()?) } catch { _ => .Err("closed".clone()) }
+    match outcome {
+        .Ok(response) => response,
+        .Err(_) => "".clone(),
     }
-    result
 }
 
 priv fn process_line(
     mut app: omega_notes.app.runtime.AppContext,
     line: str,
-    ai_requests: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
-    ai_responses: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
+    ai_requests: std.sync.Sink<str>,
+    ai_responses: std.sync.Channel<str>,
     ai_link_answers: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
-    cli_requests: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
-    cli_responses: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
+    cli_requests: std.sync.Sink<str>,
+    cli_responses: std.sync.Channel<str>,
 ) -> () needs {
     std.sys.Fs,
     std.sys.Env,
@@ -135,7 +127,7 @@ priv fn process_line(
     } catch {
         std.json.Bad { .. } => {
             let encoded: str = std.json.encode<str>("Invalid backend request")
-            std.sys.Stdio.write_out(std.bytes.of_str("{\"protocolError\":${encoded}}\n")) catch { std.sys.IoError { .. } => {} }
+            omega_notes.protocol_io.write_line("{\"protocolError\":${encoded}}\n") catch { std.sys.IoError { .. } => {} }
             return
         },
     }
@@ -322,19 +314,12 @@ priv fn process_line(
         return
     }
     if is_ai_codex_command(request.command.clone()) {
-        std.sync.Shared.with_mutex(ai_requests, { mut queue => queue.push(trimmed.clone()) })
-        let waiting: bool = true
-        while waiting {
-            let response_opt: Option<str> = std.sync.Shared.with_mutex(ai_responses, { mut queue => queue.try_remove(0) })
-            match response_opt {
-                .Some(response) => {
-                    write_line("${response}\n") catch { std.sys.IoError { .. } => {} }
-                    waiting = false
-                },
-                .None => {
-                    std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 })
-                },
-            }
+        let payload: str = trimmed.clone()
+        let _ = ai_requests.send(move payload)
+        let outcome: Result<str, str> = try { .Ok(ai_responses.recv()?) } catch { _ => .Err("closed".clone()) }
+        match outcome {
+            .Ok(response) => write_line("${response}\n") catch { std.sys.IoError { .. } => {} },
+            .Err(_) => {},
         }
         return
     }
@@ -351,11 +336,11 @@ priv fn process_line(
 
 priv fn run_protocol(
     mut app: omega_notes.app.runtime.AppContext,
-    ai_requests: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
-    ai_responses: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
+    ai_requests: std.sync.Sink<str>,
+    ai_responses: std.sync.Channel<str>,
     ai_link_answers: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
-    cli_requests: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
-    cli_responses: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
+    cli_requests: std.sync.Sink<str>,
+    cli_responses: std.sync.Channel<str>,
 ) -> () needs {
     std.sys.Fs,
     std.sys.Env,
@@ -493,23 +478,21 @@ pub fn main() -> u8 needs {
         provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: false }), http.DnsLookup } {
                 let bound = omega_notes.media.stream.bind_loopback_listener()?
                 let (listener, media_port) = bound
-                std.sys.Net.set_nonblocking(listener, true) catch {
-                    std.sys.IoError { .. } => {
-                        std.sys.Net.close_quiet(move listener)
-                        return 1
-                    },
-                }
                 app.media_stream = omega_notes.media.stream.new_media_stream(media_port, media_token.clone())
                 let stop = std.sync.Shared.new_mutex<u64>(0)
                 let documents_dir: str = app.documents.clone()
                 let worker_dev: bool = app.dev_mode
                 let cache_dir: str = app.cache.clone()
                 let codex_program: Option<str> = std.sys.which("codex", .BinaryOnly)
-                let ai_requests: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new())
-                let ai_responses: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new())
+                let ai_req_ch: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
+                let ai_requests: std.sync.Sink<str> = ai_req_ch.sink()
+                let ai_resp_ch: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
+                let ai_resp_sink: std.sync.Sink<str> = ai_resp_ch.sink()
+                let cli_req_ch: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
+                let cli_requests: std.sync.Sink<str> = cli_req_ch.sink()
+                let cli_resp_ch: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
+                let cli_resp_sink: std.sync.Sink<str> = cli_resp_ch.sink()
                 let ai_link_answers: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new())
-                let cli_requests: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new())
-                let cli_responses: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new())
                 let claude_program: Option<str> = std.sys.which("claude", .BinaryOnly)
                 let agy_program: Option<str> = std.sys.which("agy", .BinaryOnly)
                 let agy_profile: Option<str> = match std.sys.Env.var("ANTIGRAVITY_GEMINI_DIR".clone()) {
@@ -527,26 +510,34 @@ pub fn main() -> u8 needs {
                         omega_notes.media.stream.media_worker(listener, media_token.clone(), documents_dir, worker_dev, stop)
                     }
                     let codex_worker = fork {
-                        omega_notes.ai_session.codex_worker(documents_dir.clone(), cache_dir.clone(), worker_dev, codex_program.clone(), ai_requests, ai_responses, ai_link_answers, stop)
+                        omega_notes.ai_session.codex_worker(documents_dir.clone(), cache_dir.clone(), worker_dev, codex_program.clone(), ai_req_ch, ai_resp_sink, ai_link_answers, stop)
                     }
                     let cli_worker = fork {
-                        omega_notes.cli_session.cli_worker(documents_dir.clone(), cache_dir.clone(), worker_dev, agy_profile.clone(), claude_program.clone(), agy_program.clone(), opencode_program.clone(), self_exe.clone(), cli_requests, cli_responses, ai_link_answers, stop)
+                        omega_notes.cli_session.cli_worker(documents_dir.clone(), cache_dir.clone(), worker_dev, agy_profile.clone(), claude_program.clone(), agy_program.clone(), opencode_program.clone(), self_exe.clone(), cli_req_ch, cli_resp_sink, ai_link_answers, stop)
                     }
-                    run_protocol(mut app, ai_requests, ai_responses, ai_link_answers, cli_requests, cli_responses) catch {
+                    run_protocol(mut app, ai_requests, ai_resp_ch, ai_link_answers, cli_requests, cli_resp_ch) catch {
                         std.sys.IoError { .. } => failed = true,
                     }
                     std.sync.Shared.with_mutex(stop, { mut flag => flag = 1u64 })
+                    ai_requests.close()
+                    cli_requests.close()
+                    let wake_opt: Option<std.os.Fd> = try { .Some(std.sys.Net.connect(std.sys.SocketAddr.localhost(media_port), .None)?) } catch { std.sys.IoError { .. } => .None }
+                    match wake_opt { .Some(wake_fd) => std.sys.Net.close_quiet(move wake_fd), .None => {} }
                     std.tasks.Task.join_ok(move worker)
                     std.tasks.Task.join_ok(move codex_worker)
                     std.tasks.Task.join_ok(move cli_worker)
                 }
                 std.sys.Net.close_quiet(move listener)
                 std.sync.Shared.release_mutex(move stop)
-                std.sync.Shared.release_mutex(move ai_requests)
-                std.sync.Shared.release_mutex(move ai_responses)
+                std.sync.Sink.release<str>(move ai_requests)
+                std.sync.Channel.release<str>(move ai_req_ch)
+                std.sync.Channel.release<str>(move ai_resp_ch)
+                std.sync.Sink.release<str>(move ai_resp_sink)
                 std.sync.Shared.release_mutex(move ai_link_answers)
-                std.sync.Shared.release_mutex(move cli_requests)
-                std.sync.Shared.release_mutex(move cli_responses)
+                std.sync.Sink.release<str>(move cli_requests)
+                std.sync.Channel.release<str>(move cli_req_ch)
+                std.sync.Channel.release<str>(move cli_resp_ch)
+                std.sync.Sink.release<str>(move cli_resp_sink)
                 if failed {
                     return 1
                 }

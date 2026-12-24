@@ -34,8 +34,9 @@ yarn dev:desktop
 
 ### Testar o app com o backend Blood
 
-No Linux/Electron em desenvolvimento, o backend pode ser trocado pelo binário Blood.
-`make dev:blood` compila `apps/desktop/backend-blood` e injeta `OMEGA_BACKEND` no Electron:
+No Linux/Electron em desenvolvimento, o backend Blood é o padrão. `make dev`,
+`make dev:linux` e `make dev:blood` compilam `apps/desktop/backend-blood` e usam o
+binário Blood no Electron:
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"

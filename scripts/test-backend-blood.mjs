@@ -1,7 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { backendBlood, buildBlood, findBlood } from './blood.mjs';
+import { backendBlood, buildBlood, findBlood, root } from './blood.mjs';
 
+if (process.platform === 'win32') {
+    const result = spawnSync('cargo', ['test', '--locked', '--manifest-path', 'apps/desktop/backend/Cargo.toml'], { cwd: root, stdio: 'inherit' });
+    process.exit(result.status ?? 1);
+}
 const blood = findBlood();
 const run = (command, args, options = {}) => {
     const result = spawnSync(command, args, { cwd: backendBlood, stdio: 'inherit', env: { ...process.env, PATH: `${join(process.env.HOME ?? '', '.blood', 'bin')}:${process.env.PATH ?? ''}` }, ...options });

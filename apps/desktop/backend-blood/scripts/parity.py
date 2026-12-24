@@ -420,6 +420,7 @@ def run_admin_flow(backend, vault_id, base):
     png_path = base / "admin.png"; png_path.write_bytes(png)
     out.append(backend.call("import_note_image", {"sourcePath": str(png_path)}))
     out.append(backend.call("import_clipboard_image", {"bytes": list(png)}))
+    out.append(backend.call("resolve_note_image_path", {"vaultId": vault_id, "imageId": "../../outside"}))
     card = {"id": "aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa", "title": "Card Admin", "status": "toDo", "priority": "high", "labels": ["a", "b"], "dueDate": "2026-01-02", "noteId": None, "position": None, "createdAt": None, "updatedAt": None}
     card = {k: v for k, v in card.items() if v is not None}
     out.append(backend.call("save_kanban", {"vaultId": vault_id, "items": [card], "wipLimits": {"toDo": 3}}))

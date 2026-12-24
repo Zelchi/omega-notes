@@ -204,8 +204,8 @@ pub fn opencode_session_loop(
     first_request: str,
     first_text: str,
     app: omega_notes.app.runtime.AppContext,
-    requests: Shared<Mutex<Vec<str>>>,
-    responses: Shared<Mutex<Vec<str>>>,
+    requests: std.sync.Channel<str>,
+    responses: std.sync.Sink<str>,
     link_answers: Shared<Mutex<Vec<str>>>,
     bridge_token: str,
     stop: Shared<Mutex<u64>>,
@@ -269,7 +269,7 @@ pub fn opencode_session_loop(
                                 } else if busy {
                                     queue_push(responses, error_line(request.id, "AI_BUSY".clone()))
                                 } else if req_provider != "opencode" || req_vault != vault_id || req_model_opt != model_opt || req_purpose != purpose {
-                                    queue_push(requests, raw.clone())
+                                    let _ = requests.send(move raw.clone())
                                     active = false
                                 } else {
                                     let msg_id: str = "msg_${opencode_simple_id(req_id.clone())}"
@@ -430,8 +430,8 @@ pub fn spawn_opencode_session(
     first_request: str,
     first_text: str,
     app: omega_notes.app.runtime.AppContext,
-    requests: Shared<Mutex<Vec<str>>>,
-    responses: Shared<Mutex<Vec<str>>>,
+    requests: std.sync.Channel<str>,
+    responses: std.sync.Sink<str>,
     link_answers: Shared<Mutex<Vec<str>>>,
     bridge_port: u16,
     bridge_token: str,

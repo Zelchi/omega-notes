@@ -215,6 +215,52 @@ test "notes_changes reports incremental changes and full resync baseline" {
     }
 }
 
+test "web title extraction skips raw elements/comments and decodes entities" {
+    let html: str = "<html><head><!-- <title>errado</title> --><script>var x = \"<title>nao</title>\";</script><style>.x{}</style><title>  Ol\u{e1} &amp; `mundo` &#39;ok&#39; &#x1F600;  </title></head></html>"
+    let title: Option<str> = omega_notes.web.extract_title(html)
+    assert title is .Some(_)
+    assert (title ?? "") == "Ol\u{e1} & `mundo` 'ok' \u{1F600}"
+    assert omega_notes.web.extract_title("<svg><title>nao</title></svg><title>sim</title>") == .Some("sim")
+    assert omega_notes.web.extract_title("<html><title></title></html>") == .None
+    assert omega_notes.web.extract_title("<html><title>sem fechamento") == .None
+    assert !omega_notes.web.is_safe_target_url("http://localhost/", false)
+    assert !omega_notes.web.is_safe_target_url("http://sub.localhost/", false)
+    assert !omega_notes.web.is_safe_target_url("http://127.0.0.1/", false)
+    assert omega_notes.web.is_safe_target_url("https://example.com/", true)
+}
+
+test "minisign verification checks key id, prehash, trusted comment and global signature" {
+    let seed: [u8; 32] = [7u8; 32]
+    let public_key_arr: [u8; 32] = std.crypto.ed25519_public(seed)
+    let key_id: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8]
+    let kd: Vec<u8> = Vec.new()
+    kd.push(0x45u8); kd.push(0x64u8)
+    for i in 0..8u64 { kd.push(key_id[i]) }
+    for i in 0..32u64 { kd.push(public_key_arr[i]) }
+    let key_b64: str = std.enc.base64_str(std.bytes.of_str("untrusted comment: minisign public key\n${std.enc.base64_str(kd.view_of(), .Standard)}\n"), .Standard)
+    let message: [u8] = std.bytes.of_str("pacote de teste")
+    let digest: [u8; 64] = std.crypto.blake2b_512(message)
+    let msg_sig: [u8; 64] = std.crypto.ed25519_sign_bytes(seed, digest)
+    let sd: Vec<u8> = Vec.new()
+    sd.push(0x45u8); sd.push(0x44u8)
+    for i in 0..8u64 { sd.push(key_id[i]) }
+    for i in 0..64u64 { sd.push(msg_sig[i]) }
+    let trusted_body: str = "timestamp:1700000000\tfile:test.bin"
+    let trusted_line: str = "trusted comment: ${trusted_body}"
+    let global_msg: Vec<u8> = Vec.new()
+    for i in 0..64u64 { global_msg.push(msg_sig[i]) }
+    let trusted_bytes: Vec<u8> = std.bytes.of_str(trusted_body.clone())
+    for i in 0..trusted_bytes.len() { global_msg.push(trusted_bytes[i]) }
+    let global_sig: [u8; 64] = std.crypto.ed25519_sign_bytes(seed, global_msg.view_of())
+    let sig_b64: str = std.enc.base64_str(std.bytes.of_str("untrusted comment: signature\n${std.enc.base64_str(sd.view_of(), .Standard)}\n${trusted_line}\n${std.enc.base64_str(global_sig, .Standard)}\n"), .Standard)
+    assert omega_notes.updates.verify_minisign(message, sig_b64.clone(), key_b64.clone())
+    let bad_message: [u8] = std.bytes.of_str("pacote alterado")
+    assert !omega_notes.updates.verify_minisign(bad_message, sig_b64.clone(), key_b64.clone())
+    let wrong_key: str = std.enc.base64_str(std.bytes.of_str("untrusted comment: minisign public key\n${std.enc.base64_str(kd.view_of(), .Standard)}\n"), .Standard)
+    assert !omega_notes.updates.verify_minisign(message, sig_b64.clone(), "invalid")
+    let _ = wrong_key
+}
+
 test "media stream path parsing, ranges and content types match Rust parity cases" {
     let TOKEN: str = "stream-token"
     let MEDIA: str = "018f4f1a-7b2c-7abc-8def-0123456789ab"

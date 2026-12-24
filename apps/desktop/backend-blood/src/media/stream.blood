@@ -604,22 +604,26 @@ pub fn media_worker(
         let stop_now: u64 = std.sync.Shared.with_mutex(stop, { mut flag => flag.clone() })
         if stop_now != 0 {
             running = false
-        } else {
-            let accepted: Option<std.os.Fd> = try { .Some(std.sys.Net.accept(listener)?) } catch {
-                std.sys.IoError { kind, .. } => {
-                    if kind is .WouldBlock {
-                        std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
-                    }
-                    .None
-                },
-            }
-            match accepted {
-                .None => {}
-                .Some(fd) => {
+            break
+        }
+        let accepted: Option<std.os.Fd> = try { .Some(std.sys.Net.accept(listener)?) } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
+                .None
+            },
+        }
+        match accepted {
+            .None => {},
+            .Some(fd) => {
+                let stop_again: u64 = std.sync.Shared.with_mutex(stop, { mut flag => flag.clone() })
+                if stop_again != 0 {
+                    std.sys.Net.close_quiet(move fd)
+                    running = false
+                } else {
                     serve_connection_media(fd, token.clone(), documents.clone(), dev_mode)
                     std.sys.Net.close_quiet(move fd)
                 }
-            }
+            },
         }
     }
 }

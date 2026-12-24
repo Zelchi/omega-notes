@@ -246,7 +246,7 @@ fn decode_minisign_line(text: str, line_index: u64) -> Option<Vec<u8>> {
     .Some(decoded)
 }
 
-fn verify_minisign(bytes: [u8], signature_b64: str, public_key_b64: str) -> bool {
+pub fn verify_minisign(bytes: [u8], signature_b64: str, public_key_b64: str) -> bool {
     let key_text_opt: Option<str> = decode_key_or_signature(public_key_b64)
     let sig_text_opt: Option<str> = decode_key_or_signature(signature_b64)
     if key_text_opt is .None || sig_text_opt is .None {
@@ -364,9 +364,9 @@ pub fn check(mut app: omega_notes.app.runtime.AppContext) -> Option<UpdateInfo>
     }
 }
 
-priv fn emit_update_event(payload_json: str) -> () needs { std.sys.Stdio } {
+priv fn emit_update_event(payload_json: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     let line: str = "{\"event\":\"update-download\",\"payload\":${payload_json}}\n"
-    let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(line))?; true } catch { std.sys.IoError { .. } => false }
+    omega_notes.protocol_io.write_line(line) catch { std.sys.IoError { .. } => () }
 }
 
 pub fn download(mut app: omega_notes.app.runtime.AppContext, version: str) -> ()

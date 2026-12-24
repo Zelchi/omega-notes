@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, stat, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,7 +85,8 @@ test('real Rust process preserves vaults, notes, streams, images and errors acro
     const otherVault = await backend.invoke('create_vault', { name: 'Other vault' });
     await backend.invoke('switch_vault', { vaultId: otherVault.vaults.at(-1).id });
     await assert.rejects(backend.invoke('list_deleted_note_ids', { vaultId, operationId: randomUUID() }), /NOTE_LOAD_VAULT_CHANGED/);
-    const files = await readFile(join(temp, 'Ômega Notes', 'vaults.json'), 'utf8');
+    const dataDir = existsSync(join(temp, 'Ômega Notes Dev', 'vaults.json')) ? 'Ômega Notes Dev' : 'Ômega Notes';
+    const files = await readFile(join(temp, dataDir, 'vaults.json'), 'utf8');
     assert.ok(files.includes('Electron test'));
     assert.equal(await backend.invoke('updater_ready'), false);
     assert.deepEqual(failures, []);
@@ -171,7 +173,8 @@ test('note summary loading survives entries the external observer cannot index',
     const vaultId = library.vaults.at(-1).id;
     await backend.invoke('switch_vault', { vaultId });
     const note = await backend.invoke('create_note', { noteTitle: 'Still readable' });
-    const notesPath = Buffer.from(join(temp, 'Ômega Notes', 'vaults', vaultId, 'notes'));
+    const invalidDataDir = existsSync(join(temp, 'Ômega Notes Dev')) ? 'Ômega Notes Dev' : 'Ômega Notes';
+    const notesPath = Buffer.from(join(temp, invalidDataDir, 'vaults', vaultId, 'notes'));
     await writeFile(Buffer.concat([notesPath, Buffer.from('/'), Buffer.from([0xff]), Buffer.from('.omega')]), 'invalid');
 
     for (const external of [false, true]) {

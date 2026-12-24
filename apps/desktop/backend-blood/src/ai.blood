@@ -290,8 +290,8 @@ pub fn ai_models(
     if data.is_array() { data } else { std.json.Value.parse("[]") catch { std.json.Bad { .. } => std.json.Value.Null } }
 }
 
-pub fn emit_ai_event(payload_json: str) -> () needs { std.sys.Stdio } {
-    std.sys.Stdio.write_out(std.bytes.of_str("{\"event\":\"ai-event\",\"payload\":${payload_json}}\n")) catch { std.sys.IoError { .. } => () }
+pub fn emit_ai_event(payload_json: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
+    omega_notes.protocol_io.write_line("{\"event\":\"ai-event\",\"payload\":${payload_json}}\n") catch { std.sys.IoError { .. } => () }
 }
 
 

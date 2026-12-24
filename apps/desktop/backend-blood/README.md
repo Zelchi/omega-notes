@@ -65,7 +65,7 @@ xvfb-run -a node_modules/electron/dist/electron --no-sandbox \
 
 `scripts/parity.py` executa o binário Rust (`apps/desktop/backend/target/debug/omega-notes-backend`)
 e o binário Blood lado a lado, com diretórios temporários separados, comparando as
-respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 46 comandos base + 46 comandos administrativos/secundários (os 81 comandos únicos cobertos) + 5 eventos de canal + fluxo AI/eventos + 11 respostas/12 eventos CLI + 6 respostas/4 eventos OpenCode + 6 respostas MCP: vaults, notas
+respostas JSON normalizadas (UUIDs/timestamps/porta/token) de 46 comandos base + 47 comandos administrativos/secundários (os 82 comandos únicos cobertos, incluindo `resolve_note_image_path`) + 5 eventos de canal + fluxo AI/eventos + 11 respostas/12 eventos CLI + 6 respostas/4 eventos OpenCode + 6 respostas MCP: vaults, notas
 (texto/canvas), save/conflito, rename, delete/restore, erros, kanban/pomodoro,
 importação de áudio, URL de streaming, ciclo completo de PDF/highlights, e fluxo
 AI Codex com fake app-server (connect/status/models/login/send com histórico/cancel/
@@ -82,7 +82,18 @@ vaults (`create/rename/reorder/delete`), `fetch_url_title` em caminhos inválido
 `start/pause_pomodoro_timer` com normalização de `remainingSeconds`. O
 `ai_cli_login` é validado com terminal fake, o `ai_cli_cancel` cobre turno longo
 interrompido e `complete_ai_link_request` é validado no fluxo de aprovação de
-`link_note_mentions` pelo fake `codex`. Também valida `save_study` (quiz,
+`link_note_mentions` pelo fake `codex`. O backend também cobre `--dev`/`OMEGA_DEV`
+(diretório `Ômega Notes Dev` e updater desligado), cancelamento de leitura de
+notas, validação de vault nas leituras, entradas não-UTF-8, streaming de mídia
+com chunks de 64 KiB e rádio ao vivo via SSE/HTTP incremental, extração robusta de
+`<title>` (comentários/script/style/svg e entidades HTML), SSRF fail-closed por
+IP privado, Minisign com Key ID/trusted comment/assinatura global, download de
+updates em streaming com eventos `update-download`, configuração sincronizada
+com `bridge/electron/updater.json`, filas bloqueantes por canal (`Channel`/`Sink`)
+entre protocolo e workers, e encaminhamento de `purpose`/histórico de chat aos
+CLIs. `make dev`, `make dev:linux`, `make dev:blood`, `make test-backend`,
+`make test-blood`, `make test-electron` e `make build-desktop` usam Blood por
+padrão. Também valida `save_study` (quiz,
 cloze, correction, progresso) e expõe o servidor MCP `--ai-mcp` (initialize/ping/
 tools/list/tools/call, propósito chat/estudo e bridge TCP opcional), coberto por
 `scripts/mcp_smoke.py`. Sessões CLI persistentes (`claude`/`agy`) mantêm o processo

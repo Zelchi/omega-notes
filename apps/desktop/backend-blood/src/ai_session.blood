@@ -7,17 +7,23 @@ priv struct SessionRequest {
     args: std.json.Value = std.json.Value.Null
 }
 
-priv fn queue_push(queue: Shared<Mutex<Vec<str>>>, value: str) -> () {
-    std.sync.Shared.with_mutex(queue, { mut items => items.push(value.clone()) })
+priv fn queue_push(sink: std.sync.Sink<str>, move value: str) -> () {
+    let _ = sink.send(move value)
 }
 
-priv fn queue_pop(queue: Shared<Mutex<Vec<str>>>) -> Option<str> {
-    std.sync.Shared.with_mutex(queue, { mut items =>
-        match items.try_remove(0) {
-            .Some(value) => .Some(value),
-            .None => .None,
-        }
-    })
+priv fn queue_pop(ch: std.sync.Channel<str>) -> Option<str> {
+    match ch.try_recv() {
+        .Ok(value) => .Some(value),
+        .Err(_) => .None,
+    }
+}
+
+pub fn queue_wait(ch: std.sync.Channel<str>) -> Option<str> {
+    let outcome: Result<str, str> = try { .Ok(ch.recv()?) } catch { _ => .Err("closed".clone()) }
+    match outcome {
+        .Ok(value) => .Some(value),
+        .Err(_) => .None,
+    }
 }
 
 priv fn request_line(id: u64, result_json: str) -> str {
@@ -118,12 +124,12 @@ priv fn event_payload(kind: str, connection_id: str, vault_id: str, request_id: 
     "{\"kind\":${std.json.encode<str>(kind)},\"connectionId\":${std.json.encode<str>(connection_id)},\"vaultId\":${std.json.encode<str>(vault_id)},\"requestId\":${std.json.encode<str>(request_id)}${tail}}"
 }
 
-priv fn emit_codex_event(connection_id: str, vault_id: str, request_id: str, kind: str, extra: str) -> () needs { std.sys.Stdio } {
+priv fn emit_codex_event(connection_id: str, vault_id: str, request_id: str, kind: str, extra: str) -> () needs { std.sys.Stdio , std.sys.Fs } {
     let payload: str = event_payload(kind, connection_id, vault_id, request_id, extra)
     omega_notes.ai.emit_ai_event(payload)
 }
 
-priv fn emit_account_event(connection_id: str, params: std.json.Value) -> () needs { std.sys.Stdio } {
+priv fn emit_account_event(connection_id: str, params: std.json.Value) -> () needs { std.sys.Stdio , std.sys.Fs } {
     let success_value: std.json.Value = omega_notes.ai.field_value(params, "success")
     let success: bool = match success_value.as_bool() {
         .Some(v) => v,
@@ -282,7 +288,7 @@ pub fn link_tool_approval(
     let ticket: str = ticket_opt ?? ""
     let patch_json: str = std.json.Value.encode(patch.clone())
     let event_line: str = "{\"event\":\"ai-link-request\",\"payload\":{\"ticket\":${std.json.encode<str>(ticket.clone())},\"vaultId\":${std.json.encode<str>(vault_id)},\"connectionId\":${std.json.encode<str>(connection_id)},\"requestId\":${std.json.encode<str>(request_id)},\"patch\":${patch_json}}}\n"
-    let emitted: bool = try { std.sys.Stdio.write_out(std.bytes.of_str(event_line))?; true } catch { std.sys.IoError { .. } => false }
+    let emitted: bool = try { omega_notes.protocol_io.write_line(event_line)?; true } catch { std.sys.IoError { .. } => false }
     if !emitted { return .Err("AI_REQUEST_FAILED".clone()) }
     let start_ns: u64 = std.sys.Clock.now()
     let answered: bool = false
@@ -330,8 +336,8 @@ pub fn link_tool_approval(
 pub fn codex_event_loop(
     move proc: std.sys.PipeChild,
     app: omega_notes.app.runtime.AppContext,
-    requests: Shared<Mutex<Vec<str>>>,
-    responses: Shared<Mutex<Vec<str>>>,
+    requests: std.sync.Channel<str>,
+    responses: std.sync.Sink<str>,
     link_answers: Shared<Mutex<Vec<str>>>,
     stop: Shared<Mutex<u64>>,
     connection_id: str,
@@ -940,8 +946,8 @@ pub fn codex_worker(
     cache: str,
     dev_mode: bool,
     codex_program: Option<str>,
-    requests: Shared<Mutex<Vec<str>>>,
-    responses: Shared<Mutex<Vec<str>>>,
+    requests: std.sync.Channel<str>,
+    responses: std.sync.Sink<str>,
     link_answers: Shared<Mutex<Vec<str>>>,
     stop: Shared<Mutex<u64>>,
 ) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random } {
@@ -952,7 +958,11 @@ pub fn codex_worker(
             alive = false
             break
         }
-        let cmd_opt: Option<str> = queue_pop(requests)
+        let cmd_opt: Option<str> = queue_wait(requests)
+        if cmd_opt is .None {
+            alive = false
+            break
+        }
         if cmd_opt is .Some(raw_cmd) {
             let line: str = raw_cmd.clone()
             let parsed_opt: Option<SessionRequest> = try { .Some(std.json.decode<SessionRequest>(line)?) } catch { std.json.Bad { .. } => .None }

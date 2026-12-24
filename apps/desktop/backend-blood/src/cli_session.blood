@@ -7,17 +7,23 @@ priv struct SessionRequest {
     args: std.json.Value = std.json.Value.Null
 }
 
-priv fn queue_push(queue: Shared<Mutex<Vec<str>>>, value: str) -> () {
-    std.sync.Shared.with_mutex(queue, { mut items => items.push(value.clone()) })
+priv fn queue_push(sink: std.sync.Sink<str>, move value: str) -> () {
+    let _ = sink.send(move value)
 }
 
-priv fn queue_pop(queue: Shared<Mutex<Vec<str>>>) -> Option<str> {
-    std.sync.Shared.with_mutex(queue, { mut items =>
-        match items.try_remove(0) {
-            .Some(value) => .Some(value),
-            .None => .None,
-        }
-    })
+priv fn queue_pop(ch: std.sync.Channel<str>) -> Option<str> {
+    match ch.try_recv() {
+        .Ok(value) => .Some(value),
+        .Err(_) => .None,
+    }
+}
+
+priv fn queue_wait(ch: std.sync.Channel<str>) -> Option<str> {
+    let outcome: Result<str, str> = try { .Ok(ch.recv()?) } catch { _ => .Err("closed".clone()) }
+    match outcome {
+        .Ok(value) => .Some(value),
+        .Err(_) => .None,
+    }
 }
 
 priv fn stop_requested(stop: Shared<Mutex<u64>>) -> bool {
@@ -49,14 +55,14 @@ priv fn write_proc_line(mut proc: std.sys.PipeChild, line: str) -> bool needs { 
     }
 }
 
-priv fn emit_event(connection_id: str, vault_id: str, request_id: str, kind: str, extra_json: str) -> () needs { std.sys.Stdio } {
+priv fn emit_event(connection_id: str, vault_id: str, request_id: str, kind: str, extra_json: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     let tail: str = if extra_json.is_empty() { "" } else { ",${extra_json}" }
     let payload: str = "{\"kind\":${std.json.encode<str>(kind)},\"connectionId\":${std.json.encode<str>(connection_id)},\"vaultId\":${std.json.encode<str>(vault_id)},\"requestId\":${std.json.encode<str>(request_id)}${tail}}"
     let line: str = "{\"event\":\"ai-event\",\"payload\":${payload}}\n"
-    std.sys.Stdio.write_out(std.bytes.of_str(line)) catch { std.sys.IoError { .. } => () }
+    omega_notes.protocol_io.write_line(line) catch { std.sys.IoError { .. } => () }
 }
 
-priv fn emit_completed(connection_id: str, vault_id: str, request_id: str, status: str, failed: bool, error_code: str, error_detail: str) -> () needs { std.sys.Stdio } {
+priv fn emit_completed(connection_id: str, vault_id: str, request_id: str, status: str, failed: bool, error_code: str, error_detail: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     let code_json: str = if error_code.is_empty() { "null".clone() } else { std.json.encode<str>(error_code) }
     let detail_json: str = if error_detail.is_empty() { "null".clone() } else { std.json.encode<str>(error_detail) }
     emit_event(connection_id, vault_id, request_id, "completed", "\"status\":${std.json.encode<str>(status)},\"failed\":${failed},\"errorCode\":${code_json},\"errorDetail\":${detail_json}")
@@ -334,8 +340,8 @@ priv fn cli_session_loop(
     first_request: str,
     first_text: str,
     app: omega_notes.app.runtime.AppContext,
-    requests: Shared<Mutex<Vec<str>>>,
-    responses: Shared<Mutex<Vec<str>>>,
+    requests: std.sync.Channel<str>,
+    responses: std.sync.Sink<str>,
     link_answers: Shared<Mutex<Vec<str>>>,
     bridge_token: str,
     stop: Shared<Mutex<u64>>,
@@ -389,7 +395,7 @@ priv fn cli_session_loop(
                                 } else if busy {
                                     queue_push(responses, error_line(request.id, "AI_BUSY".clone()))
                                 } else if req_provider != provider || req_vault != vault_id || req_model_opt != model || req_effort_opt != effort || req_purpose != purpose {
-                                    queue_push(requests, raw.clone())
+                                    let _ = requests.send(move raw.clone())
                                     active = false
                                 } else {
                                     let wrote_turn: bool = write_proc_line(mut proc, user_line(provider.clone(), text.trim().clone()))
@@ -579,8 +585,8 @@ pub fn cli_worker(
     agy_program: Option<str>,
     opencode_program: Option<str>,
     self_exe: str,
-    requests: Shared<Mutex<Vec<str>>>,
-    responses: Shared<Mutex<Vec<str>>>,
+    requests: std.sync.Channel<str>,
+    responses: std.sync.Sink<str>,
     link_answers: Shared<Mutex<Vec<str>>>,
     stop: Shared<Mutex<u64>>,
 ) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net, http.Client, http.ClientFetchCtrl } {
@@ -594,9 +600,9 @@ pub fn cli_worker(
     let bridge_token: str = token_opt ?? ""
     let alive: bool = true
     while alive && !stop_requested(stop) {
-        let cmd_opt: Option<str> = queue_pop(requests)
+        let cmd_opt: Option<str> = queue_wait(requests)
         match cmd_opt {
-            .None => std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 }),
+            .None => alive = false,
             .Some(raw) => {
                 let parsed_opt: Option<SessionRequest> = try { .Some(std.json.decode<SessionRequest>(raw)?) } catch { std.json.Bad { .. } => .None }
                 match parsed_opt {
