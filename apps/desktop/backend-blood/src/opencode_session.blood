@@ -35,7 +35,7 @@ priv fn http_api(
     body: str,
 ) -> Result<(u64, str), str> needs { std.sys.Net, std.sys.Clock } {
     let fd: std.os.Fd = try { std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)? } catch {
-        std.sys.IoError { .. } => return .Err("AI_OPENCODE_CONNECTION_FAILED".clone()),
+        std.sys.IoError { .. } => return .Err("AI_OPENCODE_CONNECTION_FAILED"),
     }
     let auth: str = basic_auth(username, password)
     let payload: str = if method == "GET" || method == "DELETE" { "" } else { body.clone() }
@@ -43,13 +43,13 @@ priv fn http_api(
     let sent: bool = try { std.sys.Net.send(fd, std.bytes.of_str(request))?; true } catch { std.sys.IoError { .. } => false }
     if !sent {
         std.sys.Net.close_quiet(move fd)
-        return .Err("AI_OPENCODE_CONNECTION_FAILED".clone())
+        return .Err("AI_OPENCODE_CONNECTION_FAILED")
     }
     try { std.sys.Net.set_nonblocking(fd, true)? } catch { std.sys.IoError { .. } => {} }
     let data: std.bytes.Bytes = std.bytes.Bytes.new()
     let start_ns: u64 = std.sys.Clock.now()
     let done: bool = false
-    let eof: bool = false
+    let _eof: bool = false
     let header_end: u64 = 0u64
     let content_length: i64 = -1i64
     while !done && std.sys.Clock.now() - start_ns < 5_000_000_000u64 {
@@ -63,10 +63,10 @@ priv fn http_api(
             },
         }
         match read_res {
-            .None => { eof = true; done = true },
+            .None => { _eof = true; done = true },
             .Some(n) => {
                 if n == 0u64 && header_end > 0u64 && content_length < 0i64 {
-                    eof = true
+                    _eof = true
                     done = true
                 }
                 let view: [u8] = data.view_of()
@@ -99,12 +99,12 @@ priv fn http_api(
     }
     std.sys.Net.close_quiet(move fd)
     if header_end == 0u64 {
-        return .Err("AI_OPENCODE_CONNECTION_FAILED".clone())
+        return .Err("AI_OPENCODE_CONNECTION_FAILED")
     }
     let all: str = std.text.from_utf8_lossy(data.view_of())
     let status: u64 = raw_http_status(all.clone())
     if status == 0u64 {
-        return .Err("AI_OPENCODE_CONNECTION_FAILED".clone())
+        return .Err("AI_OPENCODE_CONNECTION_FAILED")
     }
     let body_start: u64 = header_end
     let body_end: u64 = if content_length >= 0i64 {
@@ -213,10 +213,10 @@ pub fn opencode_session_loop(
     let active: bool = true
     let busy: bool = false
     let active_request: str = first_request.clone()
-    let completed: bool = false
+    let _completed: bool = false
     let user_message_id: str = "msg_${opencode_simple_id(first_request.clone())}"
     let answered: bool = false
-    let message_id: str = ""
+    let _message_id: str = ""
     let assistant_messages: Set<str> = Set.new<str>()
     let sse_raw: std.bytes.Bytes = std.bytes.Bytes.new()
     let sse_headers_done: bool = false
@@ -230,7 +230,7 @@ pub fn opencode_session_loop(
                 busy = true
                 queue_push(responses, request_line(first_cmd_id, "{\"threadId\":${std.json.encode<str>(first_request.clone())}}"))
             } else {
-                queue_push(responses, error_line(first_cmd_id, "AI_OPENCODE_REQUEST_FAILED".clone()))
+                queue_push(responses, error_line(first_cmd_id, "AI_OPENCODE_REQUEST_FAILED"))
                 active = false
             }
         },
@@ -260,14 +260,14 @@ pub fn opencode_session_loop(
                                 let req_id: str = omega_notes.ai.field_str(request.args.clone(), "requestId")
                                 let text: str = omega_notes.ai.field_str(request.args.clone(), "text")
                                 let req_model_opt: Option<str> = match omega_notes.ai.field_value(request.args.clone(), "model").as_str() { .Some(v) => if v.is_empty() { .None } else { .Some(v) }, .None => .None }
-                                let req_purpose_raw: str = match omega_notes.ai.field_value(request.args.clone(), "purpose").as_str() { .Some(v) => v, .None => "chat".clone() }
-                                let req_purpose: str = if req_purpose_raw.is_empty() { "chat".clone() } else { req_purpose_raw }
+                                let req_purpose_raw: str = match omega_notes.ai.field_value(request.args.clone(), "purpose").as_str() { .Some(v) => v, .None => "chat" }
+                                let req_purpose: str = if req_purpose_raw.is_empty() { "chat" } else { req_purpose_raw }
                                 if text.trim().is_empty() || text.len() > 32_000u64 || !omega_notes.ai.canonical_uuid(req_id.clone()) {
-                                    queue_push(responses, error_line(request.id, "AI_INVALID_MESSAGE".clone()))
+                                    queue_push(responses, error_line(request.id, "AI_INVALID_MESSAGE"))
                                 } else if !opencode_model_valid(req_model_opt.clone()) {
-                                    queue_push(responses, error_line(request.id, "AI_OPENCODE_MODELS_UNAVAILABLE".clone()))
+                                    queue_push(responses, error_line(request.id, "AI_OPENCODE_MODELS_UNAVAILABLE"))
                                 } else if busy {
-                                    queue_push(responses, error_line(request.id, "AI_BUSY".clone()))
+                                    queue_push(responses, error_line(request.id, "AI_BUSY"))
                                 } else if req_provider != "opencode" || req_vault != vault_id || req_model_opt != model_opt || req_purpose != purpose {
                                     let _ = requests.send(move raw.clone())
                                     active = false
@@ -281,12 +281,12 @@ pub fn opencode_session_loop(
                                             active_request = req_id.clone()
                                             user_message_id = msg_id
                                             answered = false
-                                            message_id = ""
+                                            _message_id = ""
                                             assistant_messages.clear()
                                             sse_data = ""
                                             busy = true
                                             queue_push(responses, request_line(request.id, "{\"threadId\":${std.json.encode<str>(req_id)}}"))
-                                        } else { queue_push(responses, error_line(request.id, "AI_OPENCODE_REQUEST_FAILED".clone())) },
+                                        } else { queue_push(responses, error_line(request.id, "AI_OPENCODE_REQUEST_FAILED")) },
                                         .Err(code) => queue_push(responses, error_line(request.id, code)),
                                     }
                                 }
@@ -307,7 +307,7 @@ pub fn opencode_session_loop(
                                 queue_push(responses, request_line(request.id, "null"))
                                 active = false
                             } else {
-                                queue_push(responses, error_line(request.id, "AI_UNKNOWN_COMMAND".clone()))
+                                queue_push(responses, error_line(request.id, "AI_UNKNOWN_COMMAND"))
                             }
                         },
                     }
@@ -367,7 +367,7 @@ pub fn opencode_session_loop(
                                                     let source: std.json.Value = if info.is_object() { info } else { props.clone() }
                                                     let role: str = omega_notes.ai.field_str(source.clone(), "role")
                                                     let mid: str = omega_notes.ai.field_str(source, "id")
-                                                    if mid != user_message_id && role == "assistant" { assistant_messages.insert(mid.clone()); message_id = mid }
+                                                    if mid != user_message_id && role == "assistant" { assistant_messages.insert(mid.clone()); _message_id = mid }
                                                 } else if kind == "message.part.delta" || kind == "session.message.part.delta" {
                                                     let field_name: str = omega_notes.ai.field_str(props.clone(), "field")
                                                     let mid: str = omega_notes.ai.field_str(props.clone(), "messageID")
@@ -378,13 +378,13 @@ pub fn opencode_session_loop(
                                                         emit_event(connection_id.clone(), vault_id.clone(), active_request.clone(), "delta", "\"itemId\":${std.json.encode<str>(part_id)},\"text\":${std.json.encode<str>(delta)}")
                                                     }
                                                 } else if kind == "session.idle" {
-                                                    completed = true
+                                                    _completed = true
                                                     let failed: bool = !answered
-                                                    let ec: str = if failed { "AI_OPENCODE_EMPTY_RESPONSE".clone() } else { "".clone() }
-                                                    emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), if failed { "failed".clone() } else { "completed".clone() }, failed, ec, "")
+                                                    let ec: str = if failed { "AI_OPENCODE_EMPTY_RESPONSE" } else { "" }
+                                                    emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), if failed { "failed" } else { "completed" }, failed, ec, "")
                                                     busy = false
                                                 } else if kind == "session.error" {
-                                                    completed = true
+                                                    _completed = true
                                                     let err_val: std.json.Value = omega_notes.ai.field_value(props.clone(), "error")
                                                     let source: std.json.Value = if err_val.is_object() { err_val } else { props }
                                                     let detail: str = omega_notes.ai.field_str(source.clone(), "message")
@@ -441,11 +441,11 @@ pub fn spawn_opencode_session(
     let port: u16 = std.sys.Net.local_port(tmp_listener) catch { std.sys.IoError { .. } => 0u16 }
     std.sys.Net.close_quiet(move tmp_listener)
     if port == 0u16 {
-        queue_push(responses, error_line(first_cmd_id, "AI_START_FAILED".clone()))
+        queue_push(responses, error_line(first_cmd_id, "AI_START_FAILED"))
         return listener
     }
     let _ = std.sys.Fs.make_dir_all(workspace.clone()) catch { std.sys.IoError { .. } => () }
-    let username: str = "omega-notes".clone()
+    let username: str = "omega-notes"
     let pwd1_opt: Option<str> = try { .Some(std.Uuid.v7()?.text()) } catch { std.os.Errno { .. } => .None }
     let pwd2_opt: Option<str> = try { .Some(std.Uuid.v7()?.text()) } catch { std.os.Errno { .. } => .None }
     let password: str = "${pwd1_opt ?? ""}${pwd2_opt ?? ""}"
@@ -464,7 +464,7 @@ pub fn spawn_opencode_session(
     command.cwd = workspace.clone()
     let proc: std.sys.PipeChild = try { std.sys.spawn_stdin(command)? } catch {
         std.sys.IoError { .. } => {
-            queue_push(responses, error_line(first_cmd_id, "AI_START_FAILED".clone()))
+            queue_push(responses, error_line(first_cmd_id, "AI_START_FAILED"))
             return listener
         },
     }
@@ -478,7 +478,7 @@ pub fn spawn_opencode_session(
     }
     if !info_ok {
         proc.abort()
-        queue_push(responses, error_line(first_cmd_id, "AI_START_FAILED".clone()))
+        queue_push(responses, error_line(first_cmd_id, "AI_START_FAILED"))
         return listener
     }
     // Create or reuse a session.
@@ -525,12 +525,12 @@ pub fn spawn_opencode_session(
     }
     if !valid_session_id(session_id.clone()) {
         proc.abort()
-        queue_push(responses, error_line(first_cmd_id, "AI_PROTOCOL_ERROR".clone()))
+        queue_push(responses, error_line(first_cmd_id, "AI_PROTOCOL_ERROR"))
         return listener
     }
     let _ = omega_notes.storage.atomic_write(session_file, std.bytes.of_str(std.json.encode<str>(session_id.clone()))) catch { omega_notes.storage.StorageError { .. } => () }
     // Open SSE.
-    let sse_fd: std.os.Fd = try { std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)? } catch { std.sys.IoError { .. } => { proc.abort(); queue_push(responses, error_line(first_cmd_id, "AI_OPENCODE_CONNECTION_FAILED".clone())); return listener } }
+    let sse_fd: std.os.Fd = try { std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)? } catch { std.sys.IoError { .. } => { proc.abort(); queue_push(responses, error_line(first_cmd_id, "AI_OPENCODE_CONNECTION_FAILED")); return listener } }
     let auth: str = basic_auth(username.clone(), password.clone())
     let request: str = "GET /api/event HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nAuthorization: ${auth}\r\nAccept: text/event-stream\r\nConnection: keep-alive\r\n\r\n"
     let req_bytes: Vec<u8> = std.bytes.of_str(request)
@@ -538,7 +538,7 @@ pub fn spawn_opencode_session(
     if !sent {
         std.sys.Net.close_quiet(move sse_fd)
         proc.abort()
-        queue_push(responses, error_line(first_cmd_id, "AI_OPENCODE_CONNECTION_FAILED".clone()))
+        queue_push(responses, error_line(first_cmd_id, "AI_OPENCODE_CONNECTION_FAILED"))
         return listener
     }
     try { std.sys.Net.set_nonblocking(sse_fd, true)? } catch { std.sys.IoError { .. } => {} }

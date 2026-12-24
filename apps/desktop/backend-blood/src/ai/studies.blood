@@ -316,7 +316,7 @@ pub fn study_deck_with_progress(deck: std.json.Value, progress_json: str) -> str
             if !wrote { parts.push("\"progress\":${progress_json}") }
             "{${std.text.join(parts, ",")}}"
         },
-        _ => "{}".clone(),
+        _ => "{}",
     }
 }
 
@@ -332,7 +332,7 @@ pub fn read_studies_events(app: omega_notes.app.runtime.AppContext, vault_id: st
     }
     let kinds: [str; 5] = ["flashcards", "quiz", "written", "cloze", "correction"]
     let entries: Vec<StudyFileEntry> = Vec.new()
-    let mut_entries_ok: bool = true
+    let _mut_entries_ok: bool = true
     for kind in kinds {
         let parent: str = std.path.join(base.clone(), kind)
         if !omega_notes.storage.is_safe_directory(parent.clone()) { continue }
@@ -381,9 +381,9 @@ pub fn read_studies_events(app: omega_notes.app.runtime.AppContext, vault_id: st
             _ => 0u64,
         }
         let progress_val: std.json.Value = field_value(deck.clone(), "progress")
-        let progress_json: str = "null".clone()
+        let progress_json: str = "null"
         let has_report: bool = false
-        let mut_progress_json: str = "null".clone()
+        let mut_progress_json: str = "null"
         let mut_has_report: bool = false
         match progress_val {
             std.json.Value.Object { keys, values } => {

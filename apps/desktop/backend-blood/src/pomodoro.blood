@@ -14,7 +14,7 @@ pub enum Phase {
     LongBreak,
 }
 
-@derive(std.Json)
+@derive(std.Json, Copy)
 @std.Json(rename_all: "camelCase")
 pub struct TimerSnapshot {
     pub phase: Phase
@@ -27,7 +27,7 @@ pub struct TimerSnapshot {
     pub cycles_before_long_break: u32
 }
 
-@derive(std.Json)
+@derive(std.Json, Copy)
 @std.Json(rename_all: "camelCase")
 pub struct PersistedTimer {
     pub phase: Phase

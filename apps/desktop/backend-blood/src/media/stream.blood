@@ -139,7 +139,7 @@ pub fn media_content_type(media_type: str, extension: str) -> Option<str> {
     }
 }
 
-@derive(std.Eq, std.Show)
+@derive(std.Eq, std.Show, Copy)
 pub enum RangeResult {
     None,
     Range { start: u64, end: u64 },
@@ -583,7 +583,7 @@ pub fn media_worker(
 ) -> () needs { std.sys.Net, std.sys.Fs, std.sys.Random, std.sys.Poll, std.sys.Clock, std.sys.Stdio, http.Client, http.ClientFetchCtrl } {
     let running: bool = true
     while running {
-        let stop_now: u64 = std.sync.Shared.with_mutex(stop, { mut flag => flag.clone() })
+        let stop_now: u64 = std.sync.Shared.with_mutex(stop, { mut flag => flag })
         if stop_now != 0 {
             running = false
             break
@@ -597,7 +597,7 @@ pub fn media_worker(
         match accepted {
             .None => {},
             .Some(fd) => {
-                let stop_again: u64 = std.sync.Shared.with_mutex(stop, { mut flag => flag.clone() })
+                let stop_again: u64 = std.sync.Shared.with_mutex(stop, { mut flag => flag })
                 if stop_again != 0 {
                     std.sys.Net.close_quiet(move fd)
                     running = false

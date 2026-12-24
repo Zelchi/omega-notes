@@ -44,7 +44,7 @@ pub struct UpdateInfo {
     pub body: str
 }
 
-@derive(std.Json)
+@derive(std.Json, Copy)
 pub struct InstallResult {
     pub installed: bool
 }
@@ -598,7 +598,7 @@ pub fn install(mut app: omega_notes.app.runtime.AppContext, version: str) -> Ins
         stderr: .Capture,
         timeout_ns: 600_000_000_000,
     }
-    let output: std.sys.Output = try { std.sys.Process.run(command)? } catch {
+    let _output: std.sys.Output = try { std.sys.Process.run(command)? } catch {
         std.sys.IoError { .. } => fail uerr("Installation canceled or failed"),
         std.sys.Nonzero { output } => fail uerr("Installation canceled or failed: ${output.stderr}"),
     }

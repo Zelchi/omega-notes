@@ -6,7 +6,7 @@ pub fn get_vault_details(
 ) -> omega_notes.vaults.VaultDetails
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.vaults.VaultError }
 {
-    let parsed: Option<std.Uuid> = try { .Some(std.Uuid.parse(vault_id)?) } catch {
+    let _parsed: Option<std.Uuid> = try { .Some(std.Uuid.parse(vault_id)?) } catch {
         std.Malformed { .. } => fail omega_notes.vaults.VaultError { message: "Identificador de vault inválido." },
     }
     let created_at: u64 = omega_notes.notes.uuid_v7_timestamp(vault_id) ?? 0

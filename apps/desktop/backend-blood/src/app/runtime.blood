@@ -20,6 +20,7 @@ pub struct ActiveVaultDirectories {
     pub backups: str
 }
 
+@derive(Copy)
 pub struct NoteReadState {
     pub cancelled: bool
     pub active: bool

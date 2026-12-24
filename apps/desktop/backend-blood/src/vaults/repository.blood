@@ -247,11 +247,11 @@ pub fn restore_vault_deletion(stage: VaultDeletionStage) needs { std.sys.Fs } fa
 pub fn cleanup_vault_deletion(stage: VaultDeletionStage) -> Option<str> needs { std.sys.Fs } {
     let error: Option<str> = .None
     try { std.sys.Fs.remove_tree(stage.quarantine_path)? } catch {
-        std.sys.IoError { .. } => error = .Some("Não foi possível remover a pasta do vault.".clone()),
+        std.sys.IoError { .. } => error = .Some("Não foi possível remover a pasta do vault."),
     }
     if error is .None {
         try { std.sys.Fs.remove(stage.manifest_path)? } catch {
-            std.sys.IoError { .. } => error = .Some("Não foi possível remover o manifesto de exclusão.".clone()),
+            std.sys.IoError { .. } => error = .Some("Não foi possível remover o manifesto de exclusão."),
         }
     }
     error

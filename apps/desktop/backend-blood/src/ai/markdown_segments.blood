@@ -47,16 +47,16 @@ pub fn ai_headings(contents: str) -> AiHeadings {
     let line_no: u64 = 0u64
     let fence_len: u64 = 0u64
     while cursor < len {
-        let nl_opt: Option<u64> = .None
+        let _nl_opt: Option<u64> = .None
         let scan: u64 = cursor
         while scan < len {
             if contents.byte(scan) == '\n' {
-                nl_opt = .Some(scan)
+                _nl_opt = .Some(scan)
                 break
             }
             scan += 1u64
         }
-        let line_end: u64 = match nl_opt {
+        let line_end: u64 = match _nl_opt {
             .Some(value) => value + 1u64,
             .None => len,
         }
@@ -107,7 +107,7 @@ pub fn ai_section_bounds(contents: str, headings: AiHeadings, section: u64) -> R
     }
     let idx: u64 = section - 1u64
     if idx >= count {
-        return .Err("AI_SECTION_NOT_FOUND".clone())
+        return .Err("AI_SECTION_NOT_FOUND")
     }
     let level: u64 = headings.levels[idx]
     let start: u64 = headings.starts[idx]
@@ -255,7 +255,7 @@ pub fn ai_md_heading_title(path: Vec<AiMdHeading>) -> str {
     for heading in path {
         if !heading.title.is_empty() { title = heading.title.clone() }
     }
-    if title.is_empty() { "Introdução".clone() } else { title }
+    if title.is_empty() { "Introdução" } else { title }
 }
 
 pub fn ai_char_utf8_len(c: std.text.Char) -> u64 {
@@ -292,7 +292,7 @@ pub fn ai_md_split_range(
         let candidate: str = ai_slice_chars(remaining.clone(), 0u64, 4000u64)
         let length: u64 = candidate.len()
         if length < remaining.len() {
-            let nl_opt: Option<u64> = try { .Some(candidate.find_from("\n", 0u64)?) } catch { NotFound { .. } => .None }
+            let _nl_opt: Option<u64> = try { .Some(candidate.find_from("\n", 0u64)?) } catch { NotFound { .. } => .None }
             let last_nl: Option<u64> = .None
             let scan: u64 = 0u64
             while scan < candidate.len() {
@@ -351,8 +351,8 @@ pub fn ai_markdown_segments(contents: str) -> Vec<AiSegment> {
     let len: u64 = contents.len()
     let cursor: u64 = 0u64
     while cursor < len {
-        let nl_opt: Option<u64> = try { .Some(contents.find_from("\n", cursor)?) } catch { NotFound { .. } => .None }
-        let next: u64 = match nl_opt {
+        let _nl_opt: Option<u64> = try { .Some(contents.find_from("\n", cursor)?) } catch { NotFound { .. } => .None }
+        let next: u64 = match _nl_opt {
             .Some(value) => value + 1u64,
             .None => len,
         }

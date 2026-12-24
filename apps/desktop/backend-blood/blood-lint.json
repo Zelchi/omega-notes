@@ -1,0 +1,8 @@
+{
+  "allow": [
+    "clone_in_loop",
+    "empty_catch_swallow",
+    "silent_catch",
+    "unwired_export"
+  ]
+}

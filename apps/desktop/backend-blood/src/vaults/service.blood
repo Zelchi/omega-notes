@@ -205,7 +205,7 @@ pub fn delete_vault(directory: str, vault_id: str) -> (VaultDeleteResult, bool) 
     let was_active: bool = registry.active_vault_id == .Some(vault_id.clone())
     let next_active: Option<str> = if was_active { .None } else { registry.active_vault_id.clone() }
     let next: VaultRegistry = VaultRegistry { version: registry.version, active_vault_id: next_active.clone(), vaults: vaults.clone() }
-    let write_ok: bool = try { write_vault_registry(directory, next.clone())?; true } catch { VaultError { .. } => false }
+    let write_ok: bool = try { write_vault_registry(directory, next)?; true } catch { VaultError { .. } => false }
     if !write_ok {
         if deletion_stage is .Some(stage) {
             try { restore_vault_deletion(stage)? } catch {

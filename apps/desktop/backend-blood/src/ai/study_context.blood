@@ -99,13 +99,13 @@ pub fn study_load_source(directory: str, id: str) -> Result<StudySourceData, str
     let valid: bool = try { omega_notes.notes.validate_note_id(id.clone())?; true } catch {
         omega_notes.notes.NoteError { .. } => false,
     }
-    if !valid { return .Err("AI_NOTE_NOT_FOUND".clone()) }
+    if !valid { return .Err("AI_NOTE_NOT_FOUND") }
     let path: str = omega_notes.notes.note_path(directory, id.clone())
-    if !omega_notes.storage.is_safe_regular_file(path.clone()) { return .Err("AI_NOTE_NOT_FOUND".clone()) }
+    if !omega_notes.storage.is_safe_regular_file(path.clone()) { return .Err("AI_NOTE_NOT_FOUND") }
     let note_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(path)?) } catch {
         omega_notes.notes.NoteError { .. } => .None,
     }
-    if note_opt is .None { return .Err("AI_NOTE_NOT_FOUND".clone()) }
+    if note_opt is .None { return .Err("AI_NOTE_NOT_FOUND") }
     let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
     let text: str = omega_notes.notes.document_text(note.document.clone())
     let (characters, words, lines) = study_text_stats(text.clone())
@@ -347,15 +347,15 @@ pub fn read_study_context_tool(
     args: std.json.Value,
 ) -> Result<std.json.Value, str> needs { std.sys.Fs } {
     let directory_opt: Option<str> = resolve_vault_dir_for_ai(app.clone(), vault_id)
-    if directory_opt is .None { return .Err("AI_INVALID_VAULT".clone()) }
+    if directory_opt is .None { return .Err("AI_INVALID_VAULT") }
     let directory: str = directory_opt ?? ""
     let ctx_opt: Option<std.json.Value> = study_load_context(app, request_id)
-    if ctx_opt is .None { return .Err("AI_STUDY_CONTEXT_UNAVAILABLE".clone()) }
+    if ctx_opt is .None { return .Err("AI_STUDY_CONTEXT_UNAVAILABLE") }
     let ctx: std.json.Value = ctx_opt ?? std.json.Value.Null
     let ctx_dir: str = field_str(ctx.clone(), "directory")
-    if ctx_dir != directory { return .Err("AI_STUDY_VAULT_MISMATCH".clone()) }
+    if ctx_dir != directory { return .Err("AI_STUDY_VAULT_MISMATCH") }
     let item_id: str = field_str(args.clone(), "itemId")
-    if item_id.is_empty() { return .Err("AI_STUDY_ITEM_NOT_FOUND".clone()) }
+    if item_id.is_empty() { return .Err("AI_STUDY_ITEM_NOT_FOUND") }
     let items_val: std.json.Value = field_value(ctx.clone(), "items")
     let mut_item: std.json.Value = std.json.Value.Null
     let mut_number: u64 = 0u64
@@ -376,7 +376,7 @@ pub fn read_study_context_tool(
         },
         _ => {},
     }
-    if !mut_found { return .Err("AI_STUDY_ITEM_NOT_FOUND".clone()) }
+    if !mut_found { return .Err("AI_STUDY_ITEM_NOT_FOUND") }
     let item: std.json.Value = mut_item.clone()
     let primary_note_id: str = field_str(item.clone(), "noteId")
     let source_ids: Vec<str> = match field_value(item.clone(), "sourceIds") {
@@ -414,12 +414,12 @@ pub fn read_study_context_tool(
         for note in notes_items.clone() {
             if field_str(note.clone(), "alias") == source_arg { found_opt = .Some(note.clone()) }
         }
-        if found_opt is .None { return .Err("AI_NOTE_NOT_FOUND".clone()) }
+        if found_opt is .None { return .Err("AI_NOTE_NOT_FOUND") }
         let note: std.json.Value = found_opt ?? std.json.Value.Null
         let note_id: str = field_str(note.clone(), "id")
-        if !study_source_ids_match(source_ids, note_id) { return .Err("AI_STUDY_SOURCE_NOT_ASSIGNED".clone()) }
+        if !study_source_ids_match(source_ids, note_id) { return .Err("AI_STUDY_SOURCE_NOT_ASSIGNED") }
         let text: str = field_str(note.clone(), "text")
-        if text.trim().is_empty() { return .Err("AI_CONTENT_EMPTY".clone()) }
+        if text.trim().is_empty() { return .Err("AI_CONTENT_EMPTY") }
         let title: str = field_str(note.clone(), "title")
         let used_by: Vec<u64> = study_json_u64_array(field_value(note.clone(), "usedBy"))
         let used_json: str = study_u64_array_json(used_by)
@@ -429,21 +429,21 @@ pub fn read_study_context_tool(
         if segment_id_opt is .Some(segment_id) {
             let chosen_opt: Option<AiSegment> = .None
             for seg in segments { if seg.id == segment_id { chosen_opt = .Some(seg.clone()) } }
-            if chosen_opt is .None { return .Err("AI_SEGMENT_NOT_FOUND".clone()) }
-            let seg: AiSegment = chosen_opt ?? AiSegment { id: 0u64, kind: "text".clone(), title: "".clone(), heading_path_json: "[]".clone(), start: 0u64, end: 0u64 }
+            if chosen_opt is .None { return .Err("AI_SEGMENT_NOT_FOUND") }
+            let seg: AiSegment = chosen_opt ?? AiSegment { id: 0u64, kind: "text", title: "", heading_path_json: "[]", start: 0u64, end: 0u64 }
             let seg_text: str = text[seg.start..seg.end].clone()
             let total: u64 = ai_char_count(seg_text.clone())
-            if seg_text.trim().is_empty() { return .Err("AI_CONTENT_EMPTY".clone()) }
-            if offset >= total { return .Err("AI_OFFSET_OUT_OF_RANGE".clone()) }
+            if seg_text.trim().is_empty() { return .Err("AI_CONTENT_EMPTY") }
+            if offset >= total { return .Err("AI_OFFSET_OUT_OF_RANGE") }
             let excerpt: str = ai_slice_chars(seg_text, offset, limit)
             let end_pos: u64 = offset + ai_char_count(excerpt.clone())
             let next_json: str = if end_pos < total { "${end_pos}" } else { "null" }
             let descriptor: str = ai_segment_descriptor_json(text.clone(), seg)
             let json_text: str = "{\"text\":${std.json.encode<str>(excerpt)},\"totalCharacters\":${total},\"nextOffset\":${next_json},\"sourceId\":${std.json.encode<str>(source_arg)},\"title\":${std.json.encode<str>(title)},\"usedByItems\":${used_json},\"segment\":${descriptor}}"
-            return try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR".clone()) }
+            return try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR") }
         }
         let segment_offset: u64 = match field_value(args.clone(), "segmentOffset").as_u64() { .Some(v) => v, .None => 0 }
-        if segment_offset > 0u64 && segment_offset >= segments.len() { return .Err("AI_OFFSET_OUT_OF_RANGE".clone()) }
+        if segment_offset > 0u64 && segment_offset >= segments.len() { return .Err("AI_OFFSET_OUT_OF_RANGE") }
         let summaries: Vec<str> = Vec.new()
         let si: u64 = segment_offset
         while si < segments.len() && summaries.len() < 100u64 {
@@ -457,17 +457,17 @@ pub fn read_study_context_tool(
         let segs_joined: str = std.text.join(summaries, ",")
         let fields_json: str = "{\"sourceId\":${std.json.encode<str>(source_arg)},\"title\":${std.json.encode<str>(title)},\"usedByItems\":${used_json},\"contentAvailable\":true,\"totalCharacters\":${chars},\"segments\":[${segs_joined}],\"totalSegments\":${total_segments},\"nextSegmentOffset\":${next_seg_json}"
         if chars <= 8000u64 {
-            if offset >= chars { return .Err("AI_OFFSET_OUT_OF_RANGE".clone()) }
+            if offset >= chars { return .Err("AI_OFFSET_OUT_OF_RANGE") }
             let excerpt: str = ai_slice_chars(text, offset, limit)
             let end_pos: u64 = offset + ai_char_count(excerpt.clone())
             let next_json: str = if end_pos < chars { "${end_pos}" } else { "null" }
             fields_json = "${fields_json},\"text\":${std.json.encode<str>(excerpt)},\"nextOffset\":${next_json}}"
         } else if offset > 0u64 {
-            return .Err("AI_STUDY_SEGMENT_REQUIRED".clone())
+            return .Err("AI_STUDY_SEGMENT_REQUIRED")
         } else {
             fields_json = "${fields_json},\"message\":${std.json.encode<str>("This source is segmented. Select relevant text or table segments and read them by segmentId.")}}"
         }
-        return try { .Ok(std.json.Value.parse(fields_json)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR".clone()) }
+        return try { .Ok(std.json.Value.parse(fields_json)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR") }
     }
     let assigned: Vec<std.json.Value> = Vec.new()
     for note in notes_items.clone() {
@@ -491,7 +491,7 @@ pub fn read_study_context_tool(
     let end: u64 = offset + note_summaries.len()
     let next_json: str = if end < total_notes { "${end}" } else { "null" }
     let primary_alias_opt: Option<str> = study_alias_for(notes_items.clone(), primary_note_id)
-    let primary_alias_json: str = match primary_alias_opt { .Some(v) => std.json.encode<str>(v), .None => "null".clone() }
+    let primary_alias_json: str = match primary_alias_opt { .Some(v) => std.json.encode<str>(v), .None => "null" }
     let supporting_aliases: Vec<str> = Vec.new()
     for sid in supporting_ids {
         match study_alias_for(notes_items.clone(), sid) { .Some(alias) => supporting_aliases.push(std.json.encode<str>(alias)), .None => {} }
@@ -499,6 +499,6 @@ pub fn read_study_context_tool(
     let items_json: str = "{\"number\":${mut_number},\"itemId\":${std.json.encode<str>(item_id.clone())},\"primarySourceId\":${primary_alias_json},\"supportingSourceIds\":[${std.text.join(supporting_aliases, ",")}]}"
     let joined: str = std.text.join(note_summaries, ",")
     let json_text: str = "{\"items\":[${items_json}],\"notes\":[${joined}],\"totalNotes\":${total_notes},\"nextOffset\":${next_json},\"scope\":\"prepared-study-context\"}"
-    try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR".clone()) }
+    try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR") }
 }
 

@@ -23,7 +23,7 @@ fn valid_operation_id(operation_id: str) -> bool {
 fn prune_note_reads(mut app: omega_notes.app.runtime.AppContext, now_ns: u64) {
     let expired: Vec<str> = Vec.new()
     for id in app.note_reads.entries.keys_view() {
-        match app.note_reads.entries.get_cloned(id.clone()) {
+        match app.note_reads.entries.get_view(id.clone()) {
             .Some(state) => if !state.active && state.expires_at <= now_ns { expired.push(id.clone()) },
             .None => {},
         }
@@ -108,7 +108,7 @@ pub fn note_read_cancelled(
     operation_id: Option<str>,
 ) -> bool {
     match operation_id {
-        .Some(id) => match app.note_reads.entries.get_cloned(id) {
+        .Some(id) => match app.note_reads.entries.get_view(id) {
             .Some(state) => state.cancelled,
             .None => false,
         },
@@ -294,7 +294,7 @@ pub fn save_note(
     if vault_notes != directory {
         fail cerr("NOTE_SAVE_VAULT_CHANGED")
     }
-    let id_valid: bool = try { omega_notes.notes.validate_note_id(note_id)?; true } catch {
+    let _id_valid: bool = try { omega_notes.notes.validate_note_id(note_id)?; true } catch {
         omega_notes.notes.NoteError { message } => fail cerr(message),
     }
     let path: str = omega_notes.notes.note_path(directory, note_id)

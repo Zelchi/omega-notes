@@ -358,7 +358,7 @@ pub fn rename_resolved_note_links(
                     out.push(element.clone())
                 }
             }
-            NoteDocument.Text { version, page: page.clone(), elements: out }
+            NoteDocument.Text { version, page: page, elements: out }
         }
         .Canvas { version, background, grid, elements } => {
             let out: Vec<CanvasElement> = Vec.new()

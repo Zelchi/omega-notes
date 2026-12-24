@@ -90,10 +90,10 @@ priv fn dispatch_to_worker(
     move line: str,
 ) -> str {
     let _ = requests.send(move line)
-    let outcome: Result<str, str> = try { .Ok(responses.recv()?) } catch { _ => .Err("closed".clone()) }
+    let outcome: Result<str, str> = try { .Ok(responses.recv()?) } catch { _ => .Err("closed") }
     match outcome {
         .Ok(response) => response,
-        .Err(_) => "".clone(),
+        .Err(_) => "",
     }
 }
 
@@ -160,7 +160,7 @@ priv fn run_capture(program: str, args: [str], timeout_ms: u64) -> Option<(bool,
     let cmd: std.sys.Command = std.sys.Command {
         program: program.clone(),
         args: arg_vec,
-        cwd: "".clone(),
+        cwd: "",
         env: .None,
         stdout: .Capture,
         stderr: .Capture,
@@ -187,15 +187,15 @@ priv fn long_ai_cli_connect(
     let binary_opt: Option<str> = if provider == "claude" { tools.claude }
         else if provider == "opencode" { tools.opencode }
         else if provider == "antigravity" { tools.agy }
-        else { return .Err("AI_INVALID_PROVIDER".clone()) }
+        else { return .Err("AI_INVALID_PROVIDER") }
     if binary_opt is .None {
-        return .Err("AI_START_FAILED".clone())
+        return .Err("AI_START_FAILED")
     }
     let checked = run_capture(binary_opt ?? "", ["--version"], 5_000u64)
     match checked {
-        .None => return .Err("AI_START_FAILED".clone()),
+        .None => return .Err("AI_START_FAILED"),
         .Some(pair) => {
-            if !pair.0 { return .Err("AI_START_FAILED".clone()) }
+            if !pair.0 { return .Err("AI_START_FAILED") }
             match omega_notes.ai.cli_version_error(provider.clone(), pair.1) {
                 .Some(code) => return .Err(code),
                 .None => {},
@@ -203,13 +203,13 @@ priv fn long_ai_cli_connect(
         },
     }
     let connection_opt: Option<str> = try { .Some(std.Uuid.v7()?.text()) } catch { std.os.Errno { .. } => .None }
-    if connection_opt is .None { return .Err("AI_START_FAILED".clone()) }
+    if connection_opt is .None { return .Err("AI_START_FAILED") }
     let connection_id: str = connection_opt ?? ""
     let provider_key: str = provider.clone()
     std.sync.Shared.with_mutex(state, { mut app => app.ai.cli_connections.insert(move provider_key.clone(), connection_id.clone()) })
     let text: str = "{\"connected\":true,\"authenticated\":true,\"connectionId\":\"${connection_id}\"}"
     let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(text)?) } catch { std.json.Bad { .. } => .None }
-    match parsed { .Some(value) => .Ok(value), .None => .Err("AI_START_FAILED".clone()) }
+    match parsed { .Some(value) => .Ok(value), .None => .Err("AI_START_FAILED") }
 }
 
 priv fn long_ai_cli_login(
@@ -218,17 +218,17 @@ priv fn long_ai_cli_login(
     tools: LongTools,
 ) -> Result<(), str> needs { std.sys.Fs, std.sys.Process } {
     if provider != "claude" && provider != "opencode" && provider != "antigravity" {
-        return .Err("AI_INVALID_PROVIDER".clone())
+        return .Err("AI_INVALID_PROVIDER")
     }
     let connected: bool = std.sync.Shared.with_mutex(state, { app => app.ai.cli_connections.lookup(provider.clone()) is .Some(_) })
     if !connected {
-        return .Err("AI_DISCONNECTED".clone())
+        return .Err("AI_DISCONNECTED")
     }
     let binary_opt: Option<str> = if provider == "claude" { tools.claude_login }
         else if provider == "opencode" { tools.opencode_login }
         else { tools.agy_login }
     if binary_opt is .None {
-        return .Err("AI_START_FAILED".clone())
+        return .Err("AI_START_FAILED")
     }
     let binary: str = binary_opt ?? ""
     for pair in tools.terminals {
@@ -236,13 +236,13 @@ priv fn long_ai_cli_login(
         let separator: str = pair.1
         let mut_script: str = "${shell_quote_main(terminal_path)} ${shell_quote_main(separator)} ${shell_quote_main(binary.clone())}"
         if provider != "antigravity" {
-            mut_script = "${mut_script} ${shell_quote_main("auth".clone())} ${shell_quote_main("login".clone())}"
+            mut_script = "${mut_script} ${shell_quote_main("auth")} ${shell_quote_main("login")}"
         }
         mut_script = "${mut_script} >/dev/null 2>&1 &"
         let cmd: std.sys.Command = std.sys.Command {
-            program: "/bin/sh".clone(),
-            args: ["-c".clone(), mut_script],
-            cwd: "".clone(),
+            program: "/bin/sh",
+            args: ["-c", mut_script],
+            cwd: "",
             env: .None,
             stdout: .Null,
             stderr: .Null,
@@ -251,7 +251,7 @@ priv fn long_ai_cli_login(
         let launched: bool = try { let _ = std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
         if launched { return .Ok(()) }
     }
-    .Err("AI_LOGIN_TERMINAL_UNAVAILABLE".clone())
+    .Err("AI_LOGIN_TERMINAL_UNAVAILABLE")
 }
 
 priv fn long_stream_start(
@@ -287,7 +287,7 @@ priv fn long_stream_start(
             omega_notes.notes.commands.finish_note_read(mut app, operation_id.clone())
             fail omega_notes.app.runtime.error("NOTE_LOAD_VAULT_CHANGED")
         }
-        let dirs: (str, str) = dirs_opt ?? ("".clone(), "".clone())
+        let dirs: (str, str) = dirs_opt ?? ("", "")
         if reset && external {
             let snapshot_opt: Option<std.SecureMap<str, omega_notes.notes.ExternalFileStamp>> = try { .Some(omega_notes.notes.scan_external_snapshot(dirs.0.clone())?) } catch {
                 omega_notes.notes.NoteError { .. } => .None,
@@ -464,7 +464,7 @@ priv fn handle_long_request(
         }
         match outcome {
             .Ok(value) => {
-                state_merge_long(state, snapshot, "updater_check".clone())
+                state_merge_long(state, snapshot, "updater_check")
                 write_result(request.id, json_from<Option<omega_notes.updates.UpdateInfo>>(value)) catch { std.sys.IoError { .. } => {} }
             },
             .Err(message) => write_error(request.id, message) catch { std.sys.IoError { .. } => {} },
@@ -479,7 +479,7 @@ priv fn handle_long_request(
         }
         match outcome {
             .Ok(_) => {
-                state_merge_long(state, snapshot, "updater_download".clone())
+                state_merge_long(state, snapshot, "updater_download")
                 write_result(request.id, std.json.Value.Null) catch { std.sys.IoError { .. } => {} }
             },
             .Err(message) => write_error(request.id, message) catch { std.sys.IoError { .. } => {} },
@@ -562,7 +562,7 @@ priv fn long_worker(
 } {
     let running: bool = true
     while running {
-        let recv_res: Result<str, str> = try { .Ok(requests.recv()?) } catch { _ => .Err("closed".clone()) }
+        let recv_res: Result<str, str> = try { .Ok(requests.recv()?) } catch { _ => .Err("closed") }
         let item_opt: Option<str> = match recv_res {
             .Ok(line) => .Some(line),
             .Err(_) => .None,
@@ -681,7 +681,7 @@ priv fn process_line(
         if valid {
             let connection_id: str = match arg_str_result(request.args.clone(), "connectionId") {
                 .Ok(value) => value,
-                .Err(_) => "".clone(),
+                .Err(_) => "",
             }
             let routing: (bool, bool) = std.sync.Shared.with_mutex(state, { app =>
                 let is_codex: bool = match app.ai.codex_connection_id {
@@ -712,7 +712,7 @@ priv fn process_line(
     if is_ai_codex_command(request.command.clone()) {
         let payload: str = trimmed.clone()
         let _ = ai_requests.send(move payload)
-        let outcome: Result<str, str> = try { .Ok(ai_responses.recv()?) } catch { _ => .Err("closed".clone()) }
+        let outcome: Result<str, str> = try { .Ok(ai_responses.recv()?) } catch { _ => .Err("closed") }
         match outcome {
             .Ok(response) => {
                 write_line("${response}\n") catch { std.sys.IoError { .. } => {} }
@@ -874,7 +874,7 @@ pub fn main() -> u8 needs {
             dev_arg = true
         }
     }
-    let env_dev: bool = match std.sys.Env.var("OMEGA_DEV".clone()) {
+    let env_dev: bool = match std.sys.Env.var("OMEGA_DEV") {
         .Some(value) => value == "1" || value == "true",
         .None => false,
     }
@@ -925,9 +925,9 @@ pub fn main() -> u8 needs {
                 let long_requests: std.sync.Sink<str> = long_req_ch.sink()
                 let claude_program: Option<str> = std.sys.which("claude", .BinaryOnly)
                 let agy_program: Option<str> = std.sys.which("agy", .BinaryOnly)
-                let agy_profile: Option<str> = match std.sys.Env.var("ANTIGRAVITY_GEMINI_DIR".clone()) {
+                let agy_profile: Option<str> = match std.sys.Env.var("ANTIGRAVITY_GEMINI_DIR") {
                     .Some(v) => if v.is_empty() { .None } else { .Some(v) },
-                    .None => match std.sys.Env.var("HOME".clone()) {
+                    .None => match std.sys.Env.var("HOME") {
                         .Some(h) => .Some(std.path.join(h, ".gemini")),
                         .None => .None,
                     },

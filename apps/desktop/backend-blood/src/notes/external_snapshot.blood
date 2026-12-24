@@ -85,7 +85,7 @@ fn prune_expired(mut state: ExternalObserverState, now_ns: u64) {
     let ttl_ns: u64 = EXTERNAL_OBSERVER_TTL_SECONDS * 1_000_000_000
     let expired: Vec<str> = Vec.new()
     for id in state.snapshots.keys_view() {
-        if state.snapshots.get_cloned(id.clone()) is .Some(snapshot) {
+        if state.snapshots.get_view(id.clone()) is .Some(snapshot) {
             if now_ns >= snapshot.last_seen_ns && now_ns - snapshot.last_seen_ns >= ttl_ns {
                 expired.push(id.clone())
             }
@@ -103,7 +103,7 @@ fn evict_oldest_if_full(mut state: ExternalObserverState, observer_id: str) {
     let oldest_id: Option<str> = .None
     let oldest_seen: u64 = u64.MAX
     for id in state.snapshots.keys_view() {
-        if state.snapshots.get_cloned(id.clone()) is .Some(snapshot) {
+        if state.snapshots.get_view(id.clone()) is .Some(snapshot) {
             if snapshot.last_seen_ns < oldest_seen {
                 oldest_seen = snapshot.last_seen_ns
                 oldest_id = .Some(id.clone())

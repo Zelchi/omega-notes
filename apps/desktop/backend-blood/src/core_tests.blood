@@ -300,11 +300,11 @@ test "minisign file verification streams prehashed packages in chunks" {
 
 test "cli versions and antigravity errors map like the Rust provider" {
     assert omega_notes.ai.cli_version_error("claude", "2.1.248 (Claude Code)") is .None
-    assert omega_notes.ai.cli_version_error("claude", "2.1.247") == .Some("AI_CLAUDE_VERSION_REQUIRED".clone())
+    assert omega_notes.ai.cli_version_error("claude", "2.1.247") == .Some("AI_CLAUDE_VERSION_REQUIRED")
     assert omega_notes.ai.cli_version_error("opencode", "2.0.1") is .None
-    assert omega_notes.ai.cli_version_error("opencode", "1.9.0") == .Some("AI_OPENCODE_V2_REQUIRED".clone())
+    assert omega_notes.ai.cli_version_error("opencode", "1.9.0") == .Some("AI_OPENCODE_V2_REQUIRED")
     assert omega_notes.ai.cli_version_error("antigravity", "1.4.2") is .None
-    assert omega_notes.ai.cli_version_error("antigravity", "1.4.1") == .Some("AI_ANTIGRAVITY_VERSION_REQUIRED".clone())
+    assert omega_notes.ai.cli_version_error("antigravity", "1.4.1") == .Some("AI_ANTIGRAVITY_VERSION_REQUIRED")
     assert omega_notes.cli_session.antigravity_error_code("invalid utf-8 output") == "AI_ANTIGRAVITY_ENCODING_FAILED"
     assert omega_notes.cli_session.antigravity_error_code("MCP server failed to start") == "AI_ANTIGRAVITY_MCP_FAILED"
     assert omega_notes.cli_session.antigravity_error_code("HTTP 429 quota exceeded") == "AI_ANTIGRAVITY_LIMIT_REACHED"
@@ -382,15 +382,15 @@ test "media stream serves authorized PDF ranges with CORS and rejects bad routes
 
         let no_range: str = std.text.from_utf8_lossy(omega_notes.media.stream.serve_request(
             "GET /media/wrong-token/audio/${MEDIA}.mp3 HTTP/1.1\r\nHost: x\r\n\r\n", TOKEN, .None,
-            { id: str, kind: str => .None }))
+            { _id: str, _kind: str => .None }))
         assert no_range.starts_with("HTTP/1.1 404 Not Found")
         let bad_range: str = std.text.from_utf8_lossy(omega_notes.media.stream.serve_request(
             "GET /media/${TOKEN}/video/${MEDIA}.mp4 HTTP/1.1\r\nHost: x\r\nRange: bytes=10-11\r\n\r\n", TOKEN, .None,
-            { id: str, kind: str => .Some(video_path.clone()) }))
+            { _id: str, _kind: str => .Some(video_path.clone()) }))
         assert bad_range.starts_with("HTTP/1.1 416 Range Not Satisfiable")
         let options: str = std.text.from_utf8_lossy(omega_notes.media.stream.serve_request(
             "OPTIONS /media/${TOKEN}/pdf/${VAULT}~${DOC}.pdf HTTP/1.1\r\nHost: x\r\n\r\n", TOKEN, .None,
-            { id: str, kind: str => .Some(pdf_path.clone()) }))
+            { _id: str, _kind: str => .Some(pdf_path.clone()) }))
         assert options.starts_with("HTTP/1.1 204 No Content")
         assert options.contains("Access-Control-Allow-Headers: Range")
     }
@@ -419,7 +419,7 @@ test "media stream listener binds loopback and serves a real socketpair exchange
         assert sent
         omega_notes.media.stream.serve_connection(server_fd, token, { requested_id: str, media_type: str =>
             if requested_id == media_id && media_type == "video" { .Some(media_path.clone()) } else { .None }
-        }, { source_id: str => .None })
+        }, { _source_id: str => .None })
         std.sys.Net.close_quiet(move server_fd)
         let response: std.bytes.Bytes = std.bytes.Bytes.new()
         let stop: bool = false
@@ -467,13 +467,13 @@ test "remote radio sources stay in shared memory and resolve for the media worke
         defer std.sync.Shared.release_mutex(move sources)
         let id: str = std.Uuid.v7()?.text()
         omega_notes.media.stream.register_radio_source(sources, id.clone(), "https://radio.example/live.mp3")
-        assert omega_notes.media.stream.resolve_radio_source(sources, id.clone()) == .Some((id.clone(), "https://radio.example/live.mp3".clone()))
+        assert omega_notes.media.stream.resolve_radio_source(sources, id.clone()) == .Some((id.clone(), "https://radio.example/live.mp3"))
         assert omega_notes.media.stream.resolve_radio_source(sources, "00000000-0000-7000-8000-000000000000") is .None
         for i in 0..32u64 {
             omega_notes.media.stream.register_radio_source(sources, "id-${i}", "https://radio.example/${i}.mp3")
         }
         assert omega_notes.media.stream.resolve_radio_source(sources, id.clone()) is .None
-        assert omega_notes.media.stream.resolve_radio_source(sources, "id-31") == .Some(("id-31".clone(), "https://radio.example/31.mp3".clone()))
+        assert omega_notes.media.stream.resolve_radio_source(sources, "id-31") == .Some(("id-31", "https://radio.example/31.mp3"))
     }
 }
 
@@ -500,7 +500,7 @@ test "ai note tools list recent and read many with per-note errors" {
         assert many_text.contains("AI_CONTENT_EMPTY") && many_text.contains("AI_NOTE_NOT_FOUND")
         let missing_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"00000000-0000-7000-8000-000000000000\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
         let missing_res = omega_notes.ai.run_note_tool(app, vault_id, "read_note", missing_args)
-        let missing_code: str = match missing_res { .Ok(_) => "".clone(), .Err(code) => code }
+        let missing_code: str = match missing_res { .Ok(_) => "", .Err(code) => code }
         assert missing_code == "AI_NOTE_NOT_FOUND"
     }
 }
@@ -545,7 +545,7 @@ test "ai note tools outline and read note section" {
         assert section_text.contains("corpo") && section_text.contains("## Sub") && section_text.contains("não título")
         let missing_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\",\"sectionId\":99}") catch { std.json.Bad { .. } => std.json.Value.Null }
         let missing_res = omega_notes.ai.run_note_tool(app, vault_id, "read_note_section", missing_args)
-        let missing_code: str = match missing_res { .Ok(_) => "".clone(), .Err(code) => code }
+        let missing_code: str = match missing_res { .Ok(_) => "", .Err(code) => code }
         assert missing_code == "AI_SECTION_NOT_FOUND"
     }
 }
@@ -566,10 +566,10 @@ test "ai note tool reads kanban board with filters and positions" {
             status: .ToDo,
             priority: .High,
             labels: ["ia", "teste"],
-            due_date: .Some("2026-01-01".clone()),
+            due_date: .Some("2026-01-01"),
         }
         let limits: Map<str, u64> = Map.new<str, u64>()
-        limits.insert("toDo".clone(), 3u64)
+        limits.insert("toDo", 3u64)
         omega_notes.vaults.kanban.save_kanban(app, vault_id.clone(), [item], limits)?
         let args: std.json.Value = std.json.Value.parse("{\"column\":\"toDo\",\"priority\":\"high\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
         let result = omega_notes.ai.run_note_tool(app, vault_id.clone(), "get_kanban_board", args)
@@ -579,7 +579,7 @@ test "ai note tool reads kanban board with filters and positions" {
         assert text.contains("2026-01-01") && text.contains("\"wipLimit\":3") && text.contains("\"total\":1")
         let bad_args: std.json.Value = std.json.Value.parse("{\"offset\":5}") catch { std.json.Bad { .. } => std.json.Value.Null }
         let bad_res = omega_notes.ai.run_note_tool(app, vault_id, "get_kanban_board", bad_args)
-        let bad_code: str = match bad_res { .Ok(_) => "".clone(), .Err(code) => code }
+        let bad_code: str = match bad_res { .Ok(_) => "", .Err(code) => code }
         assert bad_code == "AI_OFFSET_OUT_OF_RANGE"
     }
 }
@@ -694,7 +694,7 @@ test "ai note tools index and read markdown segments" {
         assert read_text.contains("| 1 | 2 |") && read_text.contains("\"segmentId\":2")
         let bad_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\",\"segmentId\":99}") catch { std.json.Bad { .. } => std.json.Value.Null }
         let bad_res = omega_notes.ai.run_note_tool(app, vault_id, "read_note_segment", bad_args)
-        let bad_code: str = match bad_res { .Ok(_) => "".clone(), .Err(code) => code }
+        let bad_code: str = match bad_res { .Ok(_) => "", .Err(code) => code }
         assert bad_code == "AI_SEGMENT_NOT_FOUND"
     }
 }
@@ -732,7 +732,7 @@ test "ai link note mentions prepares patches, validates revision and protection,
         assert patch_text.contains("[[${id_b}|agente]]") && patch_text.contains("\"label\":\"agente\"") && patch_text.contains("\"operation\":\"link\"")
         let stale_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${id_a}\",\"revision\":\"stale\",\"mentions\":[{\"start\":4,\"end\":10,\"text\":\"agente\",\"targetId\":\"${id_b}\"}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
         let stale_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "link_note_mentions", stale_args)
-        let stale_code: str = match stale_res { .Ok(_) => "".clone(), .Err(code) => code }
+        let stale_code: str = match stale_res { .Ok(_) => "", .Err(code) => code }
         assert stale_code.starts_with("AI_NOTE_REVISION_MISMATCH")
         let doc_link: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
             version: 1,
@@ -743,7 +743,7 @@ test "ai link note mentions prepares patches, validates revision and protection,
         let rev_c: str = omega_notes.ai.ai_note_revision(note_c.clone())
         let protected_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_c.id}\",\"revision\":\"${rev_c}\",\"mentions\":[{\"start\":${4 + 2 + id_b.len() + 1},\"end\":${4 + 2 + id_b.len() + 1 + 6},\"text\":\"agente\",\"targetId\":\"${id_b}\"}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
         let protected_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "link_note_mentions", protected_args)
-        let protected_code: str = match protected_res { .Ok(_) => "".clone(), .Err(code) => code }
+        let protected_code: str = match protected_res { .Ok(_) => "", .Err(code) => code }
         assert protected_code.starts_with("AI_PROTECTED_TEXT")
         let link_text: str = "[[${id_b}|agente]]"
         let unlink_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_c.id}\",\"revision\":\"${rev_c}\",\"operation\":\"unlink\",\"mentions\":[{\"start\":4,\"end\":${4 + link_text.len()},\"text\":\"[[${id_b}|agente]]\",\"targetId\":\"${id_b}\"}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
@@ -801,10 +801,10 @@ test "ai study context prepare validate read and release lifecycle" {
             elements: [omega_notes.notes.NoteElement.Text { id: std.Uuid.v7()?.text(), x: 0.0, y: 0.0, width: 100.0, height: 100.0, text: "${text} mudou", alignment: .Left }],
         }
         let _ = omega_notes.notes.write_note(notes_dir, backups_dir, note_id, "Estudo", doc_changed)?
-        let changed_code: str = try { let _ = omega_notes.ai.validate_study_context(app, vault_id.clone(), request_id.clone())?; "".clone() } catch { omega_notes.app.runtime.RuntimeError { message } => message }
+        let changed_code: str = try { let _ = omega_notes.ai.validate_study_context(app, vault_id.clone(), request_id.clone())?; "" } catch { omega_notes.app.runtime.RuntimeError { message } => message }
         assert changed_code == "STUDY_SOURCES_CHANGED"
         omega_notes.ai.release_study_context(app, request_id.clone())
-        let missing_code: str = try { let _ = omega_notes.ai.validate_study_context(app, vault_id, request_id)?; "".clone() } catch { omega_notes.app.runtime.RuntimeError { message } => message }
+        let missing_code: str = try { let _ = omega_notes.ai.validate_study_context(app, vault_id, request_id)?; "" } catch { omega_notes.app.runtime.RuntimeError { message } => message }
         assert missing_code == "AI_STUDY_CONTEXT_UNAVAILABLE"
     }
 }
@@ -823,8 +823,8 @@ test "studies streaming events and progress save validate and round trip" {
         let deck: std.json.Value = std.json.Value.parse("{\"id\":\"${study_id}\",\"kind\":\"flashcards\",\"title\":\"Deck\",\"createdAt\":1700000000000,\"sourceNoteId\":\"${source_id}\",\"items\":[{\"question\":\"Pergunta?\",\"answer\":\"Resposta\",\"options\":[],\"correctIndex\":null,\"explanation\":\"\",\"sources\":[\"${source_id}\"]}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
         omega_notes.ai.save_study(app, vault_id.clone(), deck)?
         let progress: std.json.Value = std.json.Value.parse("{\"items\":[{\"itemIndex\":0,\"attempts\":1,\"correct\":1,\"timeouts\":0,\"lastOutcome\":\"correct\",\"lastReviewedAt\":1700000000000,\"dueAt\":1700086400000,\"intervalDays\":1,\"streak\":1}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
-        omega_notes.ai.save_study_progress(app, vault_id.clone(), study_id.clone(), "flashcards".clone(), progress)?
-        let read: std.json.Value = omega_notes.ai.read_study(app, vault_id.clone(), study_id.clone(), "flashcards".clone())?
+        omega_notes.ai.save_study_progress(app, vault_id.clone(), study_id.clone(), "flashcards", progress)?
+        let read: std.json.Value = omega_notes.ai.read_study(app, vault_id.clone(), study_id.clone(), "flashcards")?
         let read_text: str = std.json.Value.encode(read)
         assert read_text.contains("\"attempts\":1") && read_text.contains("\"intervalDays\":1")
         let (events, total) = omega_notes.ai.read_studies_events(app, vault_id.clone())?
@@ -832,7 +832,7 @@ test "studies streaming events and progress save validate and round trip" {
         let joined: str = std.text.join(events, ",")
         assert joined.contains("\"kind\":\"item\"") && joined.contains("\"hasReport\":false") && joined.contains("\"attempts\":1")
         let invalid_progress: std.json.Value = std.json.Value.parse("{\"items\":[{\"itemIndex\":0,\"attempts\":0,\"correct\":0,\"timeouts\":0,\"lastOutcome\":\"correct\",\"lastReviewedAt\":1700000000000,\"dueAt\":1700086400000,\"intervalDays\":1,\"streak\":0}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
-        let invalid_code: str = try { omega_notes.ai.save_study_progress(app, vault_id, study_id, "flashcards".clone(), invalid_progress)?; "".clone() } catch { omega_notes.app.runtime.RuntimeError { message } => message }
+        let invalid_code: str = try { omega_notes.ai.save_study_progress(app, vault_id, study_id, "flashcards", invalid_progress)?; "" } catch { omega_notes.app.runtime.RuntimeError { message } => message }
         assert invalid_code == "STUDY_STORAGE_FAILED"
     }
 }

@@ -140,6 +140,16 @@ blood build -o ./omega-notes-backend
 python3 scripts/parity.py
 ```
 
+## Lint
+
+`blood lint` roda com **0 warnings** (`status 0`). `blood-lint.json` permite
+exceções justificadas para achados de estilo que não são erros de segurança ou
+protocolo: `clone_in_loop` (cópias em loops de eventos onde o valor original é
+mutado depois), `empty_catch_swallow`/`silent_catch` (escritas de eventos e
+parsers best-effort que não podem propagar falha) e `unwired_export` (helpers
+públicos exercitados pelos testes de contrato). Os `advice` restantes são
+sugestões de micro-otimização (`needless_clone` etc.) e não bloqueiam o lint.
+
 ## Limitações atuais (próxima etapa)
 
 - AI: `ai_installed_providers` usa `std.sys.which`; `ai_cli_connect/status/models`

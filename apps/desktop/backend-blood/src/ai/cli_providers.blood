@@ -14,17 +14,17 @@ pub fn cli_version_error(provider: str, version: str) -> Option<str> {
         let patch_opt: Option<u64> = try { .Some(std.num.parse_u64(patch_clean)?) } catch { _ => .None }
         if major_opt is .Some(major) && minor_opt is .Some(minor) && patch_opt is .Some(patch) {
             if provider == "opencode" {
-                return if major == 2u64 { .None } else { .Some("AI_OPENCODE_V2_REQUIRED".clone()) }
+                return if major == 2u64 { .None } else { .Some("AI_OPENCODE_V2_REQUIRED") }
             } else if provider == "claude" {
                 let newer: bool = major > 2u64 || (major == 2u64 && (minor > 1u64 || (minor == 1u64 && patch >= 248u64)))
-                return if newer { .None } else { .Some("AI_CLAUDE_VERSION_REQUIRED".clone()) }
+                return if newer { .None } else { .Some("AI_CLAUDE_VERSION_REQUIRED") }
             } else if provider == "antigravity" {
                 let newer: bool = major > 1u64 || (major == 1u64 && (minor > 4u64 || (minor == 4u64 && patch >= 2u64)))
-                return if newer { .None } else { .Some("AI_ANTIGRAVITY_VERSION_REQUIRED".clone()) }
+                return if newer { .None } else { .Some("AI_ANTIGRAVITY_VERSION_REQUIRED") }
             }
         }
     }
-    .Some("AI_START_FAILED".clone())
+    .Some("AI_START_FAILED")
 }
 
 pub fn cli_program(provider: str) -> Option<str> {
@@ -197,18 +197,18 @@ pub fn ai_cli_login(
     let ti: u64 = 0u64
     while ti < 5u64 {
         let terminal: str = terminals[ti].clone()
-        let terminal_path_opt: Option<str> = std.sys.which(terminal.clone(), .AllowScripts)
+        let terminal_path_opt: Option<str> = std.sys.which(terminal, .AllowScripts)
         if terminal_path_opt is .Some(tpath) {
             let terminal_path: str = tpath
             let mut_script: str = "${shell_quote(terminal_path.clone())} ${shell_quote(separators[ti].clone())} ${shell_quote(binary.clone())}"
             if provider != "antigravity" {
-                mut_script = "${mut_script} ${shell_quote("auth".clone())} ${shell_quote("login".clone())}"
+                mut_script = "${mut_script} ${shell_quote("auth")} ${shell_quote("login")}"
             }
             mut_script = "${mut_script} >/dev/null 2>&1 &"
             let cmd: std.sys.Command = std.sys.Command {
-                program: "/bin/sh".clone(),
-                args: ["-c".clone(), mut_script],
-                cwd: "".clone(),
+                program: "/bin/sh",
+                args: ["-c", mut_script],
+                cwd: "",
                 env: .None,
                 stdout: .Null,
                 stderr: .Null,

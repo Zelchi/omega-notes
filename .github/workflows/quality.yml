@@ -83,6 +83,7 @@ jobs:
         run: |
           blood pkg fetch
           blood check
+          blood lint
           blood test
           blood build -o ./omega-notes-backend
       - name: Blood smoke and parity

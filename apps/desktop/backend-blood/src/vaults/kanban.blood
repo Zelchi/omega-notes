@@ -138,7 +138,7 @@ fn validate(items: Vec<Item>) -> bool {
 
 fn validate_wip_limits(limits: Map<str, u64>) -> bool {
     for value in limits.values_view() {
-        if value.clone() == 0 || value.clone() > MAX_ITEMS {
+        if value == 0 || value > MAX_ITEMS {
             return false
         }
     }

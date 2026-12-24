@@ -74,8 +74,8 @@ pub fn codex_call(
     let params_text: str = std.json.Value.encode(params)
     let request_line: str = "{\"id\":2,\"method\":\"${method}\",\"params\":${params_text}}\n"
     let wrote: bool = try {
-        proc.write_all(std.bytes.of_str(init_line.clone()))?
-        proc.write_all(std.bytes.of_str(ready_line.clone()))?
+        proc.write_all(std.bytes.of_str(init_line))?
+        proc.write_all(std.bytes.of_str(ready_line))?
         proc.write_all(std.bytes.of_str(request_line.clone()))?
         true
     } catch { std.sys.IoError { .. } => false }
@@ -89,7 +89,7 @@ pub fn codex_call(
     let failure_opt: Option<str> = .None
     while reply_opt is .None && failure_opt is .None && attempts < 2000 {
         attempts += 1
-        let got: u64 = try {
+        let _got: u64 = try {
             proc.read_within(mut pending, 50_000_000)?
         } catch {
             std.sys.IoError { kind, .. } => {
@@ -115,7 +115,7 @@ pub fn codex_call(
                         let err_val: std.json.Value = field_value(message.clone(), "error")
                         if !err_val.is_null() {
                             let detail: str = field_str(field_value(message.clone(), "error"), "message")
-                            failure_opt = .Some(if detail.is_empty() { "AI_REQUEST_FAILED".clone() } else { detail })
+                            failure_opt = .Some(if detail.is_empty() { "AI_REQUEST_FAILED" } else { detail })
                         } else {
                             reply_opt = .Some(field_value(message, "result"))
                         }
@@ -261,7 +261,7 @@ pub fn ai_send(
     let read_attempts: u64 = 0
     while thread_id_opt is .None && failure_opt is .None && read_attempts < 2000 {
         read_attempts += 1
-        let got: u64 = try { proc.read_within(mut pending, 50_000_000)? } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { 0 } else { 1 } }
+        let _got: u64 = try { proc.read_within(mut pending, 50_000_000)? } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { 0 } else { 1 } }
 
         let view: [u8] = pending.view_of()
         let nl: Option<u64> = .None
@@ -280,13 +280,13 @@ pub fn ai_send(
                         let err_val: std.json.Value = field_value(message.clone(), "error")
                         if !err_val.is_null() {
                             let detail: str = field_str(err_val, "message")
-                            failure_opt = .Some(if detail.is_empty() { "AI_REQUEST_FAILED".clone() } else { detail })
+                            failure_opt = .Some(if detail.is_empty() { "AI_REQUEST_FAILED" } else { detail })
                         } else {
                             let result: std.json.Value = field_value(message, "result")
                             let thread: std.json.Value = field_value(result, "thread")
                             let tid: str = field_str(thread, "id")
                             if tid.is_empty() {
-                                failure_opt = .Some("AI_PROTOCOL_ERROR".clone())
+                                failure_opt = .Some("AI_PROTOCOL_ERROR")
                             } else {
                                 thread_id_opt = .Some(tid)
                             }
@@ -303,7 +303,7 @@ pub fn ai_send(
     }
     if thread_id_opt is .None {
         proc.abort()
-        fail aerr(if read_attempts >= 2000 { "AI_TIMEOUT".clone() } else { "AI_PROTOCOL_ERROR".clone() })
+        fail aerr(if read_attempts >= 2000 { "AI_TIMEOUT" } else { "AI_PROTOCOL_ERROR" })
     }
     let thread_id: str = thread_id_opt ?? ""
     let text_json: str = std.json.encode<str>(text.trim().clone())
@@ -320,7 +320,7 @@ pub fn ai_send(
     let attempts: u64 = 0
     while !completed && turn_error is .None && attempts < 4000 {
         attempts += 1
-        let got: u64 = try { proc.read_within(mut pending, 50_000_000)? } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { 0 } else { 1 } }
+        let _got: u64 = try { proc.read_within(mut pending, 50_000_000)? } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { 0 } else { 1 } }
 
         let view: [u8] = pending.view_of()
         let nl: Option<u64> = .None
@@ -341,7 +341,7 @@ pub fn ai_send(
                         let err_val: std.json.Value = field_value(message.clone(), "error")
                         if !err_val.is_null() {
                             let detail: str = field_str(err_val, "message")
-                            turn_error = .Some(if detail.is_empty() { "AI_REQUEST_FAILED".clone() } else { detail })
+                            turn_error = .Some(if detail.is_empty() { "AI_REQUEST_FAILED" } else { detail })
                         }
                     }
                 } else {

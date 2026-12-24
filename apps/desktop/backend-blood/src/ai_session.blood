@@ -19,7 +19,7 @@ priv fn queue_pop(ch: std.sync.Channel<str>) -> Option<str> {
 }
 
 pub fn queue_wait(ch: std.sync.Channel<str>) -> Option<str> {
-    let outcome: Result<str, str> = try { .Ok(ch.recv()?) } catch { _ => .Err("closed".clone()) }
+    let outcome: Result<str, str> = try { .Ok(ch.recv()?) } catch { _ => .Err("closed") }
     match outcome {
         .Ok(value) => .Some(value),
         .Err(_) => .None,
@@ -93,7 +93,7 @@ priv fn write_proc_line(mut proc: std.sys.PipeChild, line: str) -> bool needs { 
 }
 
 priv fn stop_requested(stop: Shared<Mutex<u64>>) -> bool {
-    let value: u64 = std.sync.Shared.with_mutex(stop, { mut flag => flag.clone() })
+    let value: u64 = std.sync.Shared.with_mutex(stop, { mut flag => flag })
     value != 0u64
 }
 
@@ -209,7 +209,7 @@ priv fn build_codex_config(effective: std.json.Value) -> Result<str, str> {
                 let server: std.json.Value = values.get(idx)
                 let command: str = omega_notes.ai.field_str(server.clone(), "command")
                 let url: str = omega_notes.ai.field_str(server, "url")
-                let transport_field: str = if !command.trim().is_empty() { "command".clone() } else if !url.trim().is_empty() { "url".clone() } else { return .Err("AI_PROTOCOL_ERROR".clone()) }
+                let transport_field: str = if !command.trim().is_empty() { "command" } else if !url.trim().is_empty() { "url" } else { return .Err("AI_PROTOCOL_ERROR") }
                 let transport_value: str = if transport_field == "command" { std.json.encode<str>(command) } else { std.json.encode<str>(url) }
                 entries.push("${std.json.encode<str>(name)}:{\"enabled\":false,\"${transport_field}\":${transport_value}}")
                 idx += 1u64
@@ -280,16 +280,16 @@ pub fn link_tool_approval(
     tool_args: std.json.Value,
     link_answers: std.sync.Channel<str>,
 ) -> Result<std.json.Value, str> needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
-    if !active_busy || active_cancelled { return .Err("AI_CANCELLED".clone()) }
+    if !active_busy || active_cancelled { return .Err("AI_CANCELLED") }
     let patch_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "link_note_mentions", tool_args)
     let patch: std.json.Value = match patch_res { .Ok(v) => v, .Err(code) => return .Err(code) }
     let ticket_opt: Option<str> = try { .Some(std.Uuid.v7()?.text()) } catch { std.os.Errno { .. } => .None }
-    if ticket_opt is .None { return .Err("AI_REQUEST_FAILED".clone()) }
+    if ticket_opt is .None { return .Err("AI_REQUEST_FAILED") }
     let ticket: str = ticket_opt ?? ""
     let patch_json: str = std.json.Value.encode(patch.clone())
     let event_line: str = "{\"event\":\"ai-link-request\",\"payload\":{\"ticket\":${std.json.encode<str>(ticket.clone())},\"vaultId\":${std.json.encode<str>(vault_id)},\"connectionId\":${std.json.encode<str>(connection_id)},\"requestId\":${std.json.encode<str>(request_id)},\"patch\":${patch_json}}}\n"
     let emitted: bool = try { omega_notes.protocol_io.write_line(event_line)?; true } catch { std.sys.IoError { .. } => false }
-    if !emitted { return .Err("AI_REQUEST_FAILED".clone()) }
+    if !emitted { return .Err("AI_REQUEST_FAILED") }
     let start_ns: u64 = std.sys.Clock.now()
     let answered: bool = false
     let approved: bool = false
@@ -308,7 +308,7 @@ pub fn link_tool_approval(
                         if ticket_val == ticket {
                             approved = match omega_notes.ai.field_value(args_val.clone(), "approved").as_bool() { .Some(v) => v, .None => false }
                             let err_val: std.json.Value = omega_notes.ai.field_value(args_val, "error")
-                            match err_val.as_str() { .Some(text) => error_text = text, .None => error_text = "".clone() }
+                            match err_val.as_str() { .Some(text) => error_text = text, .None => error_text = "" }
                             answered = true
                         }
                     },
@@ -317,10 +317,10 @@ pub fn link_tool_approval(
             },
         }
     }
-    if !answered { return .Err("AI_LINK_APPLY_TIMEOUT".clone()) }
+    if !answered { return .Err("AI_LINK_APPLY_TIMEOUT") }
     if !error_text.is_empty() { return .Err(error_text) }
     if !approved {
-        return .Err("AI_LINK_DENIED: The user declined this link change. Do not retry or make the change through another tool.".clone())
+        return .Err("AI_LINK_DENIED: The user declined this link change. Do not retry or make the change through another tool.")
     }
     let note_id: str = omega_notes.ai.field_str(patch.clone(), "noteId")
     let links_val: std.json.Value = omega_notes.ai.field_value(patch, "links")
@@ -331,7 +331,7 @@ pub fn link_tool_approval(
     let links_json: str = std.json.Value.encode(links_val)
     let ref_text: str = "[[${note_id}]]"
     let result_json: str = "{\"id\":${std.json.encode<str>(note_id)},\"reference\":${std.json.encode<str>(ref_text)},\"applied\":${applied},\"links\":${links_json}}"
-    try { .Ok(std.json.Value.parse(result_json)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR".clone()) }
+    try { .Ok(std.json.Value.parse(result_json)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR") }
 }
 
 pub fn codex_event_loop(
@@ -357,7 +357,7 @@ pub fn codex_event_loop(
     let pending_fast: bool = false
     let pending_cwd: str = ""
     let pending_expected_turn: str = ""
-    let pending_purpose: str = "chat".clone()
+    let pending_purpose: str = "chat"
     let pending_clear: bool = false
     let models_json: Vec<str> = Vec.new()
     let active_busy: bool = false
@@ -452,7 +452,7 @@ pub fn codex_event_loop(
                     let fast: bool = bool_arg(request.args.clone(), "fast")
                     let purpose: str = match optional_str_arg(request.args.clone(), "purpose") {
                         .Some(value) => value,
-                        .None => "chat".clone(),
+                        .None => "chat",
                     }
                     let is_study: bool = !purpose.is_empty() && purpose != "chat"
                     if text.trim().is_empty() || text.len() > 32_000 || !omega_notes.ai.canonical_uuid(request_id.clone()) {
@@ -729,7 +729,7 @@ pub fn codex_event_loop(
                                         let had_error: bool = !err_val.is_null()
                                         let detail: str = omega_notes.ai.field_str(err_val.clone(), "message")
                                         let error_message: str = if had_error {
-                                            if detail.is_empty() { "AI_REQUEST_FAILED".clone() } else { detail }
+                                            if detail.is_empty() { "AI_REQUEST_FAILED" } else { detail }
                                         } else { "" }
                                         if pending_kind == "status" {
                                             if had_error {
@@ -1049,7 +1049,7 @@ pub fn codex_worker(
                                                                 let err_val: std.json.Value = omega_notes.ai.field_value(message.clone(), "error")
                                                                 if !err_val.is_null() {
                                                                     let detail: str = omega_notes.ai.field_str(err_val, "message")
-                                                                    failure_opt = .Some(if detail.is_empty() { "AI_REQUEST_FAILED".clone() } else { detail })
+                                                                    failure_opt = .Some(if detail.is_empty() { "AI_REQUEST_FAILED" } else { detail })
                                                                 } else {
                                                                     let result: std.json.Value = omega_notes.ai.field_value(message, "result")
                                                                     account_opt = .Some(omega_notes.ai.field_value(result, "account"))
@@ -1069,7 +1069,7 @@ pub fn codex_worker(
                                     if failed || missing_account {
                                         let message: str = match failure_opt {
                                             .Some(error_text) => error_text.clone(),
-                                            .None => "AI_TIMEOUT".clone(),
+                                            .None => "AI_TIMEOUT",
                                         }
                                         proc.abort()
                                         queue_push(responses, error_line(request.id, message))

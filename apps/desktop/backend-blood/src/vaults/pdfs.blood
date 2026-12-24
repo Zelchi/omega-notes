@@ -30,7 +30,7 @@ pub struct PdfCatalog {
     pub documents: Vec<PdfDocument> = []
 }
 
-@derive(std.Json)
+@derive(std.Json, Copy)
 @std.Json(rename_all: "camelCase")
 pub struct PdfHighlightRect {
     pub x: f64

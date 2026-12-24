@@ -162,8 +162,8 @@ pub fn begin_note_rename_journal(directory: str, backups_directory: str, note_id
     let journal_directory: str = std.path.join(backups_directory, RENAME_JOURNAL_DIRECTORY)
     try { std.sys.Fs.create_dir(journal_directory.clone())? } catch { std.sys.IoError { .. } => fail journal_err("Não foi possível preparar a renomeação.") }
     let entries: Vec<RenameJournalEntry> = Vec.new()
-    let failed: bool = try {
-        let false_try: bool = false
+    let _failed: bool = try {
+        let _false_try: bool = false
         for i in 0..note_ids.len() {
             let note_id: str = note_ids[i].clone()
             validate_note_id(note_id.clone())?

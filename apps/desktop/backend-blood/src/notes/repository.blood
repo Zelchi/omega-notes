@@ -26,7 +26,7 @@ pub fn note_paths(directory: str) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } f
         paths.push(std.path.join(directory, entry.name.clone()))
     }
     for _invalid in listing.invalid {
-        errors.push("Nome de arquivo inválido.".clone())
+        errors.push("Nome de arquivo inválido.")
     }
     (paths, errors)
 }
