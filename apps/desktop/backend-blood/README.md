@@ -87,6 +87,11 @@ chats AI (`save/read/clear_ai_chat`), `ai_installed_providers`, administração 
 vaults (`create/rename/reorder/delete`), `fetch_url_title` em caminhos inválidos,
 `updater_ready/check/download/install` em estados determinísticos e
 `start/pause_pomodoro_timer` com normalização de `remainingSeconds`. O
+O provedor Antigravity lista modelos via `agy models` no mesmo formato do Rust.
+O host Tauri/Windows tem sidecar Blood opt-in (`OMEGA_BACKEND=blood`,
+`yarn dev:desktop:tauri:blood` / `build:desktop:tauri:blood`) com processo
+JSON-lines, eventos e empacotamento em `bin/omega-notes-backend.exe`; o padrão
+continua Rust até o gate de auditoria cripto/TLS.
 A validação de versão dos CLIs (`AI_CLAUDE_VERSION_REQUIRED`,
 `AI_OPENCODE_V2_REQUIRED`, `AI_ANTIGRAVITY_VERSION_REQUIRED`) e a classificação
 de erros do Antigravity (`AI_ANTIGRAVITY_ENCODING_FAILED`, `_MCP_FAILED`,

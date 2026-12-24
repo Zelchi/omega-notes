@@ -1,8 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod sidecar;
+
 use omega_notes_lib::DesktopBackend;
 use serde_json::{json, Value};
-use std::{io, io::Write, path::Path, sync::Mutex};
+use sidecar::SidecarBackend;
+use std::{
+    io,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
 use tauri::{
     http::{Request, Response, StatusCode, Uri},
     menu::{Menu, MenuItem, PredefinedMenuItem},
@@ -207,9 +215,138 @@ impl Write for BackendEventWriter {
     }
 }
 
+enum HostBackend {
+    Rust(Arc<DesktopBackend>),
+    Blood(Arc<SidecarBackend>),
+}
+
+impl HostBackend {
+    async fn invoke(&self, command: String, args: Value) -> Result<Value, String> {
+        match self {
+            HostBackend::Rust(backend) => backend.invoke(command, args).await,
+            HostBackend::Blood(sidecar) => {
+                let sidecar = Arc::clone(sidecar);
+                tauri::async_runtime::spawn_blocking(move || sidecar.invoke_sync(command, args))
+                    .await
+                    .map_err(|error| error.to_string())?
+            }
+        }
+    }
+
+    async fn resolve_note_image_path(
+        &self,
+        vault_id: String,
+        image_id: String,
+    ) -> Result<String, String> {
+        match self {
+            HostBackend::Rust(backend) => backend.resolve_note_image_path(vault_id, image_id).await,
+            HostBackend::Blood(_) => {
+                let value = self
+                    .invoke(
+                        "resolve_note_image_path".into(),
+                        json!({"vaultId": vault_id, "imageId": image_id}),
+                    )
+                    .await?;
+                value
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| "Invalid backend response".to_string())
+            }
+        }
+    }
+}
+
+fn emit_backend_message(app: &AppHandle, message: Value) {
+    if let Some(name) = message.get("event").and_then(Value::as_str) {
+        let _ = app.emit(
+            "omega:event",
+            json!({"event": name, "payload": message.get("payload")}),
+        );
+    } else if let Some(id) = message.get("channel").and_then(Value::as_str) {
+        let _ = app.emit(
+            "omega:channel",
+            json!({"id": id, "payload": message.get("payload")}),
+        );
+    }
+}
+
+fn select_host_backend(
+    app: &tauri::App,
+    documents: PathBuf,
+    cache: PathBuf,
+) -> Result<HostBackend, String> {
+    let selection = std::env::var("OMEGA_BACKEND").ok();
+    let explicit_blood_path = match selection.as_deref() {
+        Some("blood") | Some("sidecar") => None,
+        Some("rust") | None | Some("") => {
+            return DesktopBackend::new(
+                documents,
+                cache,
+                Box::new(BackendEventWriter {
+                    app: app.handle().clone(),
+                    buffer: Vec::new(),
+                }),
+            )
+            .map(|backend| HostBackend::Rust(Arc::new(backend)))
+        }
+        Some(path) => Some(PathBuf::from(path)),
+    };
+    let executable = if let Some(path) = explicit_blood_path {
+        path
+    } else if let Some(path) = std::env::var_os("OMEGA_BACKEND_BIN").map(PathBuf::from) {
+        path
+    } else {
+        let suffix = std::env::consts::EXE_SUFFIX;
+        let mut candidates = Vec::new();
+        if let Ok(resource_dir) = app.path().resource_dir() {
+            candidates.push(
+                resource_dir
+                    .join("bin")
+                    .join(format!("omega-notes-backend{suffix}")),
+            );
+        }
+        candidates.push(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../backend-blood")
+                .join(format!("omega-notes-backend{suffix}")),
+        );
+        if let Ok(current_exe) = std::env::current_exe() {
+            if let Some(parent) = current_exe.parent() {
+                candidates.push(parent.join(format!("omega-notes-backend{suffix}")));
+            }
+        }
+        candidates
+            .into_iter()
+            .find(|path| path.is_file())
+            .ok_or_else(|| "Binário do backend Blood não encontrado".to_string())?
+    };
+    if !executable.is_file() {
+        return Err(format!(
+            "Binário do backend Blood não encontrado: {}",
+            executable.display()
+        ));
+    }
+    let mut args = vec![
+        "--documents-dir".to_owned(),
+        documents.display().to_string(),
+        "--cache-dir".to_owned(),
+        cache.display().to_string(),
+    ];
+    if cfg!(debug_assertions) {
+        args.push("--dev".to_owned());
+    }
+    let handle = app.handle().clone();
+    let sidecar = SidecarBackend::spawn(
+        &executable,
+        &args,
+        Box::new(move |message| emit_backend_message(&handle, message)),
+    )?;
+    Ok(HostBackend::Blood(Arc::new(sidecar)))
+}
+
 #[tauri::command]
 async fn desktop_dispatch(
-    backend: State<'_, DesktopBackend>,
+    backend: State<'_, HostBackend>,
     command: String,
     args: Value,
 ) -> Result<Value, String> {
@@ -392,7 +529,7 @@ fn main() {
                         }
                     };
                     let resolved = app
-                        .state::<DesktopBackend>()
+                        .state::<HostBackend>()
                         .resolve_note_image_path(vault_id, image_id)
                         .await;
                     let path = match resolved {
@@ -440,15 +577,7 @@ fn main() {
         .setup(|app| {
             let documents = app.path().document_dir()?;
             let cache = app.path().app_cache_dir()?;
-            let backend = DesktopBackend::new(
-                documents,
-                cache,
-                Box::new(BackendEventWriter {
-                    app: app.handle().clone(),
-                    buffer: Vec::new(),
-                }),
-            )
-            .map_err(io::Error::other)?;
+            let backend = select_host_backend(app, documents, cache).map_err(io::Error::other)?;
             app.manage(backend);
 
             let visibility = MenuItem::with_id(app, "visibility", "Show", true, None::<&str>)?;

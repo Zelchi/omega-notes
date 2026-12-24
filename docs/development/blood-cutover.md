@@ -2,6 +2,27 @@
 
 ## Estado atual
 
+### Sidecar implementado no host Tauri
+
+O host Tauri agora contém `src/sidecar.rs` (`SidecarBackend`) com:
+- spawn do binário Blood com `--documents-dir`, `--cache-dir` e `--dev` em debug;
+- correlação JSON-lines por `id` com timeout e fila de pendências;
+- encaminhamento de linhas `event`/`channel` para `omega:event`/`omega:channel`;
+- encerramento limpo via fechamento de stdin + timeout/kill;
+- seleção por `OMEGA_BACKEND` (`rust` padrão, `blood`/`sidecar` para opt-in ou
+  caminho explícito) e `OMEGA_BACKEND_BIN`;
+- `tauri.blood.conf.json` + `scripts/tauri-blood-sidecar.mjs` para empacotar o
+  `.exe` em `bin/omega-notes-backend.exe`, com scripts
+  `yarn dev:desktop:tauri:blood` e `yarn build:desktop:tauri:blood`;
+- teste Rust do protocolo sidecar em `sidecar.rs`, executado no job Windows
+  (`cargo test --manifest-path apps/desktop/bridge/tauri/Cargo.toml`) usando o
+  backend Rust como fixture de processo; o CI Windows roda também o passo
+  dedicado `Validar protocolo do sidecar Blood no Windows`.
+- **Opt-in:** o padrão Tauri/Windows continua `HostBackend::Rust` até o gate de
+  auditoria; `OMEGA_BACKEND=blood` (ou `yarn *:desktop:tauri:blood`) ativa o
+  sidecar Blood.
+
+
 - **Electron/Linux (dev e build):** o backend padrão já é o binário Blood
   (`apps/desktop/backend-blood/omega-notes-backend`). `make dev`, `make dev:linux`,
   `make dev:blood`, `make test-backend`, `make test-blood` e `make test-electron`

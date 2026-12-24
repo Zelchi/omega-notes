@@ -1,0 +1,7 @@
+{
+	"bundle": {
+		"resources": {
+			"binaries/omega-notes-backend.exe": "bin/omega-notes-backend.exe"
+		}
+	}
+}

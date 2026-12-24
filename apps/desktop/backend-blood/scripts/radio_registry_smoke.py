@@ -59,18 +59,18 @@ def main():
             (audios / f"{media_id}.mp3").write_bytes(bytes(range(256)) * 64)
             url = server.call("note_media_stream_url", {"mediaId": media_id, "mediaType": "audio"})["result"]
             p = urlparse(url)
-            # Repeated ranged playback over ~2s exercises sustained streaming without leaking connections.
-            deadline = time.monotonic() + 2.0
+            # Repeated ranged playback over 6s exercises sustained streaming without leaking connections.
+            deadline = time.monotonic() + 6.0
             count = 0
             while time.monotonic() < deadline:
                 response = request_audio(p.hostname, p.port, p.path)
                 assert response.startswith(b"HTTP/1.1 206 Partial Content"), response[:100]
                 assert response.endswith(bytes(range(256)) * 4), response[-120:]
                 count += 1
-            assert count >= 5, count
+            assert count >= 30, count
             bad = server.call("music_stream_url", {"url": "http://radio.example/live.mp3"})
             assert bad.get("error") == "MUSIC_URL_INVALID", bad
-            print(f"radio smoke ok: 80 stations registered in memory; {count} ranged streams in 2s")
+            print(f"radio smoke ok: 80 stations registered in memory; {count} ranged streams in 6s")
         finally:
             server.close()
 

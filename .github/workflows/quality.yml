@@ -58,6 +58,11 @@ jobs:
       - name: Testar sincronização do menu Tauri
         if: runner.os == 'Windows'
         run: cargo test --locked --manifest-path apps/desktop/bridge/tauri/Cargo.toml
+      - name: Validar protocolo do sidecar Blood no Windows
+        if: runner.os == 'Windows'
+        env:
+          OMEGA_TEST_BACKEND_BIN: ${{ github.workspace }}/apps/desktop/backend/target/debug/omega-notes-backend.exe
+        run: cargo test --locked --manifest-path apps/desktop/bridge/tauri/Cargo.toml sidecar_protocol_round_trip_and_event_forwarding
 
   blood-linux:
     runs-on: ubuntu-24.04

@@ -120,7 +120,51 @@ pub fn ai_cli_models(
         return parsed ?? json_value("[]")
     }
     if provider == "antigravity" {
-        return json_value("[]")
+        let models_out = run_cli("agy", ["models"], "", 10_000)
+        let items: Vec<str> = Vec.new()
+        items.push("{\"id\":\"\",\"name\":\"Default\",\"isDefault\":true,\"defaultEffort\":\"\",\"efforts\":[],\"serviceTiers\":[]}")
+        let seen: Set<str> = Set.new<str>()
+        match models_out {
+            .Some(pair) => if pair.0 {
+                let output: str = pair.1
+                let len: u64 = output.len()
+                let pos: u64 = 0u64
+                while pos <= len {
+                    let nl: Option<u64> = try { .Some(output.find_from("\n", pos)?) } catch { NotFound { .. } => .None }
+                    let next: u64 = match nl { .Some(v) => v, .None => len }
+                    let line: str = output[pos..next].trim().clone()
+                    if !line.is_empty() {
+                        let parts: Vec<str> = line.split_whitespace()
+                        if parts.len() > 0u64 {
+                            let id: str = parts[0]
+                            let valid_chars: bool = id.len() <= 200u64 && id.contains("-")
+                            let lower_ok: bool = true
+                            for i in 0..id.len() {
+                                let b: u8 = id.byte(i)
+                                let ok: bool = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '.' || b == '_' || b == '/'
+                                if !ok { lower_ok = false; break }
+                            }
+                            if valid_chars && lower_ok && !seen.contains(id.clone()) {
+                                seen.insert(id.clone())
+                                let label: str = ""
+                                let pi: u64 = 1u64
+                                while pi < parts.len() {
+                                    if !label.is_empty() { label.push(" ") }
+                                    label.push(parts[pi].clone())
+                                    pi += 1u64
+                                }
+                                let name: str = if label.is_empty() { id.clone() } else { label }
+                                items.push("{\"id\":${std.json.encode<str>(id)},\"name\":${std.json.encode<str>(name)},\"isDefault\":false,\"defaultEffort\":\"\",\"efforts\":[],\"serviceTiers\":[]}")
+                            }
+                        }
+                    }
+                    if nl is .None { break }
+                    pos = next + 1u64
+                }
+            },
+            .None => {},
+        }
+        return json_value("[${std.text.join(items, ",")}]")
     }
     let program: str = cli_program(provider) ?? ""
     let models = run_cli(program, ["models", "--standalone"], "", 10_000)
