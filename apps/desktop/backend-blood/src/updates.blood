@@ -245,83 +245,174 @@ fn decode_minisign_line(text: str, line_index: u64) -> Option<Vec<u8>> {
     .Some(decoded)
 }
 
-pub fn verify_minisign(bytes: [u8], signature_b64: str, public_key_b64: str) -> bool {
+pub struct MinisignParsed {
+    pub public_key: [u8; 32]
+    pub signature: [u8; 64]
+    pub global_signature: [u8; 64]
+    pub trusted_body: str
+    pub prehashed: bool
+    pub legacy: bool
+}
+
+fn parse_minisign(signature_b64: str, public_key_b64: str) -> Option<MinisignParsed> {
     let key_text_opt: Option<str> = decode_key_or_signature(public_key_b64)
     let sig_text_opt: Option<str> = decode_key_or_signature(signature_b64)
     if key_text_opt is .None || sig_text_opt is .None {
-        return false
+        return .None
     }
     let key_text: str = key_text_opt ?? ""
     let sig_text: str = sig_text_opt ?? ""
     let key_lines: Vec<str> = key_text.lines()
     let sig_lines: Vec<str> = sig_text.lines()
     if key_lines.len() < 2 || sig_lines.len() < 4 {
-        return false
+        return .None
     }
     let trusted_line: str = sig_lines[2].clone()
     if !trusted_line.starts_with("trusted comment: ") {
-        return false
+        return .None
     }
     let trusted_body: str = trusted_line[17..].clone()
     let key_data_opt: Option<Vec<u8>> = decode_minisign_line(key_text, 1u64)
     let sig_data_opt: Option<Vec<u8>> = decode_minisign_line(sig_text, 1u64)
     let global_data_opt: Option<Vec<u8>> = decode_minisign_line(sig_text, 3u64)
     if key_data_opt is .None || sig_data_opt is .None || global_data_opt is .None {
-        return false
+        return .None
     }
     let kd: Vec<u8> = key_data_opt ?? []
     let sd: Vec<u8> = sig_data_opt ?? []
     let global_sig: Vec<u8> = global_data_opt ?? []
     if kd.len() != 42 || sd.len() != 74 || global_sig.len() != 64 {
-        return false
+        return .None
     }
-    let key_alg_ok: bool = (kd[0] == 0x45u8 && (kd[1] == 0x64u8 || kd[1] == 0x44u8))
-    if !key_alg_ok {
-        return false
+    if !(kd[0] == 0x45u8 && (kd[1] == 0x64u8 || kd[1] == 0x44u8)) {
+        return .None
     }
-    let id_match: bool = true
     for i in 0..8u64 {
         if kd[2u64 + i] != sd[2u64 + i] {
-            return false
+            return .None
         }
     }
     let public_key: [u8; 32] = [0u8; 32]
     for i in 0..32u64 {
         public_key[i] = kd[10u64 + i]
     }
+    let signature: [u8; 64] = [0u8; 64]
+    for i in 0..64u64 {
+        signature[i] = sd[10u64 + i]
+    }
+    let global_signature: [u8; 64] = [0u8; 64]
+    for i in 0..64u64 {
+        global_signature[i] = global_sig[i]
+    }
     let prehashed: bool = sd[0] == 0x45u8 && sd[1] == 0x44u8
     let legacy: bool = sd[0] == 0x45u8 && sd[1] == 0x64u8
     if !prehashed && !legacy {
+        return .None
+    }
+    .Some(MinisignParsed { public_key, signature, global_signature, trusted_body, prehashed, legacy })
+}
+
+fn verify_minisign_global(parsed: MinisignParsed) -> bool {
+    let global_message: Vec<u8> = Vec.new()
+    for i in 0..64u64 {
+        global_message.push(parsed.signature[i])
+    }
+    let body_bytes: Vec<u8> = std.bytes.of_str(parsed.trusted_body.clone())
+    for i in 0..body_bytes.len() {
+        global_message.push(body_bytes[i])
+    }
+    std.crypto.ed25519_verify_bytes(parsed.public_key, global_message.view_of(), parsed.global_signature) is .Valid
+}
+
+pub fn verify_minisign(bytes: [u8], signature_b64: str, public_key_b64: str) -> bool {
+    let parsed_opt: Option<MinisignParsed> = parse_minisign(signature_b64, public_key_b64)
+    if parsed_opt is .None {
         return false
     }
-    let sig_slice: [u8] = sd[10..74]
-    let message_ok: bool = if prehashed {
+    let parsed: MinisignParsed = parsed_opt ?? MinisignParsed { public_key: [0u8; 32], signature: [0u8; 64], global_signature: [0u8; 64], trusted_body: "", prehashed: false, legacy: false }
+    let message_ok: bool = if parsed.prehashed {
         let digest: [u8; 64] = std.crypto.blake2b_512(bytes)
-        std.crypto.ed25519_verify_bytes(public_key, digest, sig_slice) is .Valid
+        std.crypto.ed25519_verify_bytes(parsed.public_key, digest, parsed.signature) is .Valid
+    } else if parsed.legacy {
+        std.crypto.ed25519_verify_bytes(parsed.public_key, bytes, parsed.signature) is .Valid
     } else {
-        std.crypto.ed25519_verify_bytes(public_key, bytes, sig_slice) is .Valid
+        false
     }
     if !message_ok {
         return false
     }
-    let global_message: Vec<u8> = Vec.new()
-    for i in 10..74u64 {
-        global_message.push(sd[i])
+    verify_minisign_global(parsed)
+}
+
+/// Verifies a package on disk. Pre-hashed signatures (`ED`) stream 64 KiB chunks through an
+/// incremental BLAKE2b hasher so the package never needs to fit in memory; legacy signatures (`Ed`)
+/// verify the legacy message form only for small compatibility fixtures.
+pub fn verify_minisign_file(path: str, signature_b64: str, public_key_b64: str) -> bool needs { std.sys.Fs } {
+    let parsed_opt: Option<MinisignParsed> = parse_minisign(signature_b64, public_key_b64)
+    if parsed_opt is .None {
+        return false
     }
-    let body_bytes: Vec<u8> = std.bytes.of_str(trusted_body)
-    for i in 0..body_bytes.len() {
-        global_message.push(body_bytes[i])
+    let parsed: MinisignParsed = parsed_opt ?? MinisignParsed { public_key: [0u8; 32], signature: [0u8; 64], global_signature: [0u8; 64], trusted_body: "", prehashed: false, legacy: false }
+    let message_ok: bool = if parsed.prehashed {
+        let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path.clone())?) } catch { std.sys.IoError { .. } => .None }
+        if st_opt is .None {
+            return false
+        }
+        let st: std.sys.Stat = st_opt ?? std.sys.Stat { kind: .Other, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 }
+        if !(st.kind is .File) {
+            return false
+        }
+        let fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(path.clone(), std.sys.OpenHow.Read)?) } catch { std.sys.IoError { .. } => .None }
+        match fd_opt {
+            .None => false,
+            .Some(fd) => {
+                let hasher: std.crypto.Blake2b = std.crypto.Blake2b.new()
+                let offset: u64 = 0u64
+                let failed: bool = false
+                while offset < st.len && !failed {
+                    let remaining: u64 = st.len - offset
+                    let want: u64 = if remaining > 65_536u64 { 65_536u64 } else { remaining }
+                    let chunk_opt: Option<Vec<u8>> = try { .Some(std.sys.Fs.read_exact_at(fd, offset, want)?) } catch { std.sys.IoError { .. } => .None }
+                    match chunk_opt {
+                        .None => failed = true,
+                        .Some(chunk) => if chunk.len() == 0u64 {
+                            failed = true
+                        } else {
+                            hasher.update(chunk.view_of())
+                            offset += chunk.len()
+                        },
+                    }
+                }
+                let closed: bool = try { std.sys.Fs.close(fd)?; true } catch { std.sys.IoError { .. } => false }
+                if failed || !closed {
+                    false
+                } else {
+                    let digest: [u8; 64] = hasher.finish()
+                    std.crypto.ed25519_verify_bytes(parsed.public_key, digest, parsed.signature) is .Valid
+                }
+            },
+        }
+    } else if parsed.legacy {
+        let bytes: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .None }
+        match bytes {
+            .Some(data) => std.crypto.ed25519_verify_bytes(parsed.public_key, data.view_of(), parsed.signature) is .Valid,
+            .None => false,
+        }
+    } else {
+        false
     }
-    std.crypto.ed25519_verify_bytes(public_key, global_message.view_of(), global_sig.view_of()) is .Valid
+    if !message_ok {
+        return false
+    }
+    verify_minisign_global(parsed)
 }
 
 pub fn verify_release(path: str, signature_path: str) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
-    let bytes: Vec<u8> = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => fail uerr("Não foi possível ler o pacote de atualização.") }
     let sig: str = try { std.sys.Fs.read_text(signature_path)? } catch {
         std.sys.IoError { .. } => fail uerr("Não foi possível ler a assinatura da atualização."),
         std.Malformed { .. } => fail uerr("Não foi possível ler a assinatura da atualização."),
     }
-    if !verify_minisign(bytes, sig, config().pubkey) {
+    if !verify_minisign_file(path.clone(), sig, config().pubkey) {
         fail uerr("Invalid update signature")
     }
 }
@@ -459,11 +550,7 @@ pub fn download(mut app: omega_notes.app.runtime.AppContext, version: str) -> ()
                 }
                 fail uerr("Update download failed")
             }
-            let bytes: Vec<u8> = try { std.sys.Fs.read(path.clone())? } catch { std.sys.IoError { .. } => {
-                let _ = try { std.sys.Fs.remove(path.clone())?; true } catch { std.sys.IoError { .. } => false }
-                fail uerr("Update download failed")
-            } }
-            if !verify_minisign(bytes, selected.package.signature, config().pubkey) {
+            if !verify_minisign_file(path.clone(), selected.package.signature, config().pubkey) {
                 let _ = try { std.sys.Fs.remove(path.clone())?; true } catch { std.sys.IoError { .. } => false }
                 emit_update_event("{\"event\":\"Finished\"}")
                 fail uerr("Invalid update signature")
@@ -492,8 +579,7 @@ pub fn install(mut app: omega_notes.app.runtime.AppContext, version: str) -> Ins
         .Some(p) => p,
         .None => fail uerr("Update not downloaded"),
     }
-    let bytes: Vec<u8> = try { std.sys.Fs.read(path.clone())? } catch { std.sys.IoError { .. } => fail uerr("Não foi possível ler o pacote de atualização.") }
-    if !verify_minisign(bytes, selected.package.signature, config().pubkey) {
+    if !verify_minisign_file(path.clone(), selected.package.signature, config().pubkey) {
         fail uerr("Invalid update signature")
     }
     let manager: str = if selected.format == "deb" {

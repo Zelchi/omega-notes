@@ -81,6 +81,7 @@ jobs:
       - name: Blood check, unit tests and build
         working-directory: apps/desktop/backend-blood
         run: |
+          blood pkg fetch
           blood check
           blood test
           blood build -o ./omega-notes-backend

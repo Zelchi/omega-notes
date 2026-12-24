@@ -18,7 +18,15 @@ export function findBlood() {
     throw new Error('CLI blood não encontrado. Instale/coloque em ~/.blood/bin ou defina BLOOD=/caminho/blood.');
 }
 
+export function fetchBloodPackages() {
+    const blood = findBlood();
+    const result = spawnSync(blood, ['pkg', 'fetch'], { cwd: backendBlood, stdio: 'inherit' });
+    if (result.error) throw new Error(`Falha ao executar ${blood} pkg fetch: ${result.error.message}`);
+    if (result.status !== 0) process.exit(result.status ?? 1);
+}
+
 export function buildBlood() {
+    fetchBloodPackages();
     const blood = findBlood();
     const result = spawnSync(blood, ['build', '-o', backendBinary], { cwd: backendBlood, stdio: 'inherit' });
     if (result.error) throw new Error(`Falha ao executar ${blood}: ${result.error.message}`);

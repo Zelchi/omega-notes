@@ -499,7 +499,7 @@ pub fn serve_connection(
     try { std.sys.Net.shutdown_write(fd)? } catch { std.sys.IoError { .. } => () }
 }
 
-pub fn resolve_media_for_documents(documents: str, media_id: str, media_type: str, dev_mode: bool) -> Option<str> needs { std.sys.Fs } {
+pub fn resolve_media_for_documents(documents: str, media_id: str, media_type: str, dev_mode: bool) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
     let app = omega_notes.app.runtime.new_app_context_mode(documents.clone(), "", dev_mode)
     let directory: Option<str> = try { .Some(omega_notes.app.runtime.app_directory(app)?) } catch {
         omega_notes.app.runtime.RuntimeError { .. } => return .None,
@@ -580,7 +580,7 @@ pub fn media_worker(
     dev_mode: bool,
     radio_sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>>,
     stop: std.sync.Shared<std.sync.Mutex<u64>>,
-) -> () needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Stdio, http.Client, http.ClientFetchCtrl } {
+) -> () needs { std.sys.Net, std.sys.Fs, std.sys.Random, std.sys.Poll, std.sys.Clock, std.sys.Stdio, http.Client, http.ClientFetchCtrl } {
     let running: bool = true
     while running {
         let stop_now: u64 = std.sync.Shared.with_mutex(stop, { mut flag => flag.clone() })
@@ -642,7 +642,7 @@ pub fn serve_connection_media(
     documents: str,
     dev_mode: bool,
     radio_sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>>,
-) -> () needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl } {
+) -> () needs { std.sys.Net, std.sys.Fs, std.sys.Random, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl } {
     serve_connection(
         fd,
         token,

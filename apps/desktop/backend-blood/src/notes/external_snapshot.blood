@@ -14,35 +14,48 @@ pub struct ExternalFileStamp {
 
 pub struct ExternalPending {
     pub token: str
-    pub files: Map<str, ExternalFileStamp>
+    pub files: std.SecureMap<str, ExternalFileStamp>
     pub full_reconcile: bool
 }
 
 pub struct ExternalSnapshot {
     pub directory: str
-    pub files: Map<str, ExternalFileStamp>
+    pub files: std.SecureMap<str, ExternalFileStamp>
     pub pending: Option<ExternalPending>
     pub last_seen_ns: u64
     pub last_full_reconcile_ns: u64
 }
 
 pub struct ExternalObserverState {
-    pub snapshots: Map<str, ExternalSnapshot>
+    pub snapshots: std.SecureMap<str, ExternalSnapshot>
 }
 
-pub fn new_external_observer_state() -> ExternalObserverState {
-    ExternalObserverState { snapshots: Map.new<str, ExternalSnapshot>() }
+fn fallback_key() -> std.crypto.SipKey {
+    std.crypto.SipKey.from_bytes([0x4fu8, 0x6du8, 0x65u8, 0x67u8, 0x61u8, 0x4eu8, 0x6fu8, 0x74u8, 0x65u8, 0x73u8, 0x48u8, 0x61u8, 0x73u8, 0x68u8, 0x21u8, 0x37u8])
+}
+
+fn new_stamp_map() -> std.SecureMap<str, ExternalFileStamp> needs { std.sys.Random } {
+    std.SecureMap.new<str, ExternalFileStamp>() catch {
+        std.sys.IoError { .. } => std.SecureMap.with_key<str, ExternalFileStamp>(fallback_key()),
+    }
+}
+
+pub fn new_external_observer_state() -> ExternalObserverState needs { std.sys.Random } {
+    let snapshots: std.SecureMap<str, ExternalSnapshot> = std.SecureMap.new<str, ExternalSnapshot>() catch {
+        std.sys.IoError { .. } => std.SecureMap.with_key<str, ExternalSnapshot>(fallback_key()),
+    }
+    ExternalObserverState { snapshots }
 }
 
 fn xerr(message: str) -> NoteError {
     NoteError { message: message.clone() }
 }
 
-pub fn scan_external_snapshot(directory: str) -> Map<str, ExternalFileStamp> needs { std.sys.Fs } fails { NoteError } {
+pub fn scan_external_snapshot(directory: str) -> std.SecureMap<str, ExternalFileStamp> needs { std.sys.Fs, std.sys.Random } fails { NoteError } {
     let listing: std.os.DirListing = try { std.sys.Fs.list_lossless(directory)? } catch {
         std.sys.IoError { .. } => fail xerr("NOTE_READ_FAILED"),
     }
-    let files: Map<str, ExternalFileStamp> = Map.new<str, ExternalFileStamp>()
+    let files: std.SecureMap<str, ExternalFileStamp> = new_stamp_map()
     for _invalid in listing.invalid {
     }
     for entry in listing.entries {
@@ -57,12 +70,13 @@ pub fn scan_external_snapshot(directory: str) -> Map<str, ExternalFileStamp> nee
         let st: std.sys.Stat = st_opt ?? std.sys.Stat { kind: .File, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 }
         let ns: i64 = st.modified.ns
         let modified_nanos: u64 = if ns <= 0 { 0 } else { ns.to_u64() }
-        files.insert(entry.name.clone(), ExternalFileStamp {
+        let stamp: ExternalFileStamp = ExternalFileStamp {
             length: st.len,
             modified_nanos,
             identity: .Some("${st.dev}:${st.inode}"),
             regular: st.kind is .File,
-        })
+        }
+        let _ = files.ensure_str(entry.name.clone(), stamp)
     }
     files
 }
@@ -71,14 +85,14 @@ fn prune_expired(mut state: ExternalObserverState, now_ns: u64) {
     let ttl_ns: u64 = EXTERNAL_OBSERVER_TTL_SECONDS * 1_000_000_000
     let expired: Vec<str> = Vec.new()
     for id in state.snapshots.keys_view() {
-        if state.snapshots.lookup(id.clone()) is .Some(snapshot) {
+        if state.snapshots.get_cloned(id.clone()) is .Some(snapshot) {
             if now_ns >= snapshot.last_seen_ns && now_ns - snapshot.last_seen_ns >= ttl_ns {
                 expired.push(id.clone())
             }
         }
     }
     for id in expired {
-        let _ = state.snapshots.remove(id)
+        let _ = state.snapshots.remove(id.clone())
     }
 }
 
@@ -89,7 +103,7 @@ fn evict_oldest_if_full(mut state: ExternalObserverState, observer_id: str) {
     let oldest_id: Option<str> = .None
     let oldest_seen: u64 = u64.MAX
     for id in state.snapshots.keys_view() {
-        if state.snapshots.lookup(id.clone()) is .Some(snapshot) {
+        if state.snapshots.get_cloned(id.clone()) is .Some(snapshot) {
             if snapshot.last_seen_ns < oldest_seen {
                 oldest_seen = snapshot.last_seen_ns
                 oldest_id = .Some(id.clone())
@@ -97,7 +111,7 @@ fn evict_oldest_if_full(mut state: ExternalObserverState, observer_id: str) {
         }
     }
     if oldest_id is .Some(id) {
-        let _ = state.snapshots.remove(id)
+        let _ = state.snapshots.remove(id.clone())
     }
 }
 
@@ -105,47 +119,43 @@ pub fn store_external_snapshot(
     mut state: ExternalObserverState,
     observer_id: str,
     directory: str,
-    files: Map<str, ExternalFileStamp>,
+    files: std.SecureMap<str, ExternalFileStamp>,
 ) needs { std.sys.Clock } {
     let now_ns: u64 = std.sys.Clock.now()
     prune_expired(mut state, now_ns)
     evict_oldest_if_full(mut state, observer_id.clone())
-    state.snapshots.insert(observer_id.clone(), ExternalSnapshot {
+    let stored: ExternalSnapshot = ExternalSnapshot {
         directory: directory.clone(),
         files: files.clone(),
         pending: .None,
         last_seen_ns: now_ns,
         last_full_reconcile_ns: now_ns,
-    })
+    }
+    let state_key: str = observer_id.clone()
+    state.snapshots.insert(move state_key, stored)
 }
 
 pub fn external_snapshot_diff(
     mut state: ExternalObserverState,
     observer_id: str,
     directory: str,
-    current: Map<str, ExternalFileStamp>,
-) -> Option<(Vec<str>, Vec<str>, bool)> needs { std.sys.Clock } {
+    current: std.SecureMap<str, ExternalFileStamp>,
+) -> Option<(Vec<str>, Vec<str>, bool)> needs { std.sys.Clock, std.sys.Random } {
     let now_ns: u64 = std.sys.Clock.now()
     prune_expired(mut state, now_ns)
-    let previous_opt: Option<ExternalSnapshot> = state.snapshots.lookup(observer_id)
-    if previous_opt is .None {
-        return .None
-    }
-    let previous: ExternalSnapshot = previous_opt ?? ExternalSnapshot {
-        directory: "",
-        files: Map.new<str, ExternalFileStamp>(),
-        pending: .None,
-        last_seen_ns: 0,
-        last_full_reconcile_ns: 0,
+    let previous_opt: Option<ExternalSnapshot> = state.snapshots.get_cloned(observer_id.clone())
+    let previous: ExternalSnapshot = match previous_opt {
+        .Some(found) => found,
+        .None => return .None,
     }
     if previous.directory != directory {
         return .None
     }
     let changed: Vec<str> = Vec.new()
     for name in current.keys_view() {
-        let stamp_opt: Option<ExternalFileStamp> = current.lookup(name.clone())
+        let stamp_opt: Option<ExternalFileStamp> = current.get_cloned(name.clone())
         if stamp_opt is .Some(stamp) {
-            let prev_opt: Option<ExternalFileStamp> = previous.files.lookup(name.clone())
+            let prev_opt: Option<ExternalFileStamp> = previous.files.get_cloned(name.clone())
             let same: bool = match prev_opt {
                 .Some(prev) => prev == stamp,
                 .None => false,
@@ -168,17 +178,18 @@ pub fn external_snapshot_diff(
         0
     }
     let reconcile_due: bool = elapsed_ms >= reconcile_ms
-    // Update last_seen while preserving baseline/pending.
     let pending: Option<ExternalPending> = previous.pending.clone()
-    let files: Map<str, ExternalFileStamp> = previous.files.clone()
+    let files: std.SecureMap<str, ExternalFileStamp> = previous.files.clone()
     let last_full: u64 = previous.last_full_reconcile_ns
-    state.snapshots.insert(observer_id.clone(), ExternalSnapshot {
+    let updated: ExternalSnapshot = ExternalSnapshot {
         directory: previous.directory,
         files,
         pending,
         last_seen_ns: now_ns,
         last_full_reconcile_ns: last_full,
-    })
+    }
+    let state_key: str = observer_id.clone()
+    state.snapshots.insert(move state_key, updated)
     .Some((changed, removed, reconcile_due))
 }
 
@@ -186,39 +197,43 @@ pub fn stage_external_snapshot(
     mut state: ExternalObserverState,
     observer_id: str,
     directory: str,
-    files: Map<str, ExternalFileStamp>,
+    files: std.SecureMap<str, ExternalFileStamp>,
     full_reconcile: bool,
 ) -> str needs { std.sys.Clock, std.sys.Random } fails { NoteError } {
     let now_ns: u64 = std.sys.Clock.now()
     let token: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail xerr("NOTE_READ_FAILED") }
     prune_expired(mut state, now_ns)
     evict_oldest_if_full(mut state, observer_id.clone())
-    let existing_opt: Option<ExternalSnapshot> = state.snapshots.lookup(observer_id.clone())
+    let existing_opt: Option<ExternalSnapshot> = state.snapshots.get_cloned(observer_id.clone())
     let pending: ExternalPending = ExternalPending { token: token.clone(), files: files.clone(), full_reconcile }
     if existing_opt is .Some(existing) {
         let base_directory: str = existing.directory.clone()
-        let base_files: Map<str, ExternalFileStamp> = existing.files.clone()
+        let base_files: std.SecureMap<str, ExternalFileStamp> = existing.files.clone()
         let last_full: u64 = existing.last_full_reconcile_ns
         if base_directory != directory {
             base_directory = directory.clone()
-            base_files = Map.new<str, ExternalFileStamp>()
+            base_files = new_stamp_map()
             last_full = now_ns
         }
-        state.snapshots.insert(observer_id.clone(), ExternalSnapshot {
+        let updated: ExternalSnapshot = ExternalSnapshot {
             directory: base_directory.clone(),
             files: base_files,
             pending: .Some(pending),
             last_seen_ns: now_ns,
             last_full_reconcile_ns: last_full,
-        })
+        }
+        let state_key: str = observer_id.clone()
+    state.snapshots.insert(move state_key, updated)
     } else {
-        state.snapshots.insert(observer_id.clone(), ExternalSnapshot {
+        let updated: ExternalSnapshot = ExternalSnapshot {
             directory: directory.clone(),
-            files: Map.new<str, ExternalFileStamp>(),
+            files: new_stamp_map(),
             pending: .Some(pending),
             last_seen_ns: now_ns,
             last_full_reconcile_ns: now_ns,
-        })
+        }
+        let state_key: str = observer_id.clone()
+    state.snapshots.insert(move state_key, updated)
     }
     token
 }
@@ -227,20 +242,14 @@ pub fn acknowledge_external_snapshot(
     mut state: ExternalObserverState,
     observer_id: str,
     token: str,
-) needs { std.sys.Clock } {
+) needs { std.sys.Clock, std.sys.Random } {
     let now_ns: u64 = std.sys.Clock.now()
-    let snapshot_opt: Option<ExternalSnapshot> = state.snapshots.lookup(observer_id.clone())
-    if snapshot_opt is .None {
-        return
+    let snapshot_opt: Option<ExternalSnapshot> = state.snapshots.get_cloned(observer_id.clone())
+    let snapshot: ExternalSnapshot = match snapshot_opt {
+        .Some(found) => found,
+        .None => return,
     }
-    let snapshot: ExternalSnapshot = snapshot_opt ?? ExternalSnapshot {
-        directory: "",
-        files: Map.new<str, ExternalFileStamp>(),
-        pending: .None,
-        last_seen_ns: 0,
-        last_full_reconcile_ns: 0,
-    }
-    let files: Map<str, ExternalFileStamp> = snapshot.files.clone()
+    let files: std.SecureMap<str, ExternalFileStamp> = snapshot.files.clone()
     let last_full: u64 = snapshot.last_full_reconcile_ns
     let pending: Option<ExternalPending> = snapshot.pending.clone()
     if pending is .Some(p) {
@@ -252,13 +261,15 @@ pub fn acknowledge_external_snapshot(
             pending = .None
         }
     }
-    state.snapshots.insert(observer_id.clone(), ExternalSnapshot {
+    let updated: ExternalSnapshot = ExternalSnapshot {
         directory: snapshot.directory,
         files,
         pending,
         last_seen_ns: now_ns,
         last_full_reconcile_ns: last_full,
-    })
+    }
+    let state_key: str = observer_id.clone()
+    state.snapshots.insert(move state_key, updated)
 }
 
 pub fn external_id(file_name: str) -> Option<str> {

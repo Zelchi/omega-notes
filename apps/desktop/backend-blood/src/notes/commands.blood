@@ -23,13 +23,13 @@ fn valid_operation_id(operation_id: str) -> bool {
 fn prune_note_reads(mut app: omega_notes.app.runtime.AppContext, now_ns: u64) {
     let expired: Vec<str> = Vec.new()
     for id in app.note_reads.entries.keys_view() {
-        match app.note_reads.entries.lookup(id.clone()) {
+        match app.note_reads.entries.get_cloned(id.clone()) {
             .Some(state) => if !state.active && state.expires_at <= now_ns { expired.push(id.clone()) },
             .None => {},
         }
     }
     for id in expired {
-        let _ = app.note_reads.entries.remove(id)
+        let _ = app.note_reads.entries.remove(id.clone())
     }
 }
 
@@ -42,9 +42,10 @@ pub fn cancel_note_read(
     }
     let now_ns: u64 = std.sys.Clock.now()
     prune_note_reads(mut app.clone(), now_ns)
-    match app.note_reads.entries.lookup(operation_id.clone()) {
+    match app.note_reads.entries.get_cloned(operation_id.clone()) {
         .Some(state) => {
-            app.note_reads.entries.insert(operation_id.clone(), omega_notes.app.runtime.NoteReadState {
+            let read_key: str = operation_id.clone()
+            app.note_reads.entries.insert(move read_key, omega_notes.app.runtime.NoteReadState {
                 cancelled: true,
                 active: state.active,
                 expires_at: now_ns + NOTE_READ_TTL_NS,
@@ -54,7 +55,8 @@ pub fn cancel_note_read(
             if app.note_reads.entries.len() >= MAX_NOTE_READ_OPERATIONS {
                 fail cerr("NOTE_READ_FAILED")
             }
-            app.note_reads.entries.insert(operation_id.clone(), omega_notes.app.runtime.NoteReadState {
+            let read_key: str = operation_id.clone()
+            app.note_reads.entries.insert(move read_key, omega_notes.app.runtime.NoteReadState {
                 cancelled: true,
                 active: false,
                 expires_at: now_ns + NOTE_READ_TTL_NS,
@@ -74,20 +76,22 @@ pub fn begin_note_read(
             }
             let now_ns: u64 = std.sys.Clock.now()
             prune_note_reads(mut app.clone(), now_ns)
-            let state_opt: Option<omega_notes.app.runtime.NoteReadState> = app.note_reads.entries.lookup(id.clone())
+            let state_opt: Option<omega_notes.app.runtime.NoteReadState> = app.note_reads.entries.get_cloned(id.clone())
             match state_opt {
                 .Some(state) => {
                     if state.active {
                         fail cerr("NOTE_READ_FAILED")
                     }
-                    app.note_reads.entries.insert(id.clone(), omega_notes.app.runtime.NoteReadState {
+                    let read_key: str = id.clone()
+                    app.note_reads.entries.insert(move read_key, omega_notes.app.runtime.NoteReadState {
                         cancelled: state.cancelled,
                         active: true,
                         expires_at: now_ns + NOTE_READ_TTL_NS,
                     })
                 },
                 .None => {
-                    app.note_reads.entries.insert(id.clone(), omega_notes.app.runtime.NoteReadState {
+                    let read_key: str = id.clone()
+                    app.note_reads.entries.insert(move read_key, omega_notes.app.runtime.NoteReadState {
                         cancelled: false,
                         active: true,
                         expires_at: now_ns + NOTE_READ_TTL_NS,
@@ -104,7 +108,7 @@ pub fn note_read_cancelled(
     operation_id: Option<str>,
 ) -> bool {
     match operation_id {
-        .Some(id) => match app.note_reads.entries.lookup(id) {
+        .Some(id) => match app.note_reads.entries.get_cloned(id) {
             .Some(state) => state.cancelled,
             .None => false,
         },
@@ -117,7 +121,7 @@ pub fn finish_note_read(
     operation_id: Option<str>,
 ) {
     match operation_id {
-        .Some(id) => { let _ = app.note_reads.entries.remove(id) },
+        .Some(id) => { let _ = app.note_reads.entries.remove(id.clone()) },
         .None => {},
     }
 }
@@ -385,7 +389,7 @@ pub fn notes_changes(
     }
     require_vault_active(app.clone(), vault_id, "NOTE_LOAD_VAULT_CHANGED")?
     let (directory, backups) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
-    let current: Map<str, omega_notes.notes.ExternalFileStamp> = try {
+    let current: std.SecureMap<str, omega_notes.notes.ExternalFileStamp> = try {
         omega_notes.notes.scan_external_snapshot(directory.clone())?
     } catch { omega_notes.notes.NoteError { .. } => fail cerr("NOTE_READ_FAILED") }
     let diff: Option<(Vec<str>, Vec<str>, bool)> = omega_notes.notes.external_snapshot_diff(
@@ -514,7 +518,7 @@ pub fn acknowledge_note_changes(
     mut app: omega_notes.app.runtime.AppContext,
     observer_id: str,
     change_token: str,
-) -> () needs { std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+) -> () needs { std.sys.Clock, std.sys.Random } fails { omega_notes.app.runtime.RuntimeError } {
     if observer_id.is_empty() || observer_id.len() > 128 {
         fail cerr("NOTE_READ_FAILED")
     }

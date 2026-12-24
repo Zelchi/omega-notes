@@ -96,6 +96,7 @@ pub fn dispatch(
         std.sys.TlsRoots,
         http.Client,
         http.ClientFetchCtrl,
+        http.HostLookup,
     }
     fails { DispatchError }
 {
@@ -457,8 +458,18 @@ pub fn dispatch(
         return null_value()
     }
     if command == "fetch_url_title" {
-        let result: Option<str> = try { omega_notes.web.fetch_url_title(arg_str(args, "url")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        let url_arg: str = arg_str(args, "url")?
+        let fetched: Result<Option<str>, str> = try {
+            .Ok(provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: false }) } {
+                omega_notes.web.fetch_url_title(url_arg)?
+            })
+        } catch {
+            omega_notes.app.runtime.RuntimeError { message } => .Err(message),
+        }
+        match fetched {
+            .Ok(result) => return to_value(result)?,
+            .Err(message) => fail derr(message),
+        }
     }
     if command == "updater_ready" {
         return to_value(omega_notes.updates.ready(app.dev_mode))?

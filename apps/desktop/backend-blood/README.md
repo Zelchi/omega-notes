@@ -6,11 +6,16 @@ dispatch dos comandos.
 
 ```sh
 cd apps/desktop/backend-blood
+blood pkg fetch
 blood check
 blood test
 blood build -o ./omega-notes-backend
 ./omega-notes-backend --documents-dir DIR --cache-dir DIR
 ```
+
+`make dev` e os scripts Node executam `blood pkg fetch` automaticamente antes de
+compilar. Em um clone novo, `blood pkg fetch` baixa/verifica as dependências
+oficiais (`http`, `schedule`, `tls`, `tls.io`) para o cache do Blood.
 
 ## Rodar o app desktop com este backend (Linux/Electron dev)
 
@@ -101,7 +106,14 @@ um `list_vaults` concorrente. O servidor de mídia usa 4 workers concorrentes do
 `PoolTasks`, mantém as fontes de rádio remotas em memória
 (`Shared<Mutex<Map<str, str>>>`), usa um único `serve_connection` para mídia e
 rádio (sem `serve_connection_full`/`fetch_audio_bytes` bufferizados) e escuta
-múltiplas conexões simultâneas, validado por `scripts/media_concurrency_smoke.py`. `make dev`, `make dev:linux`, `make dev:blood`, `make test-backend`,
+múltiplas conexões simultâneas, validado por `scripts/media_concurrency_smoke.py`.
+As camadas HTTP são fail-closed por finalidade: `ClientFetch` global estrito
+(`allow_http: false`, `allow_private_ips: false`) para updater/música, override
+público sem IP privado apenas em `fetch_url_title` e OpenCode restrito ao socket
+loopback `127.0.0.1`; a verificação Minisign de pacotes grandes usa BLAKE2b
+incremental em chunks de 64 KiB (sem carregar o arquivo em RAM) e os mapas de
+chaves externas (observers de arquivos externos e operações de leitura) usam
+`std.SecureMap`. `make dev`, `make dev:linux`, `make dev:blood`, `make test-backend`,
 `make test-blood`, `make test-electron` e `make build-desktop` usam Blood por
 padrão. Também valida `save_study` (quiz,
 cloze, correction, progresso) e expõe o servidor MCP `--ai-mcp` (initialize/ping/

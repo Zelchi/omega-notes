@@ -255,7 +255,7 @@ priv fn long_stream_start(
     reset: bool,
     external: bool,
     operation_id: Option<str>,
-) -> (str, str) needs { std.sys.Fs, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+) -> (str, str) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
     std.sync.Shared.with_mutex(state, { mut app =>
         omega_notes.notes.commands.begin_note_read(mut app, operation_id.clone())?
         if omega_notes.notes.commands.note_read_cancelled(app.clone(), operation_id.clone()) {
@@ -283,7 +283,7 @@ priv fn long_stream_start(
         }
         let dirs: (str, str) = dirs_opt ?? ("".clone(), "".clone())
         if reset && external {
-            let snapshot_opt: Option<Map<str, omega_notes.notes.ExternalFileStamp>> = try { .Some(omega_notes.notes.scan_external_snapshot(dirs.0.clone())?) } catch {
+            let snapshot_opt: Option<std.SecureMap<str, omega_notes.notes.ExternalFileStamp>> = try { .Some(omega_notes.notes.scan_external_snapshot(dirs.0.clone())?) } catch {
                 omega_notes.notes.NoteError { .. } => .None,
             }
             if snapshot_opt is .Some(snapshot) {
@@ -332,6 +332,7 @@ priv fn handle_long_request(
     std.sys.TlsRoots,
     http.Client,
     http.ClientFetchCtrl,
+    http.HostLookup,
 } {
     let trimmed: str = line.trim()
     if trimmed.is_empty() {
@@ -551,6 +552,7 @@ priv fn long_worker(
     std.sys.TlsRoots,
     http.Client,
     http.ClientFetchCtrl,
+    http.HostLookup,
 } {
     let running: bool = true
     while running {
@@ -589,6 +591,7 @@ priv fn process_line(
     std.sys.TlsRoots,
     http.Client,
     http.ClientFetchCtrl,
+    http.HostLookup,
 } {
     let trimmed: str = line.trim()
     if trimmed.is_empty() {
@@ -766,6 +769,7 @@ priv fn run_protocol(
     std.sys.TlsRoots,
     http.Client,
     http.ClientFetchCtrl,
+    http.HostLookup,
 } fails { std.sys.IoError } {
     write_line("{\"ready\":true}\n")?
     let pending: std.bytes.Bytes = std.bytes.Bytes.new()
@@ -888,7 +892,7 @@ pub fn main() -> u8 needs {
     }
     let media_token: str = token_opt ?? ""
     provide { std.tasks.PoolTasks, std.sys.Host } {
-        provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: false }), http.DnsLookup } {
+        provide { http.ClientFetch(http.ClientFetchConfig { allow_http: false, allow_private_ips: false }), http.DnsLookup } {
                 let bound = omega_notes.media.stream.bind_loopback_listener()?
                 let (listener, media_port) = bound
                 app.media_stream = omega_notes.media.stream.new_media_stream(media_port, media_token.clone())
