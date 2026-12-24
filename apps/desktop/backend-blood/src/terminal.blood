@@ -265,3 +265,57 @@ pub fn terminal_close_study_request(mut app: omega_notes.app.runtime.AppContext,
         app.terminal.study_directory = .None
     }
 }
+
+/// Runs a program attached to a real pseudo-terminal and captures its output until exit/timeout.
+pub fn terminal_run_pty(
+    program: str,
+    args: [str],
+    input: str,
+    cwd: str,
+    cols: u16,
+    rows: u16,
+    timeout_ms: u64,
+) -> str needs { pty.PtySys, std.os.Libc, std.sys.Clock } fails { std.sys.IoError } {
+    let options: pty.SpawnOptions = pty.SpawnOptions.new(pty.WinSize.new(rows, cols))
+    options.cwd = cwd.clone()
+    let p: pty.Pty = pty.Pty.spawn(program, args, options)?
+    if !input.is_empty() {
+        let wrote: bool = try {
+            pty.Pty.write_all(mut p, std.bytes.of_str(input))?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+        if !wrote {
+            let _ = pty.Pty.kill_and_close(move p)
+            return ""
+        }
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let deadline: u64 = std.sys.Clock.now() + timeout_ms * 1_000_000
+    let done: bool = false
+    while !done {
+        let left: u64 = if std.sys.Clock.now() >= deadline { 0 } else { deadline - std.sys.Clock.now() }
+        if left == 0 {
+            break
+        }
+        let slice_ns: u64 = if left > 50_000_000 { 50_000_000 } else { left }
+        let got: u64 = try {
+            pty.Pty.read_within(mut p, mut out, std.time.Duration { ns: slice_ns.to_i64() })?
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .TimedOut { 0 } else { break }
+            },
+        }
+        if pty.Pty.is_eof(p) {
+            break
+        }
+        let _ = got
+        if pty.Pty.try_wait(mut p) is .Some(_) && pty.Pty.is_eof(p) {
+            break
+        }
+    }
+    let text: str = std.text.from_utf8_lossy(out.view_of())
+    let _ = pty.Pty.kill_and_close(move p)
+    text
+}

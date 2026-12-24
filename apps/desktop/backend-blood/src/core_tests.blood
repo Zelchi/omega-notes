@@ -19,7 +19,7 @@ test "kanban and pomodoro tasks validate storage" {
         let base: str = std.test.TempDir.path(tmp)
         let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
         omega_notes.app.setup.initialize_app(mut app)?
-        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app.clone(), "V")?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
         let vault_id: str = lib.vaults[0].id.clone()
         let id: str = std.Uuid.v7()?.text()
         let item: omega_notes.vaults.kanban.Item = omega_notes.vaults.kanban.Item {
@@ -27,13 +27,13 @@ test "kanban and pomodoro tasks validate storage" {
             title: "Tarefa",
             status: .Backlog,
         }
-        omega_notes.vaults.kanban.save_kanban(app.clone(), vault_id.clone(), [item], Map.new<str, u64>())?
-        let data = omega_notes.vaults.kanban.read_kanban(app.clone(), vault_id.clone())?
+        omega_notes.vaults.kanban.save_kanban(app, vault_id.clone(), [item], Map.new<str, u64>())?
+        let data = omega_notes.vaults.kanban.read_kanban(app, vault_id.clone())?
         assert data.items.len() == 1 && data.items[0].title == "Tarefa"
         let task_id: str = std.Uuid.v7()?.text()
         let task: omega_notes.vaults.pomodoro_tasks.Task = omega_notes.vaults.pomodoro_tasks.Task { id: task_id, title: "Ler", completed: false, position: 0 }
-        omega_notes.vaults.pomodoro_tasks.save_pomodoro_tasks(app.clone(), vault_id.clone(), [task])?
-        let tasks = omega_notes.vaults.pomodoro_tasks.read_pomodoro_tasks(app.clone(), vault_id)?
+        omega_notes.vaults.pomodoro_tasks.save_pomodoro_tasks(app, vault_id.clone(), [task])?
+        let tasks = omega_notes.vaults.pomodoro_tasks.read_pomodoro_tasks(app, vault_id)?
         assert tasks.len() == 1 && tasks[0].title == "Ler"
     }
 }
@@ -45,19 +45,19 @@ test "images and media import and resolve under the vault" {
         let base: str = std.test.TempDir.path(tmp)
         let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
         omega_notes.app.setup.initialize_app(mut app)?
-        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app.clone(), "V")?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
         let vault_id: str = lib.vaults[0].id.clone()
         let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
         let png: [u8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3]
-        let image_id: str = omega_notes.images.commands.import_clipboard_image(app.clone(), png)?
-        let again: str = omega_notes.images.commands.import_clipboard_image(app.clone(), png)?
+        let image_id: str = omega_notes.images.commands.import_clipboard_image(app, png)?
+        let again: str = omega_notes.images.commands.import_clipboard_image(app, png)?
         assert image_id == again
-        let resolved: str = omega_notes.images.commands.resolve_note_image_path(app.clone(), vault_id.clone(), image_id)?
+        let resolved: str = omega_notes.images.commands.resolve_note_image_path(app, vault_id.clone(), image_id)?
         assert resolved.ends_with("${image_id}.png")
         let source: str = std.path.join(base, "audio.mp3")
         try { std.sys.Fs.write(source.clone(), [1u8, 2u8, 3u8])? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
-        let preferred: str = omega_notes.media.commands.import_note_media(app.clone(), source, "audio")?
-        assert omega_notes.media.media_file_path(omega_notes.app.runtime.notes_dir(app.clone())?, preferred, "audio")?.ends_with(".mp3")
+        let preferred: str = omega_notes.media.commands.import_note_media(app, source, "audio")?
+        assert omega_notes.media.media_file_path(omega_notes.app.runtime.notes_dir(app)?, preferred, "audio")?.ends_with(".mp3")
     }
 }
 
@@ -68,22 +68,22 @@ test "pdf import progress and highlights" {
         let base: str = std.test.TempDir.path(tmp)
         let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
         omega_notes.app.setup.initialize_app(mut app)?
-        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app.clone(), "V")?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
         let vault_id: str = lib.vaults[0].id.clone()
         let source: str = std.path.join(base, "book.pdf")
         try { std.sys.Fs.write(source.clone(), std.bytes.of_str("%PDF-1.7\nminimal fixture"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
-        let doc: omega_notes.vaults.pdfs.PdfDocument = omega_notes.vaults.pdfs.import_pdf_document(app.clone(), vault_id.clone(), source, "  Meu livro  ")?
+        let doc: omega_notes.vaults.pdfs.PdfDocument = omega_notes.vaults.pdfs.import_pdf_document(app, vault_id.clone(), source, "  Meu livro  ")?
         assert doc.title == "Meu livro" && doc.size_bytes > 0
-        omega_notes.vaults.pdfs.save_pdf_progress(app.clone(), vault_id.clone(), doc.id.clone(), 2, 10)?
+        omega_notes.vaults.pdfs.save_pdf_progress(app, vault_id.clone(), doc.id.clone(), 2, 10)?
         let highlight: omega_notes.vaults.pdfs.PdfHighlight = omega_notes.vaults.pdfs.PdfHighlight {
             id: std.Uuid.v7()?.text(),
             page: 2,
             text: "trecho",
             rects: [omega_notes.vaults.pdfs.PdfHighlightRect { x: 0.1, y: 0.2, width: 0.3, height: 0.04 }],
         }
-        let saved = omega_notes.vaults.pdfs.add_pdf_highlight(app.clone(), vault_id.clone(), doc.id.clone(), highlight)?
+        let saved = omega_notes.vaults.pdfs.add_pdf_highlight(app, vault_id.clone(), doc.id.clone(), highlight)?
         assert saved.len() == 1
-        assert omega_notes.vaults.pdfs.read_pdf_documents(app.clone(), vault_id.clone())?[0].last_page == 2
+        assert omega_notes.vaults.pdfs.read_pdf_documents(app, vault_id.clone())?[0].last_page == 2
     }
 }
 
@@ -113,17 +113,17 @@ test "summary index cache persists and matches content stats" {
         let base: str = std.test.TempDir.path(tmp)
         let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
         omega_notes.app.setup.initialize_app(mut app)?
-        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app.clone(), "V")?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
         let vault_id: str = lib.vaults[0].id.clone()
         let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
-        let note: omega_notes.notes.StudyNote = omega_notes.notes.commands.create_note(app.clone(), "Nota", .None)?
-        let _ = omega_notes.notes.commands.list_notes(app.clone(), false)?
-        let (notes_dir, _) = omega_notes.app.runtime.notes_and_backups_dirs(app.clone())?
+        let note: omega_notes.notes.StudyNote = omega_notes.notes.commands.create_note(app, "Nota", .None)?
+        let _ = omega_notes.notes.commands.list_notes(app, false)?
+        let (notes_dir, _) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
         let index: Option<omega_notes.app.summary_index.SummaryIndex> = omega_notes.app.summary_index.read_summary_index(notes_dir.clone())
         assert index is .Some(found) && found.entries.len() == 1
         let stats = try { omega_notes.app.library.content_stats_from_index(notes_dir.clone())? } catch { omega_notes.notes.NoteError { .. } => fail omega_notes.app.runtime.error("stats") }
         assert stats.note_count == 1
-        let _ = omega_notes.notes.commands.delete_note(app.clone(), note.id.clone())?
+        let _ = omega_notes.notes.commands.delete_note(app, note.id.clone())?
         let after = omega_notes.app.summary_index.read_summary_index(notes_dir)
         assert after is .Some(found) && found.entries.len() == 0
     }
@@ -199,14 +199,14 @@ test "notes_changes reports incremental changes and full resync baseline" {
         let base: str = std.test.TempDir.path(tmp)
         let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
         omega_notes.app.setup.initialize_app(mut app)?
-        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app.clone(), "V")?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
         let vault_id: str = lib.vaults[0].id.clone()
         let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
         let observer: str = std.Uuid.v7()?.text()
         let first = omega_notes.notes.commands.notes_changes(mut app, vault_id.clone(), observer.clone())?
         assert first.full_resync && first.change_token is .Some(_)
         omega_notes.notes.commands.acknowledge_note_changes(mut app, observer.clone(), first.change_token ?? "")?
-        let note: omega_notes.notes.StudyNote = omega_notes.notes.commands.create_note(app.clone(), "Nota", .None)?
+        let note: omega_notes.notes.StudyNote = omega_notes.notes.commands.create_note(app, "Nota", .None)?
         let second = omega_notes.notes.commands.notes_changes(mut app, vault_id.clone(), observer.clone())?
         assert !second.full_resync && second.notes.len() == 1 && second.notes[0].id == note.id
         omega_notes.notes.commands.acknowledge_note_changes(mut app, observer.clone(), second.change_token ?? "")?
@@ -344,5 +344,20 @@ test "media stream remote radio validation and source registration" {
         assert omega_notes.media.stream.remote_url(mut stream, "https://127.0.0.1/live.mp3")? is .None
         let local = omega_notes.media.stream.media_stream_url(stream.clone(), "audio", "018f4f1a-7b2c-7abc-8def-0123456789ab", "mp3")
         assert local == "http://127.0.0.1:1234/media/tok/audio/018f4f1a-7b2c-7abc-8def-0123456789ab.mp3"
+    }
+}
+
+test "terminal runs a real pty via pkg/pty and captures output" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let output: str = omega_notes.terminal.terminal_run_pty(
+            "/bin/sh",
+            ["-c", "printf hello-pty"],
+            "",
+            "",
+            80u16,
+            24u16,
+            3000u64,
+        )?
+        assert output.contains("hello-pty")
     }
 }

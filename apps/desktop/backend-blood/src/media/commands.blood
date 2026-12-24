@@ -46,7 +46,7 @@ pub fn pdf_document_stream_url(
     vault_id: str,
     document_id: str,
 ) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
-    let path: str = omega_notes.vaults.pdfs.pdf_document_path(app.clone(), vault_id.clone(), document_id.clone())?
+    let path: str = omega_notes.vaults.pdfs.pdf_document_path(app, vault_id.clone(), document_id.clone())?
     let extension: str = match omega_notes.notes.note_file_extension(path) {
         .Some(ext) => ext,
         .None => fail omega_notes.app.runtime.error("Extensão de PDF inválida."),

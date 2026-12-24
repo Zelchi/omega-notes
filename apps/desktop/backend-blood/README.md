@@ -43,7 +43,7 @@ blood build -o ./omega-notes-backend
   portado com rollback/recover/commit.
 - Observer incremental de mudanças externas portado (snapshot por observer, TTL,
   diff pendente por token, acknowledge e `notes_changes` incremental).
-- Terminal ainda não abre PTY real (`pkg/pty`), apenas valida e mantém a sessão.
+- `pkg/pty` foi adicionado e integrado (`terminal_run_pty` abre PTY real, escreve/lê saída e encerra; coberto por teste). A sessão interativa de `terminal_open/write/resize/ack/close` ainda usa o estado stub porque o handle linear `pty.Pty` não pode ser armazenado em `AppContext` sem tornar o contexto linear; falta o worker/serviço de terminal que possui o PTY fora do `AppContext`.
 - `media/stream`: handler HTTP/1.1 local, ranges, CORS, listener TCP/accept loop,
   `serve_connection_full`, proxy ao vivo de rádio (`web.fetch_audio_bytes`) e
   validação de URL pública foram portados; falta apenas o start automático do
