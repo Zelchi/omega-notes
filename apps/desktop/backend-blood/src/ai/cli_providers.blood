@@ -106,9 +106,30 @@ pub fn ai_cli_status(app: omega_notes.app.runtime.AppContext, provider: str) -> 
     }
 }
 
+pub fn antigravity_env() -> Vec<str> needs { std.sys.Env } {
+    let values: Vec<str> = Vec.new()
+    for pair in std.sys.Env.vars() {
+        let key: str = pair.0
+        if key != "ANTIGRAVITY_GEMINI_DIR" && key != "AGY_CLI_DISABLE_AUTO_UPDATE" && key != "NO_COLOR" {
+            values.push("${key}=${pair.1}")
+        }
+    }
+    values.push("AGY_CLI_DISABLE_AUTO_UPDATE=true")
+    values.push("NO_COLOR=1")
+    values
+}
+
 pub fn ai_cli_models(
     app: omega_notes.app.runtime.AppContext,
     provider: str,
+) -> std.json.Value needs { std.sys.Env, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
+    ai_cli_models_env(app, provider, antigravity_env())?
+}
+
+pub fn ai_cli_models_env(
+    app: omega_notes.app.runtime.AppContext,
+    provider: str,
+    agy_env: Vec<str>,
 ) -> std.json.Value needs { std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
     if app.ai.cli_connections.lookup(provider.clone()) is .None {
         fail aerr("AI_DISCONNECTED")
@@ -120,7 +141,28 @@ pub fn ai_cli_models(
         return parsed ?? json_value("[]")
     }
     if provider == "antigravity" {
-        let models_out = run_cli("agy", ["models"], "", 10_000)
+        let model_args: Vec<str> = Vec.new()
+        model_args.push("models")
+        let model_cmd: std.sys.Command = std.sys.Command {
+            program: "agy",
+            args: model_args,
+            cwd: "",
+            env: .Some(agy_env.clone()),
+            stdout: .Capture,
+            stderr: .Capture,
+            timeout_ns: 10_000_000_000u64,
+        }
+        let model_output: Option<std.sys.BytesOutput> = try { .Some(std.sys.run_bytes(model_cmd, 4 * 1024 * 1024)?) } catch { std.sys.IoError { .. } => .None }
+        let models_out: Option<(bool, str)> = match model_output {
+            .Some(out) => {
+                let ok: bool = match out.status {
+                    .Code { code } => code == 0,
+                    _ => false,
+                }
+                .Some((ok, std.text.from_utf8_lossy(out.stdout)))
+            },
+            .None => .None,
+        }
         let items: Vec<str> = Vec.new()
         items.push("{\"id\":\"\",\"name\":\"Default\",\"isDefault\":true,\"defaultEffort\":\"\",\"efforts\":[],\"serviceTiers\":[]}")
         let seen: Set<str> = Set.new<str>()

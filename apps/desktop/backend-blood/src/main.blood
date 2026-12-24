@@ -130,6 +130,7 @@ pub struct LongTools {
     pub claude: Option<str>
     pub opencode: Option<str>
     pub agy: Option<str>
+    pub agy_env: Vec<str>
     pub claude_login: Option<str>
     pub opencode_login: Option<str>
     pub agy_login: Option<str>
@@ -522,7 +523,7 @@ priv fn handle_long_request(
     if request.command == "ai_cli_models" {
         let provider_res = arg_str_result(request.args.clone(), "providerId")
         let provider: str = match provider_res { .Ok(value) => value, .Err(message) => { write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return } }
-        let outcome: Result<std.json.Value, str> = try { .Ok(omega_notes.ai.ai_cli_models(snapshot, provider)?) } catch {
+        let outcome: Result<std.json.Value, str> = try { .Ok(omega_notes.ai.ai_cli_models_env(snapshot, provider, tools.agy_env.clone())?) } catch {
             omega_notes.app.runtime.RuntimeError { message } => .Err(message),
         }
         match outcome {
@@ -925,11 +926,15 @@ pub fn main() -> u8 needs {
                 let long_requests: std.sync.Sink<str> = long_req_ch.sink()
                 let claude_program: Option<str> = std.sys.which("claude", .BinaryOnly)
                 let agy_program: Option<str> = std.sys.which("agy", .BinaryOnly)
+                let agy_env: Vec<str> = omega_notes.ai.antigravity_env()
                 let agy_profile: Option<str> = match std.sys.Env.var("ANTIGRAVITY_GEMINI_DIR") {
                     .Some(v) => if v.is_empty() { .None } else { .Some(v) },
                     .None => match std.sys.Env.var("HOME") {
                         .Some(h) => .Some(std.path.join(h, ".gemini")),
-                        .None => .None,
+                        .None => match std.sys.Env.var("USERPROFILE") {
+                            .Some(h) => .Some(std.path.join(h, ".gemini")),
+                            .None => .None,
+                        },
                     },
                 }
                 let opencode_program: Option<str> = std.sys.which("opencode", .BinaryOnly)
@@ -937,6 +942,7 @@ pub fn main() -> u8 needs {
                     claude: claude_program.clone(),
                     opencode: opencode_program.clone(),
                     agy: agy_program.clone(),
+                    agy_env: agy_env.clone(),
                     claude_login: std.sys.which("claude", .AllowScripts),
                     opencode_login: std.sys.which("opencode", .AllowScripts),
                     agy_login: std.sys.which("agy", .AllowScripts),
@@ -972,7 +978,7 @@ pub fn main() -> u8 needs {
                         omega_notes.ai_session.codex_worker(documents_dir.clone(), cache_dir.clone(), worker_dev, codex_program.clone(), ai_req_ch, ai_resp_sink, codex_link_ch, stop)
                     }
                     let cli_worker = fork {
-                        omega_notes.cli_session.cli_worker(documents_dir.clone(), cache_dir.clone(), worker_dev, agy_profile.clone(), claude_program.clone(), agy_program.clone(), opencode_program.clone(), self_exe.clone(), cli_req_ch, cli_resp_sink, cli_link_ch, stop)
+                        omega_notes.cli_session.cli_worker(documents_dir.clone(), cache_dir.clone(), worker_dev, agy_profile.clone(), agy_env.clone(), claude_program.clone(), agy_program.clone(), opencode_program.clone(), self_exe.clone(), cli_req_ch, cli_resp_sink, cli_link_ch, stop)
                     }
                     let long_worker_task = fork {
                         long_worker(state, long_req_ch, long_tools.clone())

@@ -336,6 +336,47 @@ test "cli versions and antigravity errors map like the Rust provider" {
     assert omega_notes.cli_session.antigravity_error_code("something else") == "AI_ANTIGRAVITY_REQUEST_FAILED"
 }
 
+test "cli workspace resolution and antigravity cleanup stay isolated" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-cli-ws")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "CLI")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+        let app_dir: str = omega_notes.app.runtime.app_directory(app)?
+        let claude_path: str = match omega_notes.cli_session.resolve_cli_workspace(app_dir.clone(), vault_id.clone(), "claude", "chat", "") {
+            .Some(path) => path,
+            .None => fail omega_notes.app.runtime.error("claude workspace"),
+        }
+        assert claude_path.ends_with("/ia/claude-workspace") && omega_notes.storage.is_safe_directory(claude_path)
+        let agy_path: str = match omega_notes.cli_session.resolve_cli_workspace(app_dir.clone(), vault_id.clone(), "antigravity", "chat", "") {
+            .Some(path) => path,
+            .None => fail omega_notes.app.runtime.error("antigravity workspace"),
+        }
+        assert agy_path.ends_with("/.key/antigravity/${vault_id}") && omega_notes.storage.is_safe_directory(agy_path)
+        let request_id: str = std.Uuid.v7()?.text()
+        let study_path: str = match omega_notes.cli_session.resolve_cli_workspace(app_dir.clone(), vault_id.clone(), "claude", "study", request_id.clone()) {
+            .Some(path) => path,
+            .None => fail omega_notes.app.runtime.error("study workspace"),
+        }
+        assert study_path.ends_with("/study-sessions/${request_id}") && omega_notes.storage.is_safe_directory(study_path)
+        assert omega_notes.cli_session.resolve_cli_workspace(app_dir.clone(), vault_id.clone(), "claude", "study", "not-a-uuid") is .None
+        let open_path: str = match omega_notes.cli_session.resolve_cli_workspace(app_dir, vault_id, "opencode", "chat", "") {
+            .Some(path) => path,
+            .None => fail omega_notes.app.runtime.error("opencode workspace"),
+        }
+        assert open_path.ends_with("/ia/opencode-workspace")
+        let marker: str = std.path.join(agy_path.clone(), "marker.txt")
+        try { std.sys.Fs.write(marker.clone(), std.bytes.of_str("x"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        assert omega_notes.cli_session.clean_antigravity_root(agy_path.clone())
+        assert !omega_notes.storage.file_exists(marker)
+        assert omega_notes.storage.is_safe_directory(agy_path)
+    }
+}
+
 test "media stream path parsing, ranges and content types match Rust parity cases" {
     let TOKEN: str = "stream-token"
     let MEDIA: str = "018f4f1a-7b2c-7abc-8def-0123456789ab"

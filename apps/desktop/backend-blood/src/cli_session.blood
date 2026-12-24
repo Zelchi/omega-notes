@@ -97,17 +97,117 @@ priv fn agy_allowed(purpose: str, name: str) -> bool {
     }
 }
 
-priv fn read_limited_file(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+priv fn read_limited_file(path: str) -> (bool, Option<Vec<u8>>) needs { std.sys.Fs } {
+    if !omega_notes.storage.file_exists(path.clone()) {
+        return (true, .None)
+    }
     if !omega_notes.storage.is_safe_regular_file(path.clone()) {
-        return .None
+        return (false, .None)
     }
     let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path.clone())?) } catch { std.sys.IoError { .. } => .None }
     match st_opt {
-        .Some(st) => if st.len > 1_048_576u64 { .None } else {
-            try { .Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .None }
+        .Some(st) => if st.len > 1_048_576u64 { (false, .None) } else {
+            try { (true, .Some(std.sys.Fs.read(path)?)) } catch { std.sys.IoError { .. } => (false, .None) }
         },
-        .None => .None,
+        .None => (false, .None),
     }
+}
+
+priv fn ensure_real_directory(path: str) -> bool needs { std.sys.Fs } {
+    let status: Option<bool> = try {
+        let st: std.sys.Stat = std.sys.Fs.lstat(path.clone())?
+        .Some(st.kind is .Dir)
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { .None } else { .Some(false) },
+    }
+    match status {
+        .Some(ok) => ok,
+        .None => try {
+            std.sys.Fs.create_dir(path.clone())?
+            true
+        } catch {
+            std.sys.IoError { kind, .. } => kind is .Exists && omega_notes.storage.is_safe_directory(path.clone()),
+        },
+    }
+}
+
+pub fn clean_antigravity_root(root: str) -> bool needs { std.sys.Fs } {
+    if !omega_notes.storage.is_safe_directory(root.clone()) {
+        return false
+    }
+    let listed: Option<Vec<std.sys.DirEntry>> = try { .Some(std.sys.Fs.list(root.clone())?) } catch { std.sys.IoError { .. } => .None }
+    let entries: Vec<std.sys.DirEntry> = match listed {
+        .Some(value) => value,
+        .None => return false,
+    }
+    for entry in entries {
+        let target: str = std.path.join(root.clone(), entry.name.clone())
+        let is_dir: bool = try {
+            let st: std.sys.Stat = std.sys.Fs.lstat(target.clone())?
+            st.kind is .Dir
+        } catch { std.sys.IoError { .. } => return false }
+        let removed: bool = try {
+            if is_dir { std.sys.Fs.remove_tree(target.clone())? } else { std.sys.Fs.remove(target.clone())? }
+            true
+        } catch { std.sys.IoError { .. } => false }
+        if !removed {
+            return false
+        }
+    }
+    true
+}
+
+pub fn resolve_cli_workspace(
+    app_dir: str,
+    vault_id: str,
+    provider: str,
+    purpose: str,
+    request_id: str,
+) -> Option<str> needs { std.sys.Fs } {
+    if !omega_notes.ai.canonical_uuid(vault_id.clone()) {
+        return .None
+    }
+    let is_study: bool = purpose != "chat" && !purpose.is_empty()
+    if is_study && !omega_notes.ai.canonical_uuid(request_id.clone()) {
+        return .None
+    }
+    let notes_opt: Option<str> = omega_notes.ai.resolve_vault_directory_in(app_dir.clone(), vault_id.clone())
+    let notes_dir: str = match notes_opt {
+        .Some(value) => value,
+        .None => return .None,
+    }
+    let vault_root: str = try { std.path.parent(notes_dir)? } catch { NotFound { .. } => return .None }
+    let root: str = if provider == "antigravity" {
+        let key_ok: bool = try {
+            omega_notes.storage.ensure_key_directory(app_dir.clone())?
+            true
+        } catch { omega_notes.storage.StorageError { .. } => false }
+        if !key_ok { return .None }
+        let base: str = std.path.join(app_dir.clone(), ".key")
+        let family: str = std.path.join(base, "antigravity")
+        if !ensure_real_directory(family.clone()) { return .None }
+        let per_vault: str = std.path.join(family, vault_id.clone())
+        if !ensure_real_directory(per_vault.clone()) { return .None }
+        per_vault
+    } else {
+        if !omega_notes.storage.is_safe_directory(app_dir.clone()) {
+            return .None
+        }
+        let ia: str = std.path.join(vault_root.clone(), "ia")
+        if !ensure_real_directory(ia.clone()) { return .None }
+        let folder_name: str = if provider == "claude" { "claude-workspace" } else { "opencode-workspace" }
+        let workspace: str = std.path.join(ia, folder_name)
+        if !ensure_real_directory(workspace.clone()) { return .None }
+        workspace
+    }
+    if !is_study {
+        return .Some(root)
+    }
+    let studies: str = std.path.join(root.clone(), "study-sessions")
+    if !ensure_real_directory(studies.clone()) { return .None }
+    let session: str = std.path.join(studies, request_id.clone())
+    if !ensure_real_directory(session.clone()) { return .None }
+    .Some(session)
 }
 
 priv fn configure_antigravity(
@@ -124,15 +224,28 @@ priv fn configure_antigravity(
     let state: str = std.path.join(root.clone(), "state")
     let config: str = std.path.join(state.clone(), "config")
     let cli: str = std.path.join(state.clone(), "antigravity-cli")
-    let dirs_ok: bool = try {
-        std.sys.Fs.make_dir_all(config.clone())?
-        std.sys.Fs.make_dir_all(cli.clone())?
-        true
-    } catch { std.sys.IoError { .. } => false }
-    if !dirs_ok { return false }
+    if !ensure_real_directory(state.clone()) || !ensure_real_directory(config.clone()) || !ensure_real_directory(cli.clone()) {
+        let _ = clean_antigravity_root(root.clone())
+        return false
+    }
     let hooks: str = std.path.join(config.clone(), "hooks.json")
-    if omega_notes.storage.is_safe_regular_file(hooks.clone()) {
-        let _ = try { std.sys.Fs.remove(hooks)?; true } catch { std.sys.IoError { .. } => false }
+    let hooks_state: Option<bool> = try {
+        let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(hooks.clone())?) } catch {
+            std.sys.IoError { kind, .. } => if kind is .NotFound { .None } else { return false }
+        }
+        match st_opt {
+            .Some(st) => if st.kind is .File {
+                let _ = std.sys.Fs.remove(hooks.clone())?
+                .Some(true)
+            } else {
+                .Some(false)
+            },
+            .None => .Some(true),
+        }
+    } catch { std.sys.IoError { .. } => .Some(false) }
+    if match hooks_state { .Some(true) => false, _ => true } {
+        let _ = clean_antigravity_root(root.clone())
+        return false
     }
     let allow: Vec<str> = Vec.new()
     let disabled: Vec<str> = Vec.new()
@@ -146,50 +259,75 @@ priv fn configure_antigravity(
     let allow_json: str = "[${std.text.join(allow, ",")}]"
     let disabled_json: str = "[${std.text.join(disabled, ",")}]"
     let extra_fields: str = ""
+    let profile_ok: bool = true
     match profile_base {
         .Some(base) => {
             let original_path: str = std.path.join(base, "antigravity-cli/settings.json")
-            match read_limited_file(original_path) {
-                .Some(bytes) => {
-                    let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(std.text.from_utf8(bytes)?)?) } catch { _ => .None }
-                    match parsed {
-                        .Some(original) => {
-                            for key in ["modelProvider", "model", "effort"] {
-                                match omega_notes.ai.field_value(original.clone(), key).as_str() {
-                                    .Some(text) => if !text.trim().is_empty() {
-                                        extra_fields = "${extra_fields},\"${key}\":${std.json.encode<str>(text)}"
-                                    },
+            let settings_read = read_limited_file(original_path)
+            if !settings_read.0 {
+                profile_ok = false
+            } else {
+                match settings_read.1 {
+                    .Some(bytes) => {
+                        let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(std.text.from_utf8(bytes)?)?) } catch { _ => .None }
+                        match parsed {
+                            .Some(original) => {
+                                for key in ["modelProvider", "model", "effort"] {
+                                    match omega_notes.ai.field_value(original.clone(), key).as_str() {
+                                        .Some(text) => if !text.trim().is_empty() {
+                                            extra_fields = "${extra_fields},\"${key}\":${std.json.encode<str>(text)}"
+                                        },
+                                        .None => {},
+                                    }
+                                }
+                                match omega_notes.ai.field_value(original, "useAiCredits").as_bool() {
+                                    .Some(flag) => extra_fields = "${extra_fields},\"useAiCredits\":${flag}",
                                     .None => {},
                                 }
-                            }
-                            match omega_notes.ai.field_value(original, "useAiCredits").as_bool() {
-                                .Some(flag) => extra_fields = "${extra_fields},\"useAiCredits\":${flag}",
-                                .None => {},
-                            }
-                        },
-                        .None => {},
-                    }
-                },
-                .None => {},
+                            },
+                            .None => profile_ok = false,
+                        }
+                    },
+                    .None => {},
+                }
             }
             let token_path: str = std.path.join(base, "antigravity-cli/antigravity-oauth-token")
-            match read_limited_file(token_path) {
-                .Some(bytes) => {
-                    let dest: str = std.path.join(cli.clone(), "antigravity-oauth-token")
-                    let _ = omega_notes.storage.atomic_write(dest.clone(), bytes) catch { omega_notes.storage.StorageError { .. } => () }
-                    let token_fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(dest.clone(), std.sys.OpenHow.WriteOnly)?) } catch { std.sys.IoError { .. } => .None }
-                    match token_fd_opt {
-                        .Some(token_fd) => {
-                            let _ = try { std.sys.set_file_mode(token_fd, 0o600u32)?; true } catch { std.sys.IoError { .. } => false }
-                            let _ = try { std.sys.Fs.close(token_fd)?; true } catch { std.sys.IoError { .. } => false }
-                        },
-                        .None => {},
-                    }
-                },
-                .None => {},
+            let token_read = read_limited_file(token_path)
+            if !token_read.0 {
+                profile_ok = false
+            } else {
+                match token_read.1 {
+                    .Some(bytes) => {
+                        let dest: str = std.path.join(cli.clone(), "antigravity-oauth-token")
+                        let token_written: bool = try {
+                            omega_notes.storage.atomic_write(dest.clone(), bytes)?
+                            true
+                        } catch { omega_notes.storage.StorageError { .. } => false }
+                        if !token_written {
+                            profile_ok = false
+                        } else {
+                            let token_fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(dest.clone(), std.sys.OpenHow.WriteOnly)?) } catch { std.sys.IoError { .. } => .None }
+                            match token_fd_opt {
+                                .Some(token_fd) => {
+                                    let mode_ok: bool = try { std.sys.set_file_mode(token_fd, 0o600u32)?; true } catch { std.sys.IoError { .. } => false }
+                                    let _ = try { std.sys.Fs.close(token_fd)?; true } catch { std.sys.IoError { .. } => false }
+                                    if !mode_ok {
+                                        profile_ok = false
+                                    }
+                                },
+                                .None => profile_ok = false,
+                            }
+                        }
+                    },
+                    .None => {},
+                }
             }
         },
         .None => {},
+    }
+    if !profile_ok {
+        let _ = clean_antigravity_root(root.clone())
+        return false
     }
     let settings: str = "{\"enableTelemetry\":false,\"allowNonWorkspaceAccess\":false,\"permissions\":{\"deny\":[\"read_file(*)\",\"write_file(*)\",\"command(*)\",\"unsandboxed(*)\",\"read_url(*)\",\"execute_url(*)\"],\"allow\":${allow_json}}${extra_fields}}"
     let settings_path: str = std.path.join(cli.clone(), "settings.json")
@@ -199,12 +337,16 @@ priv fn configure_antigravity(
     let mcp_path: str = std.path.join(config.clone(), "mcp_config.json")
     let wrote_mcp: bool = try { omega_notes.storage.atomic_write(mcp_path, std.bytes.of_str(mcp))?; true } catch { omega_notes.storage.StorageError { .. } => false }
     let agents: str = std.path.join(config.clone(), "agents")
-    let agents_ok: bool = try { std.sys.Fs.make_dir_all(agents.clone())?; true } catch { std.sys.IoError { .. } => false }
+    let agents_ok: bool = ensure_real_directory(agents.clone())
     let agent: str = "---\nname: omega\ndescription: Omega Notes vault assistant\nmainAgent: true\nsubagent: false\ninheritCustomizations: true\ntools: []\nskills: []\nplugins: []\n---\n\n${omega_notes.ai.CODEX_DEVELOPER_INSTRUCTIONS}"
     let agent_path: str = std.path.join(agents.clone(), "omega.md")
     let wrote_agent: bool = try { omega_notes.storage.atomic_write(agent_path, std.bytes.of_str(agent))?; true } catch { omega_notes.storage.StorageError { .. } => false }
     let _ = model_opt
-    wrote_settings && wrote_mcp && agents_ok && wrote_agent
+    let ok: bool = wrote_settings && wrote_mcp && agents_ok && wrote_agent
+    if !ok {
+        let _ = clean_antigravity_root(root.clone())
+    }
+    ok
 }
 
 pub fn antigravity_error_code(message: str) -> str {
@@ -610,6 +752,7 @@ pub fn cli_worker(
     cache: str,
     dev_mode: bool,
     agy_profile: Option<str>,
+    agy_env: Vec<str>,
     claude_program: Option<str>,
     agy_program: Option<str>,
     opencode_program: Option<str>,
@@ -660,12 +803,11 @@ pub fn cli_worker(
                                         queue_push(responses, error_line(request.id, "AI_INVALID_MESSAGE"))
                                     } else {
                                         let app_dir: str = try { omega_notes.app.runtime.app_directory(app.clone())? } catch { omega_notes.app.runtime.RuntimeError { .. } => "" }
-                                        let notes_opt: Option<str> = omega_notes.ai.resolve_vault_directory_in(app_dir.clone(), vault_id.clone())
-                                        if notes_opt is .None {
+                                        let workspace_opt: Option<str> = resolve_cli_workspace(app_dir.clone(), vault_id.clone(), provider_id.clone(), purpose.clone(), request_id.clone())
+                                        if workspace_opt is .None {
                                             queue_push(responses, error_line(request.id, "AI_INVALID_VAULT"))
                                         } else {
-                                            let notes_dir: str = notes_opt ?? ""
-                                            let root: str = try { std.path.parent(notes_dir)? } catch { NotFound { .. } => "" }
+                                            let root: str = workspace_opt ?? ""
                                             let first_prompt: str = prompt_with_history(app.clone(), vault_id.clone(), provider_id.clone(), request_id.clone(), purpose.clone(), text.trim().clone())
                                             if provider_id == "opencode" {
                                                 if !opencode_model_valid(model_opt.clone()) {
@@ -673,7 +815,7 @@ pub fn cli_worker(
                                                 } else if text.trim().is_empty() || text.len() > 32_000u64 || !omega_notes.ai.canonical_uuid(request_id.clone()) {
                                                     queue_push(responses, error_line(request.id, "AI_INVALID_MESSAGE"))
                                                 } else {
-                                                    let workspace: str = std.path.join(cache.clone(), "opencode-${vault_id}")
+                                                    let workspace: str = root.clone()
                                                     listener = spawn_opencode_session(move listener, program_opt ?? "", self_exe.clone(), app_dir.clone(), vault_id.clone(), connection_id.clone(), workspace, model_opt.clone(), purpose.clone(), request.id, request_id.clone(), first_prompt.clone(), app.clone(), requests, responses, link_answers, bridge_port, bridge_token.clone(), stop)
                                                 }
                                             } else {
@@ -706,8 +848,10 @@ pub fn cli_worker(
                                                 match model_opt.clone() { .Some(m) => { args.push("--model"); args.push(m) }, .None => {} }
                                                 match effort_opt.clone() { .Some(e) => { args.push("--effort"); args.push(e) }, .None => {} }
                                             } else {
+                                                let _ = clean_antigravity_root(root.clone())
                                                 let configured: bool = configure_antigravity(root.clone(), self_exe.clone(), app_dir.clone(), vault_id.clone(), bridge_port, bridge_token.clone(), purpose.clone(), model_opt.clone(), agy_profile.clone())
                                                 setup_ok = configured
+                                                command.env = .Some(agy_env.clone())
                                                 args.push("--input-format")
                                                 args.push("stream-json")
                                                 args.push("--output-format")
@@ -721,7 +865,7 @@ pub fn cli_worker(
                                                 args.push(std.path.join(root.clone(), "state"))
                                                 args.push("--log-file")
                                                 args.push(std.path.join(root.clone(), "cli.log"))
-                                                match model_opt.clone() { .Some(m) => { args.push("--model"); args.push(m) }, .None => {} }
+                                                match model_opt.clone() { .Some(m) => if !m.is_empty() { args.push("--model"); args.push(m) }, .None => {} }
                                             }
                                             if !setup_ok {
                                                 queue_push(responses, error_line(request.id, "AI_STORAGE_FAILED"))

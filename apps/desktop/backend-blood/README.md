@@ -87,7 +87,12 @@ chats AI (`save/read/clear_ai_chat`), `ai_installed_providers`, administração 
 vaults (`create/rename/reorder/delete`), `fetch_url_title` em caminhos inválidos,
 `updater_ready/check/download/install` em estados determinísticos e
 `start/pause_pomodoro_timer` com normalização de `remainingSeconds`. O
-O provedor Antigravity lista modelos via `agy models` no mesmo formato do Rust.
+O provedor Antigravity lista modelos via `agy models` no mesmo formato do Rust,
+isola o workspace em `.key/antigravity/<vaultId>` com `study-sessions/<requestId>`
+em modo estudo, limpa o diretório em falha de configuração/`clear_ai_chats`, copia
+`settings.json`/token OAuth do perfil com modo `0600`, remove `hooks.json` e executa
+o CLI com `AGY_CLI_DISABLE_AUTO_UPDATE=true`, `NO_COLOR=1` e sem
+`ANTIGRAVITY_GEMINI_DIR`.
 O host Tauri/Windows tem sidecar Blood opt-in (`OMEGA_BACKEND=blood`,
 `yarn dev:desktop:tauri:blood` / `build:desktop:tauri:blood`) com processo
 JSON-lines, eventos e empacotamento em `bin/omega-notes-backend.exe`; o padrão
@@ -192,7 +197,8 @@ sugestões de micro-otimização (`needless_clone` etc.) e não bloqueiam o lint
   diff pendente por token, acknowledge e `notes_changes` incremental).
 - `scripts/radio_registry_smoke.py`: registra 80 estações em memória (sem
   `.media-remote.json`), valida rejeição HTTPS e faz milhares de streams com
-  Range em ~2s.
+  Range em soak padrão de 15s (`OMEGA_RADIO_SOAK_SECONDS` ajusta 6–60s),
+  verificando também crescimento de RSS do processo.
 - `fetch_url_title` segue redirects manualmente (máx. 5), revalidando cada
   destino com `safe_redirect_target`/`is_safe_target_url` (bloqueia localhost,
   IPs privados, credenciais e esquemas não HTTP/HTTPS); coberto por testes em

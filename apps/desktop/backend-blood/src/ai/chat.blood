@@ -81,20 +81,61 @@ pub fn save_ai_chat(app: omega_notes.app.runtime.AppContext, vault_id: str, prov
 
 pub fn clear_ai_chats(mut app: omega_notes.app.runtime.AppContext) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     app.ai.connected = false
+    app.ai.codex_connection_id = .None
+    app.ai.cli_connections = Map.new<str, str>()
     let directory: str = omega_notes.app.runtime.app_directory(app)?
+    let mut_failed: bool = false
+    let private: str = std.path.join(std.path.join(directory.clone(), ".key"), "antigravity")
+    let private_state: Option<bool> = try {
+        let st: std.sys.Stat = std.sys.Fs.lstat(private.clone())?
+        .Some(st.kind is .Dir)
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { .None } else { .Some(false) },
+    }
+    match private_state {
+        .Some(true) => {
+            let removed: bool = try { std.sys.Fs.remove_tree(private.clone())?; true } catch { std.sys.IoError { .. } => false }
+            if !removed {
+                mut_failed = true
+            }
+        },
+        .Some(false) => mut_failed = true,
+        .None => {},
+    }
     let registry: omega_notes.vaults.VaultRegistry = try { omega_notes.vaults.read_vault_registry(directory)? } catch { omega_notes.vaults.VaultError { .. } => return }
     for vault in registry.vaults {
         let root: str = try { omega_notes.vaults.vault_directory(directory, vault.clone())? } catch { omega_notes.vaults.VaultError { .. } => continue }
-        let ia: str = std.path.join(root, "ia")
-        if !omega_notes.storage.is_safe_directory(ia) {
+        let ia: str = std.path.join(root.clone(), "ia")
+        if !omega_notes.storage.is_safe_directory(ia.clone()) {
             continue
         }
         for name in ["codex.json", "claude.json", "opencode.json", "antigravity.json"] {
-            let path: str = std.path.join(ia, name)
-            if omega_notes.storage.file_exists(path) {
-                try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} }
+            let path: str = std.path.join(ia.clone(), name)
+            if omega_notes.storage.file_exists(path.clone()) {
+                try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => { mut_failed = true } }
+            }
+        }
+        for workspace_name in ["claude-workspace", "opencode-workspace"] {
+            let workspace: str = std.path.join(ia.clone(), workspace_name)
+            let workspace_state: Option<bool> = try {
+                let st: std.sys.Stat = std.sys.Fs.lstat(workspace.clone())?
+                .Some(st.kind is .Dir)
+            } catch {
+                std.sys.IoError { kind, .. } => if kind is .NotFound { .None } else { .Some(false) },
+            }
+            match workspace_state {
+                .Some(true) => {
+                    let removed: bool = try { std.sys.Fs.remove_tree(workspace.clone())?; true } catch { std.sys.IoError { .. } => false }
+                    if !removed {
+                        mut_failed = true
+                    }
+                },
+                .Some(false) => mut_failed = true,
+                .None => {},
             }
         }
     }
+    if mut_failed {
+        fail aerr("AI_STORAGE_FAILED")
+    }
 }
-

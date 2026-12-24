@@ -78,7 +78,10 @@ Critérios objetivos de Go/No-Go antes do cutover de produção:
 - [ ] Auditoria formal de `std.crypto`/TLS/Minissign ou FFI auditada aprovada
       para verificação de atualização privilegiada.
 - [ ] Build e suíte do host Windows (`cargo check/test` e smoke do sidecar em
-      `windows-2022`) verdes com o binário Blood Windows.
+      `windows-2022`) verdes com o binário Blood Windows. O crate Tauri já compila
+      e passa `cargo test --locked` localmente no Linux (4 testes, incluindo o
+      sidecar) e o CI tem o passo dedicado; falta a execução observada no runner
+      `windows-2022` com o `.exe` Blood real.
 - [ ] `make test-backend`/`blood check`/`blood lint`/`blood test`/`parity.py` e
       todos os smokes verdes no commit de cutover.
 - [ ] `stress_smoke.py`: CPU idle ~0, RSS estável em streaming >200 MiB;
@@ -89,9 +92,12 @@ Critérios objetivos de Go/No-Go antes do cutover de produção:
 
 ## Evidências atuais (Linux)
 
-- `blood check`, `blood test` (41 testes), `blood lint` (0 warnings),
+- `blood check`, `blood test` (42 testes), `blood lint` (0 warnings),
   `blood build` ok.
-- `ai_codex_smoke`, `mcp_smoke`, `cli_smoke`, `opencode_smoke`, `async_smoke`,
+- `apps/desktop/bridge/tauri`: `cargo fmt --check` e `cargo test --locked`
+  (4 testes, incluindo round-trip/eventos/erro do sidecar) verdes no Linux.
+- `ai_codex_smoke`, `mcp_smoke`, `cli_smoke` (Antigravity workspace/env/token/
+  cleanup/`clear_ai_chats`), `opencode_smoke`, `async_smoke`,
   `media_concurrency_smoke`, `stress_smoke` (0 ticks/1.2s, RSS estável >200 MiB),
-  `radio_registry_smoke` (registro em memória + 6k+ streams em 2s) e
-  `parity.py` (todos os 81 comandos + eventos/IA/CLI/OpenCode/MCP) verdes.
+  `radio_registry_smoke` (soak de 15s com RSS estável) e `parity.py` (todos os
+  81 comandos + eventos/IA/CLI/OpenCode/MCP) verdes.

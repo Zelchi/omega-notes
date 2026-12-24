@@ -89,9 +89,20 @@ import sys, json, os
 if "--version" in sys.argv:
     print("1.4.2")
     sys.exit(0)
+if "models" in sys.argv[1:]:
+    print("gemini-2.5-pro  Gemini 2.5 Pro", flush=True)
+    print("bad", flush=True)
+    print("gemini-2.5-pro duplicate", flush=True)
+    sys.exit(0)
 def send(obj):
     print(json.dumps(obj), flush=True)
 pid = os.getpid()
+cwd = os.getcwd()
+env_flags = "env=%s,%s,%s" % (
+    os.environ.get("AGY_CLI_DISABLE_AUTO_UPDATE"),
+    os.environ.get("NO_COLOR"),
+    "present" if "ANTIGRAVITY_GEMINI_DIR" in os.environ else "absent",
+)
 for line in sys.stdin:
     try: msg = json.loads(line)
     except Exception: continue
@@ -99,7 +110,7 @@ for line in sys.stdin:
         continue
     send({"event":"init","conversation_id":"conv-" + str(pid)})
     send({"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"agy "}})
-    send({"event":"result","result":{"status":"SUCCESS","response":"agy world pid=" + str(pid)}})
+    send({"event":"result","result":{"status":"SUCCESS","response":"agy world pid=" + str(pid) + " cwd=" + cwd + " " + env_flags}})
 '''
 
 
@@ -112,8 +123,15 @@ def main():
     agy = fakebin / "agy"
     agy.write_text(FAKE_AGY)
     agy.chmod(agy.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    profile = base / "profile"
+    (profile / "antigravity-cli").mkdir(parents=True)
+    profile_settings = profile / "antigravity-cli" / "settings.json"
+    profile_settings.write_text(json.dumps({"modelProvider":"gemini","model":"gemini-test","effort":"high","useAiCredits":True}))
+    profile_token = profile / "antigravity-cli" / "antigravity-oauth-token"
+    profile_token.write_text("token-secret")
     docs = base / "docs"; cache = base / "cache"; docs.mkdir(); cache.mkdir()
     env = dict(os.environ); env["PATH"] = f"{fakebin}:{env.get('PATH', '')}"
+    env["ANTIGRAVITY_GEMINI_DIR"] = str(profile)
     p = subprocess.Popen([str(BLOOD), "--documents-dir", str(docs), "--cache-dir", str(cache)],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
     assert p.stdout.readline().strip() == '{"ready":true}'
@@ -157,7 +175,9 @@ def main():
     assert [e["payload"]["kind"] for e in events1] == ["delta", "message", "completed"], events1
     assert events1[0]["payload"]["text"] == "hello " and events1[1]["payload"]["text"].startswith("hello world pid="), events1
     assert all(e["payload"]["connectionId"] == connection_id and e["payload"]["vaultId"] == vid and e["payload"]["requestId"] == req1 for e in events1), events1
-    pid1 = events1[1]["payload"]["text"].split("pid=")[1]
+    claude_workspace = docs / "Ômega Notes" / "vaults" / vid / "ia" / "claude-workspace"
+    assert claude_workspace.is_dir(), f"missing claude workspace {claude_workspace}"
+    pid1 = events1[1]["payload"]["text"].split("pid=")[1].split()[0]
 
     req2 = str(uuid.uuid4())
     r2, events2 = send("ai_cli_send", {"providerId": "claude", "vaultId": vid, "requestId": req2, "text": "de novo"}, until_event="completed")
@@ -172,11 +192,50 @@ def main():
 
     agy_conn, _ = send("ai_cli_connect", {"providerId": "antigravity"})
     assert agy_conn["result"]["connected"], agy_conn
+    models_res, _ = send("ai_cli_models", {"providerId": "antigravity"})
+    model_ids = [item["id"] for item in models_res["result"]]
+    assert model_ids == ["", "gemini-2.5-pro"], models_res
     req_agy = str(uuid.uuid4())
     ra, agy_events = send("ai_cli_send", {"providerId": "antigravity", "vaultId": vid, "requestId": req_agy, "text": "oi"}, until_event="completed")
     assert ra["result"] == {"threadId": req_agy}, ra
     assert [e["payload"]["kind"] for e in agy_events] == ["delta", "message", "completed"], agy_events
     assert agy_events[0]["payload"]["text"] == "agy " and agy_events[1]["payload"]["text"].startswith("agy world pid="), agy_events
+    agy_root = docs / "Ômega Notes" / ".key" / "antigravity" / vid
+    agy_message = agy_events[1]["payload"]["text"]
+    assert f"cwd={agy_root}" in agy_message and "env=true,1,absent" in agy_message, agy_message
+    settings_text = (agy_root / "state" / "antigravity-cli" / "settings.json").read_text()
+    settings = json.loads(settings_text)
+    assert settings["modelProvider"] == "gemini" and settings["model"] == "gemini-test" and settings["effort"] == "high" and settings["useAiCredits"] is True, settings
+    assert "mcp(omega/list_notes)" in settings["permissions"]["allow"] and "mcp(omega/read_study_context)" not in settings["permissions"]["allow"], settings["permissions"]
+    token_copy = agy_root / "state" / "antigravity-cli" / "antigravity-oauth-token"
+    assert token_copy.read_text() == "token-secret"
+    assert stat.S_IMODE(token_copy.stat().st_mode) == 0o600, oct(token_copy.stat().st_mode)
+    mcp_config = json.loads((agy_root / "state" / "config" / "mcp_config.json").read_text())
+    disabled_tools = mcp_config["mcpServers"]["omega"]["disabledTools"]
+    assert "read_study_context" in disabled_tools and "list_notes" not in disabled_tools, disabled_tools
+    assert (agy_root / "state" / "config" / "agents" / "omega.md").is_file()
+
+    # Stale hooks and a fresh session: configure cleans the workspace before recreating config.
+    hooks_file = agy_root / "state" / "config" / "hooks.json"
+    hooks_file.write_text("stale")
+    req_agy2 = str(uuid.uuid4())
+    ra2, agy_events2 = send("ai_cli_send", {"providerId": "antigravity", "vaultId": vid, "requestId": req_agy2, "text": "de novo", "model": "gemini-test"}, until_event="completed")
+    assert ra2["result"] == {"threadId": req_agy2}, ra2
+    agy_message2 = next(e["payload"]["text"] for e in agy_events2 if e["payload"]["kind"] == "message")
+    assert f"cwd={agy_root}" in agy_message2, agy_message2
+    assert not hooks_file.exists(), "stale hooks.json should be removed"
+
+    # Invalid profile settings fail configure with AI_STORAGE_FAILED and clean the workspace.
+    profile_settings.write_text("{invalid")
+    req_agy_bad = str(uuid.uuid4())
+    bad_res, _ = send("ai_cli_send", {"providerId": "antigravity", "vaultId": vid, "requestId": req_agy_bad, "text": "falha"})
+    assert bad_res.get("error") == "AI_STORAGE_FAILED", bad_res
+    assert list(agy_root.iterdir()) == [], list(agy_root.iterdir())
+    profile_settings.write_text(json.dumps({"modelProvider":"gemini","model":"gemini-test","effort":"high","useAiCredits":True}))
+    req_agy3 = str(uuid.uuid4())
+    ra3, agy_events3 = send("ai_cli_send", {"providerId": "antigravity", "vaultId": vid, "requestId": req_agy3, "text": "recuperado"}, until_event="completed")
+    assert ra3["result"] == {"threadId": req_agy3}, ra3
+    assert any(e["payload"]["kind"] == "completed" for e in agy_events3), agy_events3
     send("ai_cli_disconnect", {"providerId": "antigravity"})
 
     req_bridge = str(uuid.uuid4())
@@ -206,8 +265,12 @@ def main():
     assert disc["result"] is None, disc
     status = send("ai_cli_status", {"providerId": "claude"})[0]
     assert status["error"] == "AI_DISCONNECTED", status
+    cleared, _ = send("clear_ai_chats", {})
+    assert cleared.get("result") is None, cleared
+    assert not (docs / "Ômega Notes" / ".key" / "antigravity").exists(), "antigravity private workspace should be removed"
+    assert not claude_workspace.exists(), "claude workspace should be removed"
     p.stdin.close(); p.wait(timeout=5)
-    print("cli smoke ok: persistent connect/send streaming/reuse/model-restart/provider-switch/mcp-bridge/link-approval/cancel/disconnect")
+    print("cli smoke ok: persistent connect/send streaming/reuse/model-restart/provider-switch/antigravity-env-cleanup/clear-chats/mcp-bridge/link-approval/cancel/disconnect")
 
 if __name__ == "__main__":
     main()

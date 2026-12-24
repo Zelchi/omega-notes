@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Checks long-lived in-memory radio station registration and repeated media streaming."""
-import json, socket, subprocess, tempfile, time, uuid
+import json, os, socket, subprocess, tempfile, time, uuid
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -38,8 +38,18 @@ def request_audio(host, port, path):
     s.close()
     return data
 
+def rss_kib(pid: int) -> int:
+    try:
+        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1])
+    except OSError:
+        pass
+    return 0
+
 def main():
     assert BIN.exists(), f"missing binary: {BIN}"
+    soak_seconds = max(6.0, min(60.0, float(os.environ.get("OMEGA_RADIO_SOAK_SECONDS", "15"))))
     with tempfile.TemporaryDirectory(prefix="omega-radio-smoke-") as tmp:
         base = Path(tmp); server = Server(base)
         try:
@@ -53,24 +63,31 @@ def main():
                 assert "error" not in res
             assert not list(base.rglob(".media-remote.json")), "radio registry leaked to disk"
 
+            rss_before = rss_kib(server.proc.pid)
             media_id = str(uuid.uuid4())
             audios = base / "docs" / "Ômega Notes" / "vaults" / vault / "audios"
             audios.mkdir(parents=True, exist_ok=True)
             (audios / f"{media_id}.mp3").write_bytes(bytes(range(256)) * 64)
             url = server.call("note_media_stream_url", {"mediaId": media_id, "mediaType": "audio"})["result"]
             p = urlparse(url)
-            # Repeated ranged playback over 6s exercises sustained streaming without leaking connections.
-            deadline = time.monotonic() + 6.0
+            # Repeated ranged playback over the soak window exercises sustained streaming without leaking connections.
+            deadline = time.monotonic() + soak_seconds
             count = 0
             while time.monotonic() < deadline:
                 response = request_audio(p.hostname, p.port, p.path)
                 assert response.startswith(b"HTTP/1.1 206 Partial Content"), response[:100]
                 assert response.endswith(bytes(range(256)) * 4), response[-120:]
                 count += 1
-            assert count >= 30, count
+            assert count >= int(soak_seconds * 10), count
             bad = server.call("music_stream_url", {"url": "http://radio.example/live.mp3"})
             assert bad.get("error") == "MUSIC_URL_INVALID", bad
-            print(f"radio smoke ok: 80 stations registered in memory; {count} ranged streams in 6s")
+            rss_after = rss_kib(server.proc.pid)
+            if rss_before and rss_after:
+                assert rss_after - rss_before < 64 * 1024, (rss_before, rss_after)
+                rss_note = f" rss={rss_before}->{rss_after} KiB"
+            else:
+                rss_note = ""
+            print(f"radio smoke ok: 80 stations registered in memory; {count} ranged streams in {soak_seconds:g}s{rss_note}")
         finally:
             server.close()
 
