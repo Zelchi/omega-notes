@@ -1,0 +1,205 @@
+namespace omega_notes.images
+
+pub fn import_note_image(
+    notes_directory: str,
+    source_path: str,
+) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    let extension: str = extension_from_path(source_path)?
+    let bytes: Vec<u8> = try { std.sys.Fs.read(source_path)? } catch {
+        std.sys.IoError { .. } => fail ierr("Não foi possível ler a imagem."),
+    }
+    let image_id: str = try { std.Uuid.v7()?.text() } catch {
+        std.os.Errno { .. } => fail ierr("Não foi possível importar a imagem."),
+    }
+    store_unique_bytes(notes_directory, image_id, extension, bytes)?
+}
+
+pub fn import_clipboard_image(
+    notes_directory: str,
+    bytes: [u8],
+) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    let extension: str = extension_from_bytes(bytes)?
+    let image_id: str = try { std.Uuid.v7()?.text() } catch {
+        std.os.Errno { .. } => fail ierr("Não foi possível colar a imagem."),
+    }
+    store_unique_bytes(notes_directory, image_id, extension, bytes)?
+}
+
+pub fn resolve_note_image_path(
+    notes_directory: str,
+    image_id: str,
+) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let canonical: bool = try {
+        let parsed: std.Uuid = std.Uuid.parse(image_id)?
+        parsed.text() == image_id
+    } catch {
+        std.Malformed { .. } => false,
+    }
+    if !canonical {
+        fail ierr("Identificador de imagem inválido.")
+    }
+    resolve_image_path(notes_directory, image_id)?
+}
+
+pub fn collect_unreferenced_images(
+    notes_directory: str,
+    candidates: Set<str>,
+    referenced: Set<str>,
+) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    for image_id in candidates.items_view() {
+        if !referenced.contains(image_id.clone()) {
+            let _ = remove_image(notes_directory, image_id.clone())?
+        }
+    }
+}
+
+pub fn safe_directory_exists(path: str) -> bool needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let st: Option<std.sys.Stat> = try {
+        .Some(std.sys.Fs.lstat(path)?)
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound {
+                return false
+            }
+            fail ierr("Não foi possível verificar uma pasta do vault.")
+        }
+    }
+    match st {
+        .Some(info) => if info.kind is .Dir {
+            true
+        } else {
+            fail ierr("Uma pasta do vault não é segura.")
+        },
+        .None => false,
+    }
+}
+
+priv fn remove_media_references_from_note_directory(
+    directory: str,
+    media_type: str,
+    media_id: str,
+) -> Vec<omega_notes.notes.StudyNote> needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    let (paths, errors) = try { omega_notes.notes.note_paths(directory)? } catch {
+        omega_notes.notes.NoteError { message } => fail ierr("Não foi possível ler as notas do vault: ${message}"),
+    }
+    if errors.len() > 0 {
+        let error: str = errors[0]
+        fail ierr("Não foi possível ler as notas do vault: ${error}")
+    }
+    let changed: Vec<omega_notes.notes.StudyNote> = Vec.new()
+    for path in paths {
+        if omega_notes.notes.note_file_extension(path) != .Some("omega") {
+            continue
+        }
+        if !omega_notes.storage.is_safe_regular_file(path) {
+            fail ierr("Um arquivo de nota não é seguro.")
+        }
+        let note_id: str = omega_notes.notes.note_file_stem(path) ?? ""
+        let valid: bool = try { omega_notes.notes.validate_note_id(note_id)?; true } catch { omega_notes.notes.NoteError { .. } => false }
+        if !valid {
+            continue
+        }
+        let removed: Option<omega_notes.notes.StudyNote> = try {
+            omega_notes.notes.remove_media_reference_from_note_file(path, note_id, media_type, media_id)?
+        } catch {
+            omega_notes.notes.NoteError { message } => fail ierr(message),
+        }
+        if removed is .Some(note) {
+            changed.push(note)
+        }
+    }
+    changed
+}
+
+priv fn remove_media_references_from_directory(
+    notes_directory: str,
+    backups_directory: str,
+    media_type: str,
+    media_id: str,
+) -> u64 needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    let changed: Vec<omega_notes.notes.StudyNote> = remove_media_references_from_note_directory(notes_directory, media_type, media_id)?
+    let archive: str = omega_notes.notes.deleted_notes_directory(notes_directory)
+    if safe_directory_exists(archive)? {
+        let _ = remove_media_references_from_note_directory(archive, media_type, media_id)?
+    }
+    if safe_directory_exists(backups_directory)? {
+        let (paths, errors) = try { omega_notes.notes.note_paths(backups_directory)? } catch {
+            omega_notes.notes.NoteError { message } => fail ierr("Não foi possível ler os backups do vault: ${message}"),
+        }
+        if errors.len() > 0 {
+            let error: str = errors[0]
+            fail ierr("Não foi possível ler os backups do vault: ${error}")
+        }
+        for path in paths {
+            if omega_notes.notes.note_file_extension(path) != .Some("temp") {
+                continue
+            }
+            if omega_notes.notes.note_id_from_backup(path) is .Some(note_id) {
+                let valid: bool = try { omega_notes.notes.validate_note_id(note_id)?; true } catch { omega_notes.notes.NoteError { .. } => false }
+                if !valid {
+                    continue
+                }
+                let removed: Option<omega_notes.notes.StudyNote> = try {
+                    omega_notes.notes.remove_media_reference_from_note_file(path, note_id, media_type, media_id)?
+                } catch {
+                    omega_notes.notes.NoteError { message } => fail ierr(message),
+                }
+                let _ = removed
+            }
+        }
+    }
+    let count: u64 = changed.len()
+    omega_notes.app.library.update_cached_note_summaries(notes_directory, changed)
+    count
+}
+
+fn remove_media_asset(notes_directory: str, media_type: str, media_id: str) -> u64 needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    if media_type == "image" {
+        remove_image(notes_directory, media_id)?
+    } else if media_type == "audio" || media_type == "video" {
+        omega_notes.media.remove_media_asset(notes_directory, media_id, media_type)?
+    } else {
+        fail ierr("Tipo de mídia inválido.")
+    }
+}
+
+pub fn delete_media_from_all_vaults(
+    app_directory: str,
+    media_type: str,
+    media_id: str,
+) -> u64 needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    if media_type != "image" && media_type != "audio" && media_type != "video" {
+        fail ierr("Tipo de mídia inválido.")
+    }
+    let canonical: bool = try {
+        let parsed: std.Uuid = std.Uuid.parse(media_id)?
+        parsed.text() == media_id
+    } catch {
+        std.Malformed { .. } => false,
+    }
+    if !canonical {
+        fail ierr("Identificador de mídia inválido.")
+    }
+    let registry: omega_notes.vaults.VaultRegistry = try { omega_notes.vaults.read_vault_registry(app_directory)? } catch {
+        omega_notes.vaults.VaultError { message } => fail ierr(message),
+    }
+    let changed_notes: u64 = 0
+    for vault in registry.vaults {
+        let root: str = try { omega_notes.vaults.vault_directory(app_directory, vault.clone())? } catch {
+            omega_notes.vaults.VaultError { message } => fail ierr(message),
+        }
+        if !safe_directory_exists(root)? {
+            continue
+        }
+        let notes_directory: str = std.path.join(root, "notes")
+        let notes_exist: bool = safe_directory_exists(notes_directory)?
+        let backups_directory: str = omega_notes.vaults.vault_backups_directory(app_directory, vault.id)
+        if notes_exist {
+            changed_notes += remove_media_references_from_directory(notes_directory, backups_directory, media_type, media_id)?
+            let _ = remove_media_asset(notes_directory, media_type, media_id)?
+        } else {
+            let _ = remove_media_asset(notes_directory, media_type, media_id)?
+        }
+    }
+    changed_notes
+}

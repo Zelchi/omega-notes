@@ -1,0 +1,26 @@
+namespace omega_notes.images.commands
+
+pub fn import_note_image(
+    app: omega_notes.app.runtime.AppContext,
+    source_path: str,
+) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    let directory: str = omega_notes.app.runtime.notes_dir(app)?
+    omega_notes.images.import_note_image(directory, source_path)?
+}
+
+pub fn resolve_note_image_path(
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    image_id: str,
+) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let directory: str = omega_notes.app.runtime.notes_dir_for_vault(app, vault_id)?
+    omega_notes.images.resolve_note_image_path(directory, image_id)?
+}
+
+pub fn import_clipboard_image(
+    app: omega_notes.app.runtime.AppContext,
+    bytes: [u8],
+) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    let directory: str = omega_notes.app.runtime.notes_dir(app)?
+    omega_notes.images.import_clipboard_image(directory, bytes)?
+}

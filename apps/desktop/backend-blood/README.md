@@ -1,43 +1,42 @@
-# Backend Blood (migração)
+# Backend Blood
 
-Porte incremental do core Rust (`apps/desktop/backend`) para Blood. Por enquanto
-apenas o módulo `notes` está sendo migrado; o backend Rust continua sendo o usado
-pelo aplicativo.
-
-Requisitos: Blood `0.0.22+` e Clang 16+.
+Porte incremental do core Rust (`apps/desktop/backend`) para Blood. O backend Rust
+continua preservado; o pacote Blood já implementa o protocolo JSON-lines e o
+dispatch dos comandos.
 
 ```sh
 cd apps/desktop/backend-blood
 blood check
 blood test
-blood lint
+blood build -o ./omega-notes-backend
+./omega-notes-backend --documents-dir DIR --cache-dir DIR
 ```
 
-## Portado nesta etapa (`src/notes/`)
+## Módulos portados
 
-- `models.blood`: modelos e formato JSON `.omega` (`omega-page`, `omega-document`,
-  `omega-canvas`), com os mesmos nomes de campos do `serde` Rust.
-- `validation.blood`: validação de ID e título.
-- `document.blood`: criação de documentos vazios, validação de notas de texto e
-  canvas, extração de texto/IDs de mídia e remoção de referências de mídia.
-- `io.blood`: escrita atômica com checagem de conflito externo, backup, cópia de
-  recuperação e metadados.
-- `repository.blood`: leitura/escrita de `notes/<id>.omega`, catálogo de mídias,
-  remoção de mídia e exclusão dos arquivos da nota.
-- `deleted.blood`: histórico de exclusão em `notes/.undo/`.
-- `reference_titles.blood`: mapa `notes/.reference-titles.json`.
-- `services.blood`: estatísticas de conteúdo e IDs de mídia referenciados.
-- `links.blood` + `names.blood`: referências `[[nota]]`, índices por ID/título e
-  renomeação de links resolvidos (ignorando código inline e blocos cercados).
+- `src/notes/` — modelos `.omega`, validação, documento texto/canvas, IO atômico,
+  repositório, lixeira, títulos de referência, links, estatísticas e comandos.
+- `src/vaults/` — registro, criação/renomeação/troca/exclusão de vaults, detalhes,
+  tarefas do pomodoro, kanban e biblioteca/realces de PDFs.
+- `src/app/` — runtime/estado ativo, setup, biblioteca (summaries, criação, save
+  com conflito externo e limpeza de mídias órfãs, rename, delete/restore).
+- `src/storage.blood` — escrita atômica, backup, checagem de conflito, `.key`.
+- `src/images/` e `src/media/` — importação, deduplicação, resolução e remoção de
+  imagens/áudio/vídeo.
+- `src/pomodoro.blood` — timer persistido, fases e configurações.
+- `src/web.blood` — validação de URLs públicas e extração de título HTML.
+- `src/updates.blood` — manifesto, seleção de pacote, download e verificação
+  minisign (Ed25519/BLAKE2b).
+- `src/terminal.blood` — sincronização de instruções, sessão e pedidos de estudo.
+- `src/ai.blood` — chats, providers, comandos AI e armazenamento de estudos.
+- `src/dispatch.blood` + `src/main.blood` — todos os 90 comandos e protocolo
+  JSON-lines (`ready`, `id`/`result`/`error`, `protocolError`).
 
-## Ainda não portado
+## Limitações atuais (próxima etapa)
 
-- `notes/commands.rs` (protocolo/async, streaming, cancelamento, snapshots externos)
-- journal de renomeação (`begin/commit/rollback/recover_note_rename_journal`)
-- adaptador de comandos do bridge (`dispatch`)
-- integração com `app/library`, `vaults`, `media`, `ai` e `runtime`
-- lock de operações por vault e cancelamento colaborativo
-- validação de paridade byte a byte com o backend Rust em notas reais
-
-Os testes atuais cobrem o formato `.omega`, validação de documentos, escrita
-atômica/conflito, lixeira, títulos de referência, links e estatísticas.
+- Integrações vivas de AI (CLI providers/Codex/MCP/ferramentas) estão como
+  `AI_DISCONNECTED`; o armazenamento e o dispatch já existem.
+- Terminal ainda não abre PTY real (`pkg/pty`), apenas valida e mantém a sessão.
+- Servidor de streaming de mídia/PDF e rádio remota ainda não foi portado.
+- Cache `.note-summaries.json`, journal persistente de rename e observer de
+  mudanças externas estão simplificados (resync completo).

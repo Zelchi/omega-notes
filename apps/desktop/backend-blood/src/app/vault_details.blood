@@ -1,0 +1,64 @@
+namespace omega_notes.app.vault_details
+
+pub fn get_vault_details(
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+) -> omega_notes.vaults.VaultDetails
+    needs { std.sys.Fs } fails { omega_notes.vaults.VaultError }
+{
+    let parsed: Option<std.Uuid> = try { .Some(std.Uuid.parse(vault_id)?) } catch {
+        std.Malformed { .. } => fail omega_notes.vaults.VaultError { message: "Identificador de vault inválido." },
+    }
+    let created_at: u64 = omega_notes.notes.uuid_v7_timestamp(vault_id) ?? 0
+    let directory: str = try { omega_notes.app.runtime.app_directory(app)? } catch {
+        omega_notes.app.runtime.RuntimeError { message } => fail omega_notes.vaults.VaultError { message },
+    }
+    let registry: omega_notes.vaults.VaultRegistry = omega_notes.vaults.read_vault_registry(directory)?
+    let vault: Option<omega_notes.vaults.Vault> = .None
+    for candidate in registry.vaults {
+        if candidate.id == vault_id {
+            vault = .Some(candidate.clone())
+        }
+    }
+    let found_vault: omega_notes.vaults.Vault = match vault {
+        .Some(v) => v,
+        .None => fail omega_notes.vaults.VaultError { message: "VAULT_NOT_FOUND" },
+    }
+    let notes_opt: Option<str> = omega_notes.vaults.existing_vault_notes_dir(directory, found_vault.clone())?
+    if notes_opt is .None {
+        return omega_notes.vaults.VaultDetails {
+            note_count: 0,
+            image_count: 0,
+            audio_count: 0,
+            video_count: 0,
+            character_count: 0,
+            created_at,
+            storage_bytes: 0,
+            last_modified_at: 0,
+        }
+    }
+    let notes_directory: str = notes_opt ?? ""
+    let backups_directory: str = omega_notes.vaults.vault_backups_directory(directory, found_vault.id)
+    let content: omega_notes.notes.NoteContentStats = try { omega_notes.notes.content_stats(notes_directory)? } catch {
+        omega_notes.notes.NoteError { message } => fail omega_notes.vaults.VaultError { message },
+    }
+    let vault_directory: str = omega_notes.vaults.vault_directory(directory, found_vault.clone())?
+    let (vault_bytes, vault_modified) = omega_notes.vaults.vault_storage_stats(vault_directory)?
+    let backup_bytes: u64 = 0
+    let backup_modified: u64 = 0
+    if omega_notes.storage.is_safe_directory(backups_directory) {
+        let (bytes, modified) = omega_notes.vaults.vault_storage_stats(backups_directory)?
+        backup_bytes = bytes
+        backup_modified = modified
+    }
+    omega_notes.vaults.VaultDetails {
+        note_count: content.note_count,
+        image_count: content.image_count,
+        audio_count: content.audio_count,
+        video_count: content.video_count,
+        character_count: content.character_count,
+        created_at,
+        storage_bytes: vault_bytes + backup_bytes,
+        last_modified_at: if vault_modified > backup_modified { vault_modified } else { backup_modified },
+    }
+}

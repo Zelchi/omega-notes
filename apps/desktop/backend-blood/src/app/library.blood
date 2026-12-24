@@ -1,0 +1,539 @@
+namespace omega_notes.app.library
+
+fn nerr(message: str) -> omega_notes.notes.NoteError {
+    omega_notes.notes.NoteError { message: message.clone() }
+}
+
+fn char_count(value: str) -> u64 {
+    let count: u64 = 0
+    for _c in value.chars() {
+        count += 1
+    }
+    count
+}
+
+pub fn summary_from_note(note: omega_notes.notes.StudyNote) -> omega_notes.notes.NoteSummary {
+    let links_vec: Vec<str> = Vec.new()
+    let targets: Set<str> = omega_notes.notes.note_reference_targets(note.document.clone())
+    for id in targets.items_view() {
+        links_vec.push(id.clone())
+    }
+    links_vec.sort()
+    let has_content: bool = false
+    let has_text: bool = false
+    match note.document.clone() {
+        .Text { elements, .. } => {
+            for element in elements {
+                match element {
+                    .Text { text, .. } => {
+                        if !text.trim().is_empty() {
+                            has_content = true
+                            has_text = true
+                        }
+                    }
+                    _ => has_content = true,
+                }
+            }
+        }
+        .Canvas { elements, .. } => {
+            has_content = !elements.is_empty()
+            for element in elements {
+                if element.element_type == omega_notes.notes.CanvasElementType.Text {
+                    if element.text is .Some(text) && !text.trim().is_empty() {
+                        has_text = true
+                    }
+                }
+            }
+        }
+    }
+    let study_text: str = omega_notes.notes.document_text(note.document.clone())
+    let characters: u64 = char_count(study_text.clone())
+    let words: u64 = 0
+    for word in study_text.split_whitespace() {
+        let has_alnum: bool = false
+        for c in word.chars() {
+            if std.text.is_alphanumeric(c) {
+                has_alnum = true
+            }
+        }
+        if has_alnum {
+            words += 1
+        }
+    }
+    let lines: u64 = 0
+    for line in study_text.lines() {
+        if !line.trim().is_empty() {
+            let len: u64 = char_count(line.clone())
+            lines += (len + 79) / 80
+        }
+    }
+    omega_notes.notes.NoteSummary {
+        id: note.id.clone(),
+        title: note.title.clone(),
+        updated_at: note.updated_at,
+        links: links_vec,
+        has_content,
+        has_text,
+        study_content_characters: characters,
+        study_content_words: words,
+        study_content_lines: lines,
+    }
+}
+
+pub fn indexed_content_stats(note: omega_notes.notes.StudyNote) -> omega_notes.notes.NoteContentStats {
+    let images: Set<str> = omega_notes.notes.image_ids_in_document(note.document.clone())
+    let audio: Set<str> = omega_notes.notes.audio_ids_in_document(note.document.clone())
+    let video: Set<str> = omega_notes.notes.video_ids_in_document(note.document.clone())
+    omega_notes.notes.NoteContentStats {
+        note_count: 1,
+        image_count: images.len(),
+        audio_count: audio.len(),
+        video_count: video.len(),
+        character_count: char_count(omega_notes.notes.document_text(note.document.clone())),
+    }
+}
+
+/// Collects summaries, load issues and reference titles for a vault.
+pub fn collect_note_summaries(
+    notes_directory: str,
+    backups_directory: str,
+) -> (Vec<omega_notes.notes.NoteSummary>, Vec<omega_notes.notes.NoteLoadIssue>, Map<str, str>)
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.notes.NoteError }
+{
+    let summaries: Vec<omega_notes.notes.NoteSummary> = Vec.new()
+    let issues: Vec<omega_notes.notes.NoteLoadIssue> = Vec.new()
+    let (paths, entry_errors) = omega_notes.notes.note_paths(notes_directory)?
+    for error in entry_errors {
+        issues.push(omega_notes.notes.NoteLoadIssue {
+            file_name: "notes",
+            message: "Não foi possível ler uma entrada da biblioteca: ${error}",
+            recovery_path: .None,
+            recovered: false,
+        })
+    }
+    for path in paths {
+        if omega_notes.notes.note_file_extension(path) != .Some("omega") {
+            continue
+        }
+        if !omega_notes.storage.is_safe_regular_file(path) {
+            let file_name: str = try { std.path.file_name(path)? } catch { NotFound { .. } => "notes" }
+            issues.push(omega_notes.notes.NoteLoadIssue {
+                file_name,
+                message: "Arquivo de nota não é um arquivo regular seguro.",
+                recovery_path: .None,
+                recovered: false,
+            })
+            continue
+        }
+        let loaded: Option<omega_notes.notes.StudyNote> = try {
+            .Some(omega_notes.notes.note_from_path(path)?)
+        } catch {
+            omega_notes.notes.NoteError { message } => {
+                let file_name: str = try { std.path.file_name(path)? } catch { NotFound { .. } => "notes" }
+                let recovery: Option<str> = try {
+                    .Some(omega_notes.storage.preserve_recovery_copy(path, backups_directory)?)
+                } catch { omega_notes.storage.StorageError { .. } => .None }
+                let recovered: bool = false
+                let final_message: str = message.clone()
+                let note_id: Option<str> = omega_notes.notes.note_file_stem(path)
+                if note_id is .Some(id) {
+                    let backup: str = omega_notes.notes.note_backup_path(backups_directory, id.clone())
+                    if omega_notes.storage.is_safe_regular_file(backup) {
+                        try {
+                            let note: omega_notes.notes.StudyNote = omega_notes.notes.note_from_path_with_id(backup, id)?
+                            let bytes: Vec<u8> = omega_notes.notes.read_file_bytes(backup)?
+                            omega_notes.notes.restore_file(path, bytes)?
+                            summary_push(mut summaries, note)
+                            recovered = true
+                            final_message = "A nota atual estava inválida; uma versão anterior foi restaurada. ${final_message}"
+                        } catch {
+                            omega_notes.notes.NoteError { message: backup_error } => {
+                                final_message = "${final_message} A cópia anterior também está inválida: ${backup_error}"
+                            }
+                        }
+                    }
+                }
+                issues.push(omega_notes.notes.NoteLoadIssue {
+                    file_name,
+                    message: final_message,
+                    recovery_path: recovery,
+                    recovered,
+                })
+                .None
+            }
+        }
+        if loaded is .Some(note) {
+            summary_push(mut summaries, note)
+        }
+    }
+    let (reference_titles, title_issues) = omega_notes.notes.load_reference_titles(notes_directory)
+    for issue in title_issues {
+        issues.push(issue.clone())
+    }
+    (summaries, issues, reference_titles)
+}
+
+priv fn summary_push(mut summaries: Vec<omega_notes.notes.NoteSummary>, note: omega_notes.notes.StudyNote) {
+    summaries.push(summary_from_note(note))
+}
+
+pub fn list_notes(notes_directory: str, backups_directory: str) -> omega_notes.notes.NoteLibrary
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.notes.NoteError }
+{
+    let (summaries, issues, reference_titles) = collect_note_summaries(notes_directory, backups_directory)?
+    summaries.sort_by { a, b => if a.updated_at != b.updated_at { b.updated_at.cmp(a.updated_at) } else { a.id.cmp(b.id) } }
+    let notes: Vec<omega_notes.notes.StudyNote> = Vec.new()
+    for summary in summaries {
+        let path: str = omega_notes.notes.note_path(notes_directory, summary.id)
+        let loaded: bool = try {
+            let note: omega_notes.notes.StudyNote = omega_notes.notes.note_from_path(path)?
+            notes.push(note)
+            true
+        } catch {
+            omega_notes.notes.NoteError { .. } => false,
+        }
+        let _ = loaded
+    }
+    omega_notes.notes.NoteLibrary { notes, issues, reference_titles }
+}
+
+pub fn update_cached_note_summaries(notes_directory: str, notes: Vec<omega_notes.notes.StudyNote>) -> () needs { std.sys.Fs } {
+    // The Rust backend keeps a `.note-summaries.json` cache. The Blood port computes
+    // summaries directly; this hook stays for call-site parity.
+    let _ = notes_directory
+    let _ = notes
+}
+
+pub fn remove_cached_note_summary(notes_directory: str, note_id: str) -> () needs { std.sys.Fs } {
+    let _ = notes_directory
+    let _ = note_id
+}
+
+pub fn content_stats_from_index(notes_directory: str) -> omega_notes.notes.NoteContentStats needs { std.sys.Fs } fails { omega_notes.notes.NoteError } {
+    omega_notes.notes.scan_content_stats(notes_directory)?
+}
+
+pub fn create_note(
+    notes_directory: str,
+    backups_directory: str,
+    note_title: str,
+    kind: omega_notes.notes.NoteKind,
+) -> omega_notes.notes.StudyNote
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.notes.NoteError }
+{
+    omega_notes.notes.validate_note_title(note_title)?
+    omega_notes.notes.validate_note_title_length(note_title)?
+    let note_id: str = try { std.Uuid.v7()?.text() } catch {
+        std.os.Errno { .. } => fail nerr("NOTE_CREATE_FAILED"),
+    }
+    let document: omega_notes.notes.NoteDocument = if kind == .Canvas {
+        omega_notes.notes.empty_canvas_document()
+    } else {
+        try { omega_notes.notes.empty_document()? } catch { std.os.Errno { .. } => fail nerr("NOTE_CREATE_FAILED") }
+    }
+    let note: omega_notes.notes.StudyNote = omega_notes.notes.write_note(notes_directory, backups_directory, note_id, note_title.trim(), document)?
+    update_cached_note_summaries(notes_directory, [note.clone()])
+    note
+}
+
+pub fn save_note_checked(
+    notes_directory: str,
+    backups_directory: str,
+    note_id: str,
+    note_title: str,
+    document: omega_notes.notes.NoteDocument,
+    expected: Option<Vec<u8>>,
+) -> omega_notes.notes.NoteSaveResult
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.notes.NoteError }
+{
+    omega_notes.notes.validate_note_id(note_id)?
+    omega_notes.notes.validate_note_title(note_title)?
+    let existing: Option<omega_notes.notes.StudyNote> = omega_notes.notes.existing_note(notes_directory, note_id)?
+    let previous_document: omega_notes.notes.NoteDocument = match existing {
+        .Some(note) => note.document.clone(),
+        .None => try { omega_notes.notes.empty_document()? } catch { std.os.Errno { .. } => fail nerr("NOTE_SAVE_FAILED") },
+    }
+    let previous_images: Set<str> = omega_notes.notes.image_ids_in_document(previous_document.clone())
+    let previous_audio: Set<str> = omega_notes.notes.audio_ids_in_document(previous_document.clone())
+    let previous_video: Set<str> = omega_notes.notes.video_ids_in_document(previous_document.clone())
+    let previous_backup: str = omega_notes.notes.note_backup_path(backups_directory, note_id)
+    if omega_notes.notes.note_backup_exists(backups_directory, note_id) {
+        let backup_doc: Option<omega_notes.notes.NoteDocument> = try {
+            let backup_note: omega_notes.notes.StudyNote = omega_notes.notes.note_from_path_with_id(previous_backup, note_id)?
+            .Some(backup_note.document.clone())
+        } catch { omega_notes.notes.NoteError { .. } => .None }
+        if backup_doc is .Some(doc) {
+            merge_set(mut previous_images, omega_notes.notes.image_ids_in_document(doc.clone()))
+            merge_set(mut previous_audio, omega_notes.notes.audio_ids_in_document(doc.clone()))
+            merge_set(mut previous_video, omega_notes.notes.video_ids_in_document(doc.clone()))
+        }
+    }
+    let current_images: Set<str> = omega_notes.notes.image_ids_in_document(document.clone())
+    let current_audio: Set<str> = omega_notes.notes.audio_ids_in_document(document.clone())
+    let current_video: Set<str> = omega_notes.notes.video_ids_in_document(document.clone())
+    let saved: omega_notes.notes.StudyNote = omega_notes.notes.write_note_checked(notes_directory, backups_directory, note_id, note_title.trim(), document, expected)?
+    update_cached_note_summaries(notes_directory, [saved.clone()])
+    let removed_images: Set<str> = difference_set(previous_images, current_images.clone())
+    let removed_audio: Set<str> = difference_set(previous_audio, current_audio.clone())
+    let removed_video: Set<str> = difference_set(previous_video, current_video.clone())
+    let cleanup_issues: Vec<omega_notes.notes.NoteLoadIssue> = Vec.new()
+    if removed_images.len() > 0 {
+        try {
+            let referenced: Set<str> = omega_notes.notes.referenced_image_ids(notes_directory, backups_directory)?
+            omega_notes.images.collect_unreferenced_images(notes_directory, removed_images, referenced)?
+        } catch {
+            omega_notes.notes.NoteError { .. } => cleanup_issues.push(omega_notes.notes.NoteLoadIssue {
+                file_name: "images",
+                message: "A nota foi salva, mas não foi possível limpar imagens sem referência.",
+                recovery_path: .None,
+                recovered: false,
+            }),
+            omega_notes.app.runtime.RuntimeError { .. } => cleanup_issues.push(omega_notes.notes.NoteLoadIssue {
+                file_name: "images",
+                message: "A nota foi salva, mas não foi possível limpar imagens sem referência.",
+                recovery_path: .None,
+                recovered: false,
+            }),
+        }
+    }
+    if removed_audio.len() > 0 || removed_video.len() > 0 {
+        try {
+            let (_, referenced_audio, referenced_video) = omega_notes.notes.referenced_media_ids(notes_directory, backups_directory)?
+            omega_notes.media.collect_unreferenced_media(notes_directory, "audio", removed_audio, referenced_audio)?
+            omega_notes.media.collect_unreferenced_media(notes_directory, "video", removed_video, referenced_video)?
+        } catch {
+            omega_notes.notes.NoteError { .. } => cleanup_issues.push(omega_notes.notes.NoteLoadIssue {
+                file_name: "media",
+                message: "A nota foi salva, mas não foi possível limpar mídias sem referência.",
+                recovery_path: .None,
+                recovered: false,
+            }),
+            omega_notes.app.runtime.RuntimeError { .. } => cleanup_issues.push(omega_notes.notes.NoteLoadIssue {
+                file_name: "media",
+                message: "A nota foi salva, mas não foi possível limpar mídias sem referência.",
+                recovery_path: .None,
+                recovered: false,
+            }),
+        }
+    }
+    omega_notes.notes.NoteSaveResult { note: saved, cleanup_issues }
+}
+
+priv fn merge_set(mut target: Set<str>, source: Set<str>) {
+    for id in source.items_view() {
+        target.insert(id.clone())
+    }
+}
+
+priv fn difference_set(left: Set<str>, right: Set<str>) -> Set<str> {
+    let out: Set<str> = Set.new<str>()
+    for id in left.items_view() {
+        if !right.contains(id.clone()) {
+            out.insert(id.clone())
+        }
+    }
+    out
+}
+
+pub fn delete_note(notes_directory: str, backups_directory: str, note_id: str) -> Vec<omega_notes.notes.NoteLoadIssue>
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.notes.NoteError }
+{
+    omega_notes.notes.validate_note_id(note_id)?
+    let note: omega_notes.notes.StudyNote = match omega_notes.notes.existing_note(notes_directory, note_id)? {
+        .Some(found) => found,
+        .None => fail nerr("Nota não encontrada."),
+    }
+    omega_notes.notes.remember_reference_title(notes_directory, note_id, note.title)?
+    let removed_images: Set<str> = omega_notes.notes.image_ids_in_document(note.document.clone())
+    let removed_audio: Set<str> = omega_notes.notes.audio_ids_in_document(note.document.clone())
+    let removed_video: Set<str> = omega_notes.notes.video_ids_in_document(note.document.clone())
+    omega_notes.notes.archive_deleted_note(notes_directory, note_id)?
+    omega_notes.notes.delete_note_files(notes_directory, backups_directory, note_id)?
+    remove_cached_note_summary(notes_directory, note_id)
+    let cleanup_issues: Vec<omega_notes.notes.NoteLoadIssue> = Vec.new()
+    try {
+        let pruned: Vec<omega_notes.notes.NoteDocument> = omega_notes.notes.prune_deleted_notes(notes_directory)?
+        for document in pruned {
+            merge_set(mut removed_images, omega_notes.notes.image_ids_in_document(document.clone()))
+            merge_set(mut removed_audio, omega_notes.notes.audio_ids_in_document(document.clone()))
+            merge_set(mut removed_video, omega_notes.notes.video_ids_in_document(document.clone()))
+        }
+    } catch {
+        omega_notes.notes.NoteError { message } => cleanup_issues.push(omega_notes.notes.NoteLoadIssue {
+            file_name: ".undo",
+            message: "Não foi possível limitar o histórico de exclusões: ${message}",
+            recovery_path: .None,
+            recovered: false,
+        }),
+    }
+    if removed_images.len() > 0 {
+        try {
+            let referenced: Set<str> = omega_notes.notes.referenced_image_ids(notes_directory, backups_directory)?
+            omega_notes.images.collect_unreferenced_images(notes_directory, removed_images, referenced)?
+        } catch {
+            omega_notes.notes.NoteError { .. } => cleanup_issues.push(omega_notes.notes.NoteLoadIssue {
+                file_name: "images",
+                message: "A nota foi apagada, mas não foi possível limpar imagens sem referência.",
+                recovery_path: .None,
+                recovered: false,
+            }),
+            omega_notes.app.runtime.RuntimeError { .. } => cleanup_issues.push(omega_notes.notes.NoteLoadIssue {
+                file_name: "images",
+                message: "A nota foi apagada, mas não foi possível limpar imagens sem referência.",
+                recovery_path: .None,
+                recovered: false,
+            }),
+        }
+    }
+    if removed_audio.len() > 0 || removed_video.len() > 0 {
+        try {
+            let (_, referenced_audio, referenced_video) = omega_notes.notes.referenced_media_ids(notes_directory, backups_directory)?
+            omega_notes.media.collect_unreferenced_media(notes_directory, "audio", removed_audio, referenced_audio)?
+            omega_notes.media.collect_unreferenced_media(notes_directory, "video", removed_video, referenced_video)?
+        } catch {
+            omega_notes.notes.NoteError { .. } => cleanup_issues.push(omega_notes.notes.NoteLoadIssue {
+                file_name: "media",
+                message: "A nota foi apagada, mas não foi possível limpar mídias sem referência.",
+                recovery_path: .None,
+                recovered: false,
+            }),
+            omega_notes.app.runtime.RuntimeError { .. } => cleanup_issues.push(omega_notes.notes.NoteLoadIssue {
+                file_name: "media",
+                message: "A nota foi apagada, mas não foi possível limpar mídias sem referência.",
+                recovery_path: .None,
+                recovered: false,
+            }),
+        }
+    }
+    cleanup_issues
+}
+
+pub fn list_deleted_notes(notes_directory: str) -> Vec<omega_notes.notes.StudyNote> needs { std.sys.Fs } fails { omega_notes.notes.NoteError } {
+    omega_notes.notes.deleted_notes(notes_directory)?
+}
+
+pub fn restore_deleted_note(
+    notes_directory: str,
+    backups_directory: str,
+    note_id: str,
+) -> omega_notes.notes.NoteSaveResult
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.notes.NoteError }
+{
+    omega_notes.notes.validate_note_id(note_id)?
+    if omega_notes.notes.existing_note(notes_directory, note_id)? is .Some(_) {
+        fail nerr("NOTE_ALREADY_EXISTS")
+    }
+    let archived: str = omega_notes.notes.note_path(omega_notes.notes.deleted_notes_directory(notes_directory), note_id)
+    let note: omega_notes.notes.StudyNote = omega_notes.notes.note_from_path_with_id(archived, note_id)?
+    let result: omega_notes.notes.NoteSaveResult = save_note_checked(notes_directory, backups_directory, note_id, note.title, note.document, .None)?
+    try { omega_notes.notes.remove_deleted_note(notes_directory, note_id)? } catch {
+        omega_notes.notes.NoteError { message } => result.cleanup_issues.push(omega_notes.notes.NoteLoadIssue {
+            file_name: ".undo",
+            message,
+            recovery_path: .None,
+            recovered: false,
+        }),
+    }
+    result
+}
+
+priv struct RenameSnapshot {
+    path: str
+    contents: Option<Vec<u8>>
+}
+
+pub fn rename_note(
+    notes_directory: str,
+    backups_directory: str,
+    note_id: str,
+    note_title: str,
+) -> Vec<omega_notes.notes.StudyNote>
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.notes.NoteError }
+{
+    omega_notes.notes.validate_note_id(note_id)?
+    omega_notes.notes.validate_note_title(note_title)?
+    omega_notes.notes.validate_note_title_length(note_title)?
+    let (summaries, issues, _) = collect_note_summaries(notes_directory, backups_directory)?
+    for issue in issues {
+        if issue.file_name == "notes" || issue.file_name.ends_with(".omega") {
+            fail nerr("NOTE_TITLE_CHECK_FAILED")
+        }
+    }
+    let current: Option<omega_notes.notes.NoteSummary> = .None
+    for summary in summaries {
+        if summary.id == note_id {
+            current = .Some(summary.clone())
+        }
+    }
+    let current_summary: omega_notes.notes.NoteSummary = match current {
+        .Some(summary) => summary,
+        .None => fail nerr("NOTE_NOT_FOUND"),
+    }
+    let next_title: str = note_title.trim()
+    if current_summary.title == next_title {
+        return []
+    }
+    let (notes_by_id, notes_by_title) = omega_notes.notes.note_title_indexes(summaries.clone())
+    let previous_key: str = omega_notes.notes.normalize_name(current_summary.title)
+    let updates: Vec<(str, str, omega_notes.notes.NoteDocument)> = Vec.new()
+    for summary in summaries {
+        let should_read: bool = summary.id == note_id
+        if !should_read {
+            for target in summary.links {
+                let key: str = omega_notes.notes.normalize_name(target)
+                if key == previous_key
+                    && !notes_by_id.contains(key.clone())
+                    && notes_by_title.lookup(key) is .Some(id) && id == note_id
+                {
+                    should_read = true
+                }
+            }
+        }
+        if !should_read {
+            continue
+        }
+        let path: str = omega_notes.notes.note_path(notes_directory, summary.id)
+        if !omega_notes.storage.is_safe_regular_file(path) {
+            fail nerr("NOTE_READ_FAILED")
+        }
+        let note: omega_notes.notes.StudyNote = omega_notes.notes.note_from_path_with_id(path, summary.id)?
+        let (document, links_changed) = omega_notes.notes.rename_resolved_note_links(
+            note.document.clone(),
+            current_summary.title,
+            next_title,
+            note_id,
+            notes_by_id.clone(),
+            notes_by_title.clone(),
+        )
+        if note.id == note_id || links_changed {
+            let title: str = if note.id == note_id { next_title.clone() } else { note.title.clone() }
+            updates.push((note.id, title, document))
+        }
+    }
+    updates.sort_by { a, b => a.0.cmp(b.0) }
+    let snapshots: Vec<RenameSnapshot> = Vec.new()
+    for update in updates {
+        let path: str = omega_notes.notes.note_path(notes_directory, update.0)
+        snapshots.push(RenameSnapshot { path: path.clone(), contents: omega_notes.storage.read_optional(path) })
+    }
+    let saved: Vec<omega_notes.notes.StudyNote> = Vec.new()
+    let write_failed: bool = false
+    for update in updates {
+        try {
+            let note: omega_notes.notes.StudyNote = omega_notes.notes.write_note(notes_directory, backups_directory, update.0, update.1, update.2)?
+            saved.push(note)
+        } catch {
+            omega_notes.notes.NoteError { message } => {
+                write_failed = true
+                for snapshot in snapshots {
+                    if snapshot.contents is .Some(bytes) {
+                        try { omega_notes.storage.atomic_write(snapshot.path, bytes)? } catch { omega_notes.storage.StorageError { .. } => {} }
+                    }
+                }
+                fail nerr(message)
+            }
+        }
+    }
+    update_cached_note_summaries(notes_directory, saved.clone())
+    saved
+}

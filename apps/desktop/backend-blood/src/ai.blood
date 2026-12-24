@@ -1,0 +1,339 @@
+namespace omega_notes.ai
+
+pub struct AiState {
+    pub connected: bool
+}
+
+pub fn new_ai_state() -> AiState {
+    AiState { connected: false }
+}
+
+fn aerr(message: str) -> omega_notes.app.runtime.RuntimeError {
+    omega_notes.app.runtime.error(message)
+}
+
+fn valid_provider(provider: str) -> bool {
+    provider == "codex" || provider == "claude" || provider == "opencode" || provider == "antigravity"
+}
+
+fn canonical_uuid(value: str) -> bool {
+    try {
+        let parsed: std.Uuid = std.Uuid.parse(value)?
+        parsed.text() == value
+    } catch {
+        std.Malformed { .. } => false,
+    }
+}
+
+pub fn data_directory(app: omega_notes.app.runtime.AppContext, vault_id: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let directory: str = omega_notes.app.runtime.app_directory(app)?
+    let registry: omega_notes.vaults.VaultRegistry = try { omega_notes.vaults.read_vault_registry(directory)? } catch {
+        omega_notes.vaults.VaultError { .. } => fail aerr("AI_INVALID_VAULT"),
+    }
+    let vault: Option<omega_notes.vaults.Vault> = .None
+    for candidate in registry.vaults {
+        if candidate.id == vault_id { vault = .Some(candidate.clone()) }
+    }
+    let found: omega_notes.vaults.Vault = match vault { .Some(v) => v, .None => fail aerr("AI_INVALID_VAULT") }
+    let root: str = try { omega_notes.vaults.vault_directory(directory, found)? } catch {
+        omega_notes.vaults.VaultError { .. } => fail aerr("AI_INVALID_VAULT"),
+    }
+    if !omega_notes.storage.is_safe_directory(root) {
+        fail aerr("AI_INVALID_VAULT")
+    }
+    let folder: str = std.path.join(root, "ia")
+    if omega_notes.storage.file_exists(folder) {
+        if !omega_notes.storage.is_safe_directory(folder) {
+            fail aerr("AI_INVALID_VAULT")
+        }
+    } else {
+        try { std.sys.Fs.create_dir(folder.clone())? } catch { std.sys.IoError { .. } => fail aerr("AI_STORAGE_FAILED") }
+    }
+    folder
+}
+
+fn provider_filename(provider: str) -> str fails { omega_notes.app.runtime.RuntimeError } {
+    if provider == "codex" { "codex.json" }
+    else if provider == "claude" { "claude.json" }
+    else if provider == "opencode" { "opencode.json" }
+    else if provider == "antigravity" { "antigravity.json" }
+    else { fail aerr("AI_INVALID_PROVIDER") }
+}
+
+fn decode_default_chat(text: str) -> std.json.Value {
+    let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(text)?) } catch { std.json.Bad { .. } => .None }
+    match parsed {
+        .Some(v) => v,
+        .None => std.json.Value.parse("{\"messages\":[],\"referenceTitles\":{},\"draft\":\"\",\"model\":\"\",\"effort\":\"\",\"fast\":false}") catch { std.json.Bad { .. } => std.json.Value.Null },
+    }
+}
+
+pub fn read_ai_chat(app: omega_notes.app.runtime.AppContext, vault_id: str, provider: str) -> std.json.Value needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let _ = valid_provider(provider)
+    let folder: str = data_directory(app, vault_id)?
+    let path: str = std.path.join(folder, provider_filename(provider)?)
+    if !omega_notes.storage.file_exists(path) {
+        return decode_default_chat("")
+    }
+    if !omega_notes.storage.is_safe_regular_file(path) {
+        fail aerr("AI_STORAGE_FAILED")
+    }
+    let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch { std.sys.IoError { .. } => .None }
+    if st is .Some(info) && info.len > 16 * 1024 * 1024 {
+        fail aerr("AI_STORAGE_FAILED")
+    }
+    let text: str = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail aerr("AI_STORAGE_FAILED"),
+        std.Malformed { .. } => fail aerr("AI_STORAGE_FAILED"),
+    }
+    try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => fail aerr("AI_STORAGE_FAILED") }
+}
+
+pub fn save_ai_chat(app: omega_notes.app.runtime.AppContext, vault_id: str, provider: str, chat: std.json.Value) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let _ = valid_provider(provider)
+    let folder: str = data_directory(app, vault_id)?
+    let path: str = std.path.join(folder, provider_filename(provider)?)
+    if omega_notes.storage.file_exists(path) && !omega_notes.storage.is_safe_regular_file(path) {
+        fail aerr("AI_STORAGE_FAILED")
+    }
+    let encoded: str = std.json.Value.encode(chat)
+    let pretty: str = try { std.json.format_pretty(encoded)? } catch { std.json.Bad { .. } => fail aerr("AI_STORAGE_FAILED") }
+    if pretty.len() > 16 * 1024 * 1024 {
+        fail aerr("AI_STORAGE_FAILED")
+    }
+    try { omega_notes.storage.atomic_write(path, std.bytes.of_str(pretty))? } catch { omega_notes.storage.StorageError { .. } => fail aerr("AI_STORAGE_FAILED") }
+}
+
+pub fn clear_ai_chats(mut app: omega_notes.app.runtime.AppContext) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    app.ai.connected = false
+    let directory: str = omega_notes.app.runtime.app_directory(app)?
+    let registry: omega_notes.vaults.VaultRegistry = try { omega_notes.vaults.read_vault_registry(directory)? } catch { omega_notes.vaults.VaultError { .. } => return }
+    for vault in registry.vaults {
+        let root: str = try { omega_notes.vaults.vault_directory(directory, vault.clone())? } catch { omega_notes.vaults.VaultError { .. } => continue }
+        let ia: str = std.path.join(root, "ia")
+        if !omega_notes.storage.is_safe_directory(ia) {
+            continue
+        }
+        for name in ["codex.json", "claude.json", "opencode.json", "antigravity.json"] {
+            let path: str = std.path.join(ia, name)
+            if omega_notes.storage.file_exists(path) {
+                try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} }
+            }
+        }
+    }
+}
+
+pub fn ai_connect(app: omega_notes.app.runtime.AppContext) -> std.json.Value fails { omega_notes.app.runtime.RuntimeError } {
+    let _ = app
+    fail aerr("AI_DISCONNECTED")
+}
+
+pub fn ai_status(_app: omega_notes.app.runtime.AppContext) -> std.json.Value fails { omega_notes.app.runtime.RuntimeError } {
+    fail aerr("AI_DISCONNECTED")
+}
+
+pub fn ai_login(_app: omega_notes.app.runtime.AppContext) -> str fails { omega_notes.app.runtime.RuntimeError } {
+    fail aerr("AI_DISCONNECTED")
+}
+
+pub fn ai_models(_app: omega_notes.app.runtime.AppContext) -> std.json.Value fails { omega_notes.app.runtime.RuntimeError } {
+    fail aerr("AI_DISCONNECTED")
+}
+
+pub fn ai_send(
+    _app: omega_notes.app.runtime.AppContext,
+    _vault_id: str,
+    request_id: str,
+    text: str,
+    _model: Option<str>,
+    _effort: Option<str>,
+    _fast: bool,
+    _purpose: Option<str>,
+) -> std.json.Value fails { omega_notes.app.runtime.RuntimeError } {
+    if text.trim().is_empty() || text.len() > 32_000 || !canonical_uuid(request_id) {
+        fail aerr("AI_INVALID_MESSAGE")
+    }
+    fail aerr("AI_DISCONNECTED")
+}
+
+pub fn ai_steer(_app: omega_notes.app.runtime.AppContext, _vault_id: str, request_id: str, text: str) -> std.json.Value fails { omega_notes.app.runtime.RuntimeError } {
+    if text.trim().is_empty() || text.len() > 32_000 || !canonical_uuid(request_id) {
+        fail aerr("AI_INVALID_MESSAGE")
+    }
+    fail aerr("AI_DISCONNECTED")
+}
+
+pub fn ai_cancel(_app: omega_notes.app.runtime.AppContext, _vault_id: str, _clear: bool, _request_id: Option<str>) -> () {
+}
+
+pub fn ai_disconnect(mut app: omega_notes.app.runtime.AppContext) -> () {
+    app.ai.connected = false
+}
+
+pub fn ai_installed_providers() -> std.json.Value {
+    decode_default_chat("[]")
+}
+
+pub fn ai_cli_connect(_app: omega_notes.app.runtime.AppContext, provider: str) -> std.json.Value fails { omega_notes.app.runtime.RuntimeError } {
+    if !valid_provider(provider) { fail aerr("AI_INVALID_PROVIDER") }
+    fail aerr("AI_DISCONNECTED")
+}
+
+pub fn ai_cli_status(_app: omega_notes.app.runtime.AppContext, provider: str) -> std.json.Value fails { omega_notes.app.runtime.RuntimeError } {
+    if !valid_provider(provider) { fail aerr("AI_INVALID_PROVIDER") }
+    fail aerr("AI_DISCONNECTED")
+}
+
+pub fn ai_cli_models(_app: omega_notes.app.runtime.AppContext, provider: str) -> std.json.Value fails { omega_notes.app.runtime.RuntimeError } {
+    if !valid_provider(provider) { fail aerr("AI_INVALID_PROVIDER") }
+    fail aerr("AI_DISCONNECTED")
+}
+
+pub fn ai_cli_login(_app: omega_notes.app.runtime.AppContext, provider: str) -> () fails { omega_notes.app.runtime.RuntimeError } {
+    if !valid_provider(provider) { fail aerr("AI_INVALID_PROVIDER") }
+    fail aerr("AI_DISCONNECTED")
+}
+
+pub fn ai_cli_send(
+    _app: omega_notes.app.runtime.AppContext,
+    provider: str,
+    _vault_id: str,
+    request_id: str,
+    text: str,
+    model: Option<str>,
+    _effort: Option<str>,
+    _purpose: Option<str>,
+) -> std.json.Value fails { omega_notes.app.runtime.RuntimeError } {
+    if !valid_provider(provider) { fail aerr("AI_INVALID_PROVIDER") }
+    if text.trim().is_empty() || text.len() > 32_000 || !canonical_uuid(request_id) {
+        fail aerr("AI_INVALID_MESSAGE")
+    }
+    if model is .Some(m) && (m.len() > 300 || m.contains("\n") || m.contains("\r")) {
+        fail aerr("AI_INVALID_MESSAGE")
+    }
+    fail aerr("AI_DISCONNECTED")
+}
+
+pub fn ai_cli_cancel(_app: omega_notes.app.runtime.AppContext, provider: str, _vault_id: str, _clear: bool, _request_id: Option<str>) -> () fails { omega_notes.app.runtime.RuntimeError } {
+    if !valid_provider(provider) { fail aerr("AI_INVALID_PROVIDER") }
+}
+
+pub fn ai_cli_disconnect(_app: omega_notes.app.runtime.AppContext, provider: str) -> () fails { omega_notes.app.runtime.RuntimeError } {
+    if !valid_provider(provider) { fail aerr("AI_INVALID_PROVIDER") }
+}
+
+pub fn complete_ai_link_request(
+    _app: omega_notes.app.runtime.AppContext,
+    ticket: str,
+    _connection_id: str,
+    _vault_id: str,
+    _request_id: str,
+    _approved: bool,
+    _error: Option<str>,
+) -> () fails { omega_notes.app.runtime.RuntimeError } {
+    if ticket.is_empty() { fail aerr("AI_LINK_REQUEST_INVALID") }
+}
+
+fn study_kind_folder(kind: str) -> Option<str> {
+    if kind == "flashcards" { .Some("flashcards") }
+    else if kind == "quiz" { .Some("quiz") }
+    else if kind == "written" { .Some("written") }
+    else if kind == "cloze" { .Some("cloze") }
+    else if kind == "correction" { .Some("correction") }
+    else { .None }
+}
+
+fn study_path(app: omega_notes.app.runtime.AppContext, vault_id: str, kind: str, study_id: str, create: bool) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let folder_name: str = match study_kind_folder(kind) { .Some(f) => f, .None => fail aerr("STUDY_STORAGE_FAILED") }
+    if !canonical_uuid(study_id) { fail aerr("STUDY_STORAGE_FAILED") }
+    let ia: str = data_directory(app, vault_id)?
+    let base: str = std.path.join(ia, "studies")
+    if create {
+        try { std.sys.Fs.make_dir_all(base.clone())? } catch { std.sys.IoError { .. } => fail aerr("STUDY_STORAGE_FAILED") }
+    } else if !omega_notes.storage.is_safe_directory(base) {
+        fail aerr("STUDY_NOT_FOUND")
+    }
+    let parent: str = std.path.join(base, folder_name)
+    if create {
+        try { std.sys.Fs.make_dir_all(parent.clone())? } catch { std.sys.IoError { .. } => fail aerr("STUDY_STORAGE_FAILED") }
+    } else if !omega_notes.storage.is_safe_directory(parent) {
+        fail aerr("STUDY_NOT_FOUND")
+    }
+    let path: str = std.path.join(parent, "${study_id}.json")
+    if omega_notes.storage.file_exists(path) && !omega_notes.storage.is_safe_regular_file(path) {
+        fail aerr("STUDY_STORAGE_FAILED")
+    }
+    path
+}
+
+pub fn read_studies(app: omega_notes.app.runtime.AppContext, vault_id: str) -> Vec<std.json.Value> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let ia: str = data_directory(app, vault_id)?
+    let base: str = std.path.join(ia, "studies")
+    let out: Vec<std.json.Value> = Vec.new()
+    if !omega_notes.storage.is_safe_directory(base) {
+        return out
+    }
+    let kinds: [str; 5] = ["flashcards", "quiz", "written", "cloze", "correction"]
+    for kind in kinds {
+        let parent: str = std.path.join(base, kind)
+        if !omega_notes.storage.is_safe_directory(parent) { continue }
+        let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(parent)? } catch { std.sys.IoError { .. } => fail aerr("STUDY_STORAGE_FAILED") }
+        for entry in entries {
+            let path: str = std.path.join(parent, entry.name.clone())
+            if omega_notes.notes.note_file_extension(path) != .Some("json") { continue }
+            if !omega_notes.storage.is_safe_regular_file(path) { continue }
+            let text: str = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => continue, std.Malformed { .. } => continue }
+            let value: Option<std.json.Value> = try { .Some(std.json.Value.parse(text)?) } catch { std.json.Bad { .. } => .None }
+            if value is .Some(v) { out.push(v) }
+        }
+    }
+    out
+}
+
+pub fn read_study(app: omega_notes.app.runtime.AppContext, vault_id: str, study_id: str, kind: str) -> std.json.Value needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let path: str = study_path(app, vault_id, kind, study_id, false)?
+    if !omega_notes.storage.file_exists(path) {
+        fail aerr("STUDY_NOT_FOUND")
+    }
+    let text: str = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail aerr("STUDY_STORAGE_FAILED"),
+        std.Malformed { .. } => fail aerr("STUDY_STORAGE_FAILED"),
+    }
+    try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => fail aerr("STUDY_STORAGE_FAILED") }
+}
+
+pub fn save_study(app: omega_notes.app.runtime.AppContext, vault_id: str, study: std.json.Value) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let id: str = match study.get_view("id") { .Some(v) => v.as_str() ?? "", .None => fail aerr("STUDY_INVALID") }
+    let kind: str = match study.get_view("kind") { .Some(v) => v.as_str() ?? "", .None => fail aerr("STUDY_INVALID") }
+    let path: str = study_path(app, vault_id, kind, id, true)?
+    let encoded: str = std.json.Value.encode(study)
+    let pretty: str = try { std.json.format_pretty(encoded)? } catch { std.json.Bad { .. } => fail aerr("STUDY_STORAGE_FAILED") }
+    if pretty.len() > 4_000_000 { fail aerr("STUDY_STORAGE_FAILED") }
+    try { omega_notes.storage.atomic_write(path, std.bytes.of_str(pretty))? } catch { omega_notes.storage.StorageError { .. } => fail aerr("STUDY_STORAGE_FAILED") }
+}
+
+pub fn delete_study(app: omega_notes.app.runtime.AppContext, vault_id: str, study_id: str, kind: str) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let path: str = study_path(app, vault_id, kind, study_id, false)?
+    if omega_notes.storage.file_exists(path) {
+        try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => fail aerr("STUDY_STORAGE_FAILED") }
+    }
+}
+
+pub fn save_study_progress(app: omega_notes.app.runtime.AppContext, vault_id: str, study_id: str, kind: str, _progress: std.json.Value) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let _path: str = study_path(app, vault_id, kind, study_id, false)?
+}
+
+pub fn prepare_study_context(app: omega_notes.app.runtime.AppContext, vault_id: str, request_id: str, _items: std.json.Value) -> std.json.Value needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    if !canonical_uuid(request_id) { fail aerr("AI_INVALID_MESSAGE") }
+    let _ = data_directory(app, vault_id)?
+    decode_default_chat("{\"requestId\":\"${request_id}\"}")
+}
+
+pub fn validate_study_context(app: omega_notes.app.runtime.AppContext, vault_id: str, request_id: str) -> bool needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    if !canonical_uuid(request_id) { fail aerr("AI_INVALID_MESSAGE") }
+    let _ = data_directory(app, vault_id)?
+    true
+}
+
+pub fn release_study_context(_request_id: str) -> () {
+}

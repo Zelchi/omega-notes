@@ -1,0 +1,137 @@
+namespace omega_notes.storage
+
+@derive(std.Eq, std.Show)
+pub struct StorageError {
+    pub message: str
+}
+
+pub fn storage_error(message: str) -> StorageError {
+    StorageError { message: message.clone() }
+}
+
+pub fn read_optional(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let exists: bool = try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+    if !exists {
+        return .None
+    }
+    try { .Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .None }
+}
+
+pub fn file_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn is_safe_directory(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let st: std.sys.Stat = std.sys.Fs.lstat(path)?
+        st.kind is .Dir
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+pub fn is_safe_regular_file(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let st: std.sys.Stat = std.sys.Fs.lstat(path)?
+        st.kind is .File
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+pub fn ensure_key_directory(app_directory: str) -> () needs { std.sys.Fs } fails { StorageError } {
+    let path: str = std.path.join(app_directory, ".key")
+    try {
+        std.sys.Fs.create_dir_mode(path, 0o700)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .Exists) {
+                fail StorageError { message: "Não foi possível criar a pasta .key." }
+            }
+        }
+    }
+    let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch {
+        std.sys.IoError { .. } => fail StorageError { message: "Não foi possível acessar a pasta .key." },
+    }
+    match st {
+        .Some(info) => if !(info.kind is .Dir) {
+            fail StorageError { message: "A pasta .key precisa ser um diretório local." }
+        },
+        .None => {}
+    }
+}
+
+/// Writes `bytes` atomically; when `expected` is set, refuses to replace a file whose
+/// current bytes differ (mirroring Rust `storage::atomic_write_checked`).
+pub fn atomic_write_checked(
+    path: str,
+    bytes: [u8],
+    backup: Option<str>,
+    expected: Option<Vec<u8>>,
+) -> () needs { std.sys.Fs } fails { StorageError } {
+    if expected is .Some(want) {
+        let current: Option<Vec<u8>> = read_optional(path)
+        if current is .None {
+            fail StorageError { message: "NOTE_EXTERNAL_CONFLICT" }
+        }
+        if current is .Some(have) && have != want {
+            fail StorageError { message: "NOTE_EXTERNAL_CONFLICT" }
+        }
+    }
+    if backup is .Some(backup_path) && file_exists(path) {
+        try { std.sys.Fs.copy_file(path, backup_path)? } catch {
+            std.sys.IoError { .. } => fail StorageError { message: "Não foi possível gravar o arquivo com segurança." },
+        }
+    }
+    if expected is .Some(want) {
+        let current: Option<Vec<u8>> = read_optional(path)
+        let mismatch: bool = match current {
+            .None => true,
+            .Some(have) => have != want,
+        }
+        if mismatch {
+            fail StorageError { message: "NOTE_EXTERNAL_CONFLICT" }
+        }
+    }
+    try { std.sys.Fs.write_atomic(path, bytes)? } catch {
+        std.sys.IoError { .. } => fail StorageError { message: "Não foi possível gravar o arquivo com segurança." },
+    }
+}
+
+pub fn atomic_write(path: str, bytes: [u8]) -> () needs { std.sys.Fs } fails { StorageError } {
+    atomic_write_checked(path, bytes, .None, .None)?
+}
+
+pub fn atomic_copy(source: str, destination: str) -> () needs { std.sys.Fs } fails { StorageError } {
+    let bytes: Vec<u8> = try { std.sys.Fs.read(source)? } catch {
+        std.sys.IoError { .. } => fail StorageError { message: "Não foi possível salvar o arquivo com segurança." },
+    }
+    atomic_write(destination, bytes)?
+}
+
+pub fn preserve_recovery_copy(path: str, directory: str) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { StorageError } {
+    let recovery_directory: str = std.path.join(directory, "Recuperação")
+    try { std.sys.Fs.make_dir_all(recovery_directory)? } catch {
+        std.sys.IoError { .. } => fail StorageError { message: "Não foi possível criar a pasta de recuperação." },
+    }
+    let file_name: str = try { std.path.file_name(path)? } catch {
+        NotFound { .. } => fail StorageError { message: "Nome de arquivo inválido." },
+    }
+    let bytes: Vec<u8> = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { .. } => fail StorageError { message: "Não foi possível copiar o arquivo original." },
+    }
+    let base: str = std.path.join(recovery_directory, "${file_name}.recovery")
+    let target: str = if file_exists(base) {
+        if read_optional(base) is .Some(existing) && existing == bytes {
+            return base
+        }
+        let suffix: str = try { std.Uuid.v7()?.text() } catch {
+            std.os.Errno { .. } => fail StorageError { message: "Não foi possível gerar o nome da cópia de recuperação." },
+        }
+        std.path.join(recovery_directory, "${file_name}.${suffix}.recovery")
+    } else {
+        base
+    }
+    atomic_write(target, bytes)?
+    target
+}

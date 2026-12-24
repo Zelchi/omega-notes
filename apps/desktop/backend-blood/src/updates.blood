@@ -1,0 +1,313 @@
+namespace omega_notes.updates
+
+priv const ENDPOINT: str = "https://github.com/Zelchi/omega-notes/releases/latest/download/native-latest.json"
+priv const PUBKEY: str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDBCOTM5RTMzM0M4RjI1M0IKUldRN0pZODhNNTZUQzhjU0liVGxJQnMzeE85VGFmMzRkK0Rqd0FCSVJhRVFWa0hnd2M1UHYzcXIK"
+pub const CURRENT_VERSION: str = "0.8.15"
+priv const MAX_PACKAGE_BYTES: u64 = 512 * 1024 * 1024
+
+@derive(std.Json)
+pub struct Config {
+    pub endpoint: str
+    pub pubkey: str
+}
+
+@derive(std.Json)
+pub struct Package {
+    pub url: str
+    pub signature: str
+}
+
+@derive(std.Json)
+pub struct Manifest {
+    pub version: str
+    pub notes: str = ""
+    pub packages: Map<str, Map<str, Package>> = Map.new<str, Map<str, Package>>()
+}
+
+@derive(std.Json)
+pub struct Pending {
+    pub version: str
+    pub package: Package
+    pub format: str
+    pub staged_path: Option<str> = .None
+}
+
+pub struct UpdateState {
+    pub pending: Option<Pending>
+}
+
+pub fn new_update_state() -> UpdateState {
+    UpdateState { pending: .None }
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct UpdateInfo {
+    pub version: str
+    pub body: str
+}
+
+@derive(std.Json)
+pub struct InstallResult {
+    pub installed: bool
+}
+
+fn uerr(message: str) -> omega_notes.app.runtime.RuntimeError {
+    omega_notes.app.runtime.error(message)
+}
+
+fn config() -> Config {
+    Config { endpoint: ENDPOINT, pubkey: PUBKEY }
+}
+
+fn installed_format() -> Option<str> needs { std.sys.Process } {
+    let executable: str = try { std.sys.Process.self_path()? } catch { std.sys.IoError { .. } => return .None }
+    let deb_cmd: std.sys.Command = std.sys.Command { program: "/usr/bin/dpkg-query", args: ["-S", executable.clone()], cwd: "", env: .None, stdout: .Capture, stderr: .Capture, timeout_ns: 5_000_000_000 }
+    let deb_out: Option<std.sys.Output> = try { .Some(std.sys.Process.run(deb_cmd)?) } catch { _ => .None }
+    if deb_out is .Some(result) {
+        if result.status is .Code { code } && code == 0 {
+            for line in result.stdout.lines() {
+                if line.starts_with("omega-notes:") || line.starts_with("omega-notes:amd64:") {
+                    return .Some("deb")
+                }
+            }
+        }
+    }
+    let rpm_cmd: std.sys.Command = std.sys.Command { program: "/usr/bin/rpm", args: ["-qf", "--qf", "%{NAME}", executable], cwd: "", env: .None, stdout: .Capture, stderr: .Capture, timeout_ns: 5_000_000_000 }
+    let rpm_out: Option<std.sys.Output> = try { .Some(std.sys.Process.run(rpm_cmd)?) } catch { _ => .None }
+    if rpm_out is .Some(result) {
+        if result.status is .Code { code } && code == 0 && result.stdout.trim() == "omega-notes" {
+            return .Some("rpm")
+        }
+    }
+    .None
+}
+
+pub fn ready() -> bool needs { std.sys.Process } {
+    installed_format() is .Some(_)
+}
+
+fn parse_version(raw: str) -> Option<(u64, u64, u64)> {
+    let base: str = raw.trim().clone()
+    let trimmed: str = if base.starts_with("v") { base[1..].clone() } else { base }
+    let core: str = trimmed.split("-").get_cloned(0) ?? trimmed
+    let parts: Vec<str> = core.split(".")
+    if parts.len() < 3 {
+        return .None
+    }
+    let major: u64 = std.num.parse_u64(parts[0]) catch { _ => return .None }
+    let minor: u64 = std.num.parse_u64(parts[1]) catch { _ => return .None }
+    let patch: u64 = std.num.parse_u64(parts[2]) catch { _ => return .None }
+    .Some((major, minor, patch))
+}
+
+fn platform_string() -> Option<str> needs { std.sys.Env } {
+    let os_name: str = match std.os.target() {
+        .Linux => "linux",
+        .MacOs => "macos",
+        .Windows => "windows",
+        _ => return .None,
+    }
+    let arch: str = match std.os.host_arch() {
+        .Some(.X86_64) => "x86_64",
+        .Some(.Aarch64) => "aarch64",
+        .None => return .None,
+    }
+    .Some("${os_name}-${arch}")
+}
+
+fn select_package(manifest: Manifest, format: str) -> Option<Pending> needs { std.sys.Env } {
+    let remote: (u64, u64, u64) = match parse_version(manifest.version.clone()) { .Some(v) => v, .None => return .None }
+    let current: (u64, u64, u64) = match parse_version(CURRENT_VERSION.clone()) { .Some(v) => v, .None => return .None }
+    if remote.0 < current.0 || (remote.0 == current.0 && remote.1 < current.1) || (remote.0 == current.0 && remote.1 == current.1 && remote.2 <= current.2) {
+        return .None
+    }
+    let platform: str = platform_string() ?? ""
+    let by_format: Option<Map<str, Package>> = manifest.packages.lookup(platform)
+    if by_format is .None {
+        return .None
+    }
+    let pkg: Option<Package> = (by_format ?? Map.new<str, Package>()).lookup(format)
+    if pkg is .None {
+        return .None
+    }
+    let package: Package = pkg ?? Package { url: "", signature: "" }
+    let lower_url: str = std.text.ascii_lower_str(package.url)
+    if !lower_url.starts_with("https://") || !lower_url.ends_with(".${format}") || package.signature.trim().is_empty() {
+        return .None
+    }
+    let version_text: str = "${remote.0}.${remote.1}.${remote.2}"
+    .Some(Pending { version: version_text, package, format: format.clone(), staged_path: .None })
+}
+
+fn decode_key_or_signature(value: str) -> Option<str> {
+    let bytes: [u8] = std.bytes.of_str(value.trim())
+    let decoded: Vec<u8> = std.enc.base64_decode_vec(bytes, .Standard) catch { std.Malformed { .. } => return .None }
+    .Some(std.text.from_utf8_lossy(decoded).clone())
+}
+
+fn decode_minisign_line(text: str, line_index: u64) -> Option<Vec<u8>> {
+    let lines: Vec<str> = text.lines()
+    if lines.len() <= line_index {
+        return .None
+    }
+    let line: str = lines[line_index].trim()
+    let decoded: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(line), .Standard) catch { std.Malformed { .. } => return .None }
+    .Some(decoded)
+}
+
+fn verify_minisign(bytes: [u8], signature_b64: str, public_key_b64: str) -> bool {
+    let key_text: Option<str> = decode_key_or_signature(public_key_b64)
+    let sig_text: Option<str> = decode_key_or_signature(signature_b64)
+    if key_text is .None || sig_text is .None {
+        return false
+    }
+    let key_data: Option<Vec<u8>> = decode_minisign_line(key_text ?? "", 1u64)
+    let sig_data: Option<Vec<u8>> = decode_minisign_line(sig_text ?? "", 1u64)
+    if key_data is .None || sig_data is .None {
+        return false
+    }
+    let kd: Vec<u8> = key_data ?? []
+    let sd: Vec<u8> = sig_data ?? []
+    if kd.len() != 42 || sd.len() != 74 {
+        return false
+    }
+    let public_key: [u8; 32] = [0u8; 32]
+    for i in 0..32 {
+        public_key[i] = kd[10 + i]
+    }
+    let algorithm: str = std.text.from_utf8_lossy(sd[0..2])
+    let signature: [u8] = sd[10..74]
+    if algorithm == "ED" {
+        let digest: [u8; 64] = std.crypto.blake2b_512(bytes)
+        std.crypto.ed25519_verify_bytes(public_key, digest, signature) is .Valid
+    } else if algorithm == "Ed" {
+        std.crypto.ed25519_verify_bytes(public_key, bytes, signature) is .Valid
+    } else {
+        false
+    }
+}
+
+pub fn verify_release(path: str, signature_path: str) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let bytes: Vec<u8> = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => fail uerr("Não foi possível ler o pacote de atualização.") }
+    let sig: str = try { std.sys.Fs.read_text(signature_path)? } catch {
+        std.sys.IoError { .. } => fail uerr("Não foi possível ler a assinatura da atualização."),
+        std.Malformed { .. } => fail uerr("Não foi possível ler a assinatura da atualização."),
+    }
+    if !verify_minisign(bytes, sig, config().pubkey) {
+        fail uerr("Invalid update signature")
+    }
+}
+
+pub fn check(mut app: omega_notes.app.runtime.AppContext) -> Option<UpdateInfo>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.TlsRoots, http.Client, http.ClientFetchCtrl }
+    fails { omega_notes.app.runtime.RuntimeError }
+{
+    if !ready() {
+        return .None
+    }
+    let format_opt: Option<str> = installed_format()
+    if format_opt is .None {
+        fail uerr("Update installation unsupported")
+    }
+    let format: str = format_opt ?? ""
+    let request: http.ClientRequest = http.ClientRequest.get(ENDPOINT)
+        .with_timeout(http.ClientTimeout { connect_ms: 15_000, headers_ms: 15_000, idle_ms: 15_000, total_ms: 15_000 })
+        .with_max_response_bytes(1024 * 1024)
+    let response: http.ClientResponse = http.Client.execute(request) catch { _ => fail uerr("Update manifest request failed") }
+    if !response.is_ok() {
+        fail uerr("Update manifest request failed")
+    }
+    let text: str = response.text() catch { _ => fail uerr("Update manifest request failed") }
+    let manifest: Manifest = std.json.decode<Manifest>(text) catch { std.json.Bad { .. } => fail uerr("Update manifest invalid") }
+    let notes: str = manifest.notes.clone()
+    let pending: Option<Pending> = select_package(manifest, format)
+    if pending is .Some(found) {
+        let info: UpdateInfo = UpdateInfo { version: found.version.clone(), body: notes }
+        app.updates.pending = .Some(found)
+        .Some(info)
+    } else {
+        app.updates.pending = .None
+        .None
+    }
+}
+
+pub fn download(mut app: omega_notes.app.runtime.AppContext, version: str) -> ()
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.Client, http.ClientFetchCtrl, std.sys.Env }
+    fails { omega_notes.app.runtime.RuntimeError }
+{
+    let pending: Option<Pending> = match app.updates.pending {
+        .Some(p) => if p.version == version { .Some(p.clone()) } else { .None },
+        .None => .None,
+    }
+    if pending is .None {
+        fail uerr("Update is no longer available")
+    }
+    let selected: Pending = pending ?? Pending { version: "", package: Package { url: "", signature: "" }, format: "" }
+    let request: http.ClientRequest = http.ClientRequest.get(selected.package.url)
+        .with_timeout(http.ClientTimeout { connect_ms: 60_000, headers_ms: 60_000, idle_ms: 600_000, total_ms: 600_000 })
+        .with_max_response_bytes(MAX_PACKAGE_BYTES)
+    let response: http.ClientResponse = http.Client.execute(request) catch { _ => fail uerr("Update download failed") }
+    if !response.is_ok() {
+        fail uerr("Update download failed")
+    }
+    let bytes: [u8] = response.bytes()
+    if bytes.len() > MAX_PACKAGE_BYTES {
+        fail uerr("Update package too large")
+    }
+    let app_dir: str = omega_notes.app.runtime.app_directory(app)?
+    let updates_dir: str = std.path.join(app_dir, ".updates")
+    try { std.sys.Fs.make_dir_all(updates_dir)? } catch { std.sys.IoError { .. } => fail uerr("Não foi possível preparar a atualização.") }
+    let suffix: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail uerr("Não foi possível preparar a atualização.") }
+    let path: str = std.path.join(updates_dir, "omega-notes-${suffix}.${selected.format}")
+    try { omega_notes.storage.atomic_write(path, bytes)? } catch { omega_notes.storage.StorageError { .. } => fail uerr("Update download failed") }
+    if !verify_minisign(bytes, selected.package.signature, config().pubkey) {
+        fail uerr("Invalid update signature")
+    }
+    let stored: Pending = selected.clone()
+    stored.staged_path = .Some(path.clone())
+    app.updates.pending = .Some(stored)
+}
+
+pub fn install(mut app: omega_notes.app.runtime.AppContext, version: str) -> InstallResult
+    needs { std.sys.Fs, std.sys.Process }
+    fails { omega_notes.app.runtime.RuntimeError }
+{
+    let pending: Option<Pending> = match app.updates.pending {
+        .Some(p) => if p.version == version { .Some(p.clone()) } else { .None },
+        .None => .None,
+    }
+    if pending is .None {
+        fail uerr("Update is no longer available")
+    }
+    let selected: Pending = pending ?? Pending { version: "", package: Package { url: "", signature: "" }, format: "" }
+    let path: str = match selected.staged_path {
+        .Some(p) => p,
+        .None => fail uerr("Update not downloaded"),
+    }
+    let bytes: Vec<u8> = try { std.sys.Fs.read(path.clone())? } catch { std.sys.IoError { .. } => fail uerr("Não foi possível ler o pacote de atualização.") }
+    if !verify_minisign(bytes, selected.package.signature, config().pubkey) {
+        fail uerr("Invalid update signature")
+    }
+    let manager: str = if selected.format == "deb" {
+        "/usr/bin/apt-get"
+    } else if selected.format == "rpm" {
+        "/usr/bin/dnf"
+    } else {
+        fail uerr("Unsupported package format")
+    }
+    let command: std.sys.Command = std.sys.Command {
+        program: "/usr/bin/pkexec",
+        args: [manager, "install", "-y", path],
+        cwd: "",
+        env: .None,
+        stdout: .Capture,
+        stderr: .Capture,
+        timeout_ns: 600_000_000_000,
+    }
+    let output: std.sys.Output = try { std.sys.Process.run(command)? } catch {
+        std.sys.IoError { .. } => fail uerr("Installation canceled or failed"),
+        std.sys.Nonzero { output } => fail uerr("Installation canceled or failed: ${output.stderr}"),
+    }
+    InstallResult { installed: true }
+}

@@ -1,0 +1,230 @@
+namespace omega_notes.vaults
+
+fn char_count(value: str) -> u64 {
+    let count: u64 = 0
+    for _c in value.chars() {
+        count += 1
+    }
+    count
+}
+
+pub fn active_vault_directories(directory: str, vault: Vault) -> (str, str) needs { std.sys.Fs } fails { VaultError } {
+    let notes_directory: str = vault_notes_dir(directory, vault.clone())?
+    ensure_vault_directories(vault_directory(directory, vault.clone())?)?
+    let backups_directory: str = vault_backups_directory(directory, vault.id)
+    try { std.sys.Fs.make_dir_all(backups_directory)? } catch {
+        std.sys.IoError { .. } => fail verr("Não foi possível abrir os arquivos temporários do vault."),
+    }
+    (notes_directory, backups_directory)
+}
+
+pub fn initialize_active_vault(directory: str) -> Option<(str, str, str)> needs { std.sys.Fs } fails { VaultError } {
+    let registry: VaultRegistry = read_vault_registry(directory)?
+    recover_vault_deletions(directory, registry.clone())?
+    let active_vault: Option<Vault> = match registry.active_vault_id {
+        .Some(active_id) => {
+            let found: Option<Vault> = .None
+            for vault in registry.vaults {
+                if vault.id == active_id {
+                    found = .Some(vault.clone())
+                }
+            }
+            found
+        }
+        .None => .None,
+    }
+    if active_vault is .Some(vault) {
+        let (notes, backups) = active_vault_directories(directory, vault.clone())?
+        return .Some((vault.id, notes, backups))
+    }
+    if registry.active_vault_id is .Some(_) {
+        let cleared: VaultRegistry = VaultRegistry { version: registry.version, active_vault_id: .None, vaults: registry.vaults.clone() }
+        write_vault_registry(directory, cleared)?
+    }
+    .None
+}
+
+pub fn list_vaults(directory: str) -> VaultLibrary needs { std.sys.Fs } fails { VaultError } {
+    let registry: VaultRegistry = read_vault_registry(directory)?
+    VaultLibrary { vaults: registry.vaults, active_vault_id: registry.active_vault_id }
+}
+
+pub fn create_vault(directory: str, name: str) -> VaultLibrary needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { VaultError } {
+    let trimmed: str = name.trim()
+    if trimmed.is_empty() {
+        fail verr("EMPTY_VAULT_NAME")
+    }
+    if char_count(trimmed) > 64 {
+        fail verr("VAULT_NAME_TOO_LONG")
+    }
+    let registry: VaultRegistry = read_vault_registry(directory)?
+    let normalized_name: str = omega_notes.notes.normalize_name(trimmed)
+    for vault in registry.vaults {
+        if omega_notes.notes.normalize_name(vault.name) == normalized_name {
+            fail verr("DUPLICATE_VAULT_NAME")
+        }
+    }
+    let id: str = try { std.Uuid.v7()?.text() } catch {
+        std.os.Errno { .. } => fail verr("Não foi possível gerar o identificador do vault."),
+    }
+    let vault: Vault = Vault { id: id.clone(), name: trimmed.clone() }
+    let vault_dir: str = vault_directory(directory, vault.clone())?
+    ensure_vault_directories(vault_dir.clone())?
+    let vaults: Vec<Vault> = registry.vaults.clone()
+    vaults.push(vault.clone())
+    let next: VaultRegistry = VaultRegistry { version: registry.version, active_vault_id: registry.active_vault_id.clone(), vaults: vaults.clone() }
+    let write: bool = try { write_vault_registry(directory, next)?; true } catch { VaultError { .. } => false }
+    if !write {
+        try { remove_vault_directory(vault_dir)? } catch { VaultError { .. } => {} }
+        fail verr("Não foi possível gravar a lista de vaults.")
+    }
+    VaultLibrary { vaults, active_vault_id: registry.active_vault_id }
+}
+
+pub fn reorder_vaults(directory: str, vault_ids: Vec<str>) -> VaultLibrary needs { std.sys.Fs } fails { VaultError } {
+    let registry: VaultRegistry = read_vault_registry(directory)?
+    let requested: Set<str> = Set.new<str>()
+    for id in vault_ids {
+        requested.insert(id.clone())
+    }
+    let valid: bool = vault_ids.len() == registry.vaults.len() && requested.len() == vault_ids.len()
+    for vault in registry.vaults {
+        if !requested.contains(vault.id) {
+            valid = false
+        }
+    }
+    if !valid {
+        fail verr("INVALID_VAULT_ORDER")
+    }
+    let by_id: Map<str, Vault> = Map.new<str, Vault>()
+    for vault in registry.vaults {
+        by_id.insert(vault.id.clone(), vault.clone())
+    }
+    let ordered: Vec<Vault> = Vec.new()
+    for id in vault_ids {
+        match by_id.lookup(id) {
+            .Some(vault) => ordered.push(vault),
+            .None => fail verr("INVALID_VAULT_ORDER"),
+        }
+    }
+    let next: VaultRegistry = VaultRegistry { version: registry.version, active_vault_id: registry.active_vault_id.clone(), vaults: ordered.clone() }
+    write_vault_registry(directory, next)?
+    VaultLibrary { vaults: ordered, active_vault_id: registry.active_vault_id }
+}
+
+/// Switches the active vault in the registry and returns the library plus the active directories.
+pub fn switch_vault(directory: str, vault_id: str) -> (VaultLibrary, str, str) needs { std.sys.Fs } fails { VaultError } {
+    if !valid_canonical_uuid(vault_id) {
+        try { let _ = std.Uuid.parse(vault_id)? } catch {
+            std.Malformed { .. } => fail verr("Identificador de vault inválido."),
+        }
+    }
+    let registry: VaultRegistry = read_vault_registry(directory)?
+    recover_vault_deletions(directory, registry.clone())?
+    let found: Option<Vault> = .None
+    for vault in registry.vaults {
+        if vault.id == vault_id {
+            found = .Some(vault.clone())
+        }
+    }
+    let vault: Vault = match found {
+        .Some(v) => v,
+        .None => fail verr("VAULT_NOT_FOUND"),
+    }
+    let (notes, backups) = active_vault_directories(directory, vault)?
+    let next: VaultRegistry = VaultRegistry { version: registry.version, active_vault_id: .Some(vault_id.clone()), vaults: registry.vaults.clone() }
+    write_vault_registry(directory, next)?
+    (VaultLibrary { vaults: registry.vaults, active_vault_id: .Some(vault_id.clone()) }, notes, backups)
+}
+
+pub fn rename_vault(directory: str, vault_id: str, vault_name: str) -> VaultLibrary needs { std.sys.Fs } fails { VaultError } {
+    if !valid_canonical_uuid(vault_id) {
+        try { let _ = std.Uuid.parse(vault_id)? } catch {
+            std.Malformed { .. } => fail verr("Identificador de vault inválido."),
+        }
+    }
+    let trimmed: str = vault_name.trim()
+    if trimmed.is_empty() {
+        fail verr("EMPTY_VAULT_NAME")
+    }
+    if char_count(trimmed) > 64 {
+        fail verr("VAULT_NAME_TOO_LONG")
+    }
+    let registry: VaultRegistry = read_vault_registry(directory)?
+    let index: Option<u64> = .None
+    for i in 0..registry.vaults.len() {
+        if registry.vaults[i].id == vault_id {
+            index = .Some(i)
+        }
+    }
+    if index is .None {
+        fail verr("VAULT_NOT_FOUND")
+    }
+    let normalized_name: str = omega_notes.notes.normalize_name(trimmed)
+    for vault in registry.vaults {
+        if vault.id != vault_id && omega_notes.notes.normalize_name(vault.name) == normalized_name {
+            fail verr("DUPLICATE_VAULT_NAME")
+        }
+    }
+    let vaults: Vec<Vault> = registry.vaults.clone()
+    let idx: u64 = index ?? 0
+    vaults[idx] = Vault { id: vault_id.clone(), name: trimmed.clone() }
+    let next: VaultRegistry = VaultRegistry { version: registry.version, active_vault_id: registry.active_vault_id.clone(), vaults: vaults.clone() }
+    write_vault_registry(directory, next)?
+    VaultLibrary { vaults, active_vault_id: registry.active_vault_id }
+}
+
+/// Deletes the vault from the registry and filesystem. The caller must clear the active
+/// vault if `was_active` is true.
+pub fn delete_vault(directory: str, vault_id: str) -> (VaultDeleteResult, bool) needs { std.sys.Fs } fails { VaultError } {
+    if !valid_canonical_uuid(vault_id) {
+        try { let _ = std.Uuid.parse(vault_id)? } catch {
+            std.Malformed { .. } => fail verr("Identificador de vault inválido."),
+        }
+    }
+    let registry: VaultRegistry = read_vault_registry(directory)?
+    recover_vault_deletions(directory, registry.clone())?
+    let index: Option<u64> = .None
+    for i in 0..registry.vaults.len() {
+        if registry.vaults[i].id == vault_id {
+            index = .Some(i)
+        }
+    }
+    if index is .None {
+        fail verr("VAULT_NOT_FOUND")
+    }
+    let idx: u64 = index ?? 0
+    let vault: Vault = registry.vaults[idx].clone()
+    let deletion_stage: Option<VaultDeletionStage> = stage_vault_deletion(directory, vault.clone())?
+    let vaults: Vec<Vault> = Vec.new()
+    for i in 0..registry.vaults.len() {
+        if i != idx {
+            vaults.push(registry.vaults[i].clone())
+        }
+    }
+    let was_active: bool = registry.active_vault_id == .Some(vault_id.clone())
+    let next_active: Option<str> = if was_active { .None } else { registry.active_vault_id.clone() }
+    let next: VaultRegistry = VaultRegistry { version: registry.version, active_vault_id: next_active.clone(), vaults: vaults.clone() }
+    let write_ok: bool = try { write_vault_registry(directory, next.clone())?; true } catch { VaultError { .. } => false }
+    if !write_ok {
+        if deletion_stage is .Some(stage) {
+            try { restore_vault_deletion(stage)? } catch {
+                VaultError { message } => fail verr("${message} Não foi possível restaurar a pasta original do vault."),
+            }
+        }
+        fail verr("Não foi possível gravar a lista de vaults.")
+    }
+    let cleanup_errors: Vec<str> = Vec.new()
+    if deletion_stage is .Some(stage) {
+        if cleanup_vault_deletion(stage) is .Some(error) {
+            cleanup_errors.push(error)
+        }
+    }
+    remove_vault_backups_directory(directory, vault.id)
+    let cleanup_error: Option<str> = if cleanup_errors.is_empty() {
+        .None
+    } else {
+        .Some(std.text.join(cleanup_errors, " "))
+    }
+    (VaultDeleteResult { library: VaultLibrary { vaults, active_vault_id: next_active }, cleanup_error }, was_active)
+}

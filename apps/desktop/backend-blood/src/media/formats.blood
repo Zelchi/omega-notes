@@ -1,0 +1,47 @@
+namespace omega_notes.media
+
+pub const AUDIO_EXTENSIONS: [str; 8] = ["aac", "flac", "m4a", "mp3", "oga", "ogg", "opus", "wav"]
+pub const VIDEO_EXTENSIONS: [str; 3] = ["mp4", "ogv", "webm"]
+
+pub fn is_supported_extension(media_type: str, extension: str) -> bool {
+    let lower: str = std.text.ascii_lower_str(extension)
+    let start: u64 = 0
+    while start < lower.len() && lower.byte(start) == '.' {
+        start += 1
+    }
+    let cleaned = lower[start..]
+    if media_type == "audio" {
+        for candidate in AUDIO_EXTENSIONS {
+            if candidate == cleaned {
+                return true
+            }
+        }
+        false
+    } else if media_type == "video" {
+        for candidate in VIDEO_EXTENSIONS {
+            if candidate == cleaned {
+                return true
+            }
+        }
+        false
+    } else {
+        false
+    }
+}
+
+pub fn media_extensions(media_type: str) -> Vec<str> fails { omega_notes.app.runtime.RuntimeError } {
+    let out: Vec<str> = Vec.new()
+    if media_type == "audio" {
+        for extension in AUDIO_EXTENSIONS {
+            out.push(extension.clone())
+        }
+        out
+    } else if media_type == "video" {
+        for extension in VIDEO_EXTENSIONS {
+            out.push(extension.clone())
+        }
+        out
+    } else {
+        fail omega_notes.app.runtime.error("Tipo de mídia inválido.")
+    }
+}

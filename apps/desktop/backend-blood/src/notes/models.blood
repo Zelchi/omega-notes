@@ -244,3 +244,15 @@ pub struct NoteContentStats {
     pub video_count: u64
     pub character_count: u64
 }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct NoteChangeSet {
+    pub full_resync: bool
+    pub change_token: Option<str> = .None
+    pub changed_ids: Vec<str>
+    pub removed_ids: Vec<str>
+    pub notes: Vec<NoteSummary>
+    pub issues: Vec<NoteLoadIssue>
+    pub reference_titles: Map<str, str>
+}

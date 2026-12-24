@@ -1,0 +1,217 @@
+namespace omega_notes.vaults.kanban
+
+priv const FILE_NAME: str = ".kanban.json"
+priv const MAX_ITEMS: u64 = 1000
+priv const MAX_BYTES: u64 = 4_000_000
+priv const MAX_DATE_TIMESTAMP: u64 = 8_640_000_000_000_000
+
+@derive(std.Json, Copy, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub enum Status {
+    Backlog,
+    ToDo,
+    InProgress,
+    Review,
+    Finish,
+}
+
+@derive(std.Json, Copy, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub enum Priority {
+    None,
+    Low,
+    Medium,
+    High,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Item {
+    pub id: str
+    pub title: str
+    pub description: str = ""
+    @std.Json(omit_empty: true) pub note_id: Option<str> = .None
+    pub status: Status
+    @std.Json(omit_empty: true) pub position: Option<u64> = .None
+    @std.Json(omit_empty: true) pub created_at: Option<u64> = .None
+    @std.Json(omit_empty: true) pub updated_at: Option<u64> = .None
+    pub priority: Priority = .None
+    pub labels: Vec<str> = []
+    @std.Json(omit_empty: true) pub due_date: Option<str> = .None
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct KanbanData {
+    pub items: Vec<Item> = []
+    @std.Json(omit_empty: true) pub wip_limits: Map<str, u64> = Map.new<str, u64>()
+}
+
+fn kerr() -> omega_notes.app.runtime.RuntimeError {
+    omega_notes.app.runtime.error("KANBAN_STORAGE_FAILED")
+}
+
+fn char_count(value: str) -> u64 {
+    let count: u64 = 0
+    for _c in value.chars() { count += 1 }
+    count
+}
+
+fn canonical_uuid(value: str) -> bool {
+    try {
+        let parsed: std.Uuid = std.Uuid.parse(value)?
+        parsed.text() == value
+    } catch {
+        std.Malformed { .. } => false,
+    }
+}
+
+fn valid_date(value: str) -> bool {
+    if value.len() != 10 || value.byte(4) != '-' || value.byte(7) != '-' {
+        return false
+    }
+    for i in 0..10 {
+        if i != 4 && i != 7 {
+            let b: u8 = value.byte(i)
+            if b < '0' || b > '9' {
+                return false
+            }
+        }
+    }
+    let year: u32 = std.num.parse_u32(value[0..4]) catch { std.Malformed { .. } => return false, std.Overflow { .. } => return false }
+    let month: u32 = std.num.parse_u32(value[5..7]) catch { std.Malformed { .. } => return false, std.Overflow { .. } => return false }
+    let day: u32 = std.num.parse_u32(value[8..10]) catch { std.Malformed { .. } => return false, std.Overflow { .. } => return false }
+    let leap: bool = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    let days: u32 = if month == 1 || month == 3 || month == 5 || month == 7 || month == 8 || month == 10 || month == 12 {
+        31
+    } else if month == 4 || month == 6 || month == 9 || month == 11 {
+        30
+    } else if month == 2 && leap {
+        29
+    } else if month == 2 {
+        28
+    } else {
+        return false
+    }
+    day >= 1 && day <= days
+}
+
+fn validate(items: Vec<Item>) -> bool {
+    if items.len() > MAX_ITEMS {
+        return false
+    }
+    let ids: Set<str> = Set.new<str>()
+    for item in items.clone() {
+        if !canonical_uuid(item.id) || ids.contains(item.id.clone()) || item.title.trim().is_empty()
+            || char_count(item.title) > 500 || char_count(item.description) > 5000
+            || item.labels.len() > 8
+            || item.created_at is .Some(ts) && ts > MAX_DATE_TIMESTAMP
+            || item.updated_at is .Some(ts) && ts > MAX_DATE_TIMESTAMP
+            || item.position is .Some(pos) && pos > MAX_ITEMS
+        {
+            return false
+        }
+        if item.note_id is .Some(note_id) && !canonical_uuid(note_id) {
+            return false
+        }
+        if item.due_date is .Some(date) && !valid_date(date) {
+            return false
+        }
+        let label_keys: Set<str> = Set.new<str>()
+        for label in item.labels.clone() {
+            if label.trim().is_empty() || char_count(label) > 32 || label_keys.contains(label.clone()) {
+                return false
+            }
+            label_keys.insert(label.clone())
+        }
+        if item.position is .Some(position) {
+            let key: str = "${item.status}:${position}"
+            if ids.contains(key) {
+                return false
+            }
+            ids.insert(key)
+        }
+        ids.insert(item.id.clone())
+    }
+    true
+}
+
+fn validate_wip_limits(limits: Map<str, u64>) -> bool {
+    for value in limits.values_view() {
+        if value.clone() == 0 || value.clone() > MAX_ITEMS {
+            return false
+        }
+    }
+    true
+}
+
+fn file_path(app: omega_notes.app.runtime.AppContext, vault_id: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let directory: str = omega_notes.app.runtime.app_directory(app)?
+    let registry: omega_notes.vaults.VaultRegistry = try { omega_notes.vaults.read_vault_registry(directory)? } catch {
+        omega_notes.vaults.VaultError { .. } => fail kerr(),
+    }
+    let vault: Option<omega_notes.vaults.Vault> = .None
+    for candidate in registry.vaults {
+        if candidate.id == vault_id { vault = .Some(candidate.clone()) }
+    }
+    let found: omega_notes.vaults.Vault = match vault { .Some(v) => v, .None => fail kerr() }
+    let root: str = try { omega_notes.vaults.vault_directory(directory, found)? } catch {
+        omega_notes.vaults.VaultError { .. } => fail kerr(),
+    }
+    if !omega_notes.storage.is_safe_directory(root) {
+        fail kerr()
+    }
+    let path: str = std.path.join(root, FILE_NAME)
+    if omega_notes.storage.file_exists(path) && !omega_notes.storage.is_safe_regular_file(path) {
+        fail kerr()
+    }
+    path
+}
+
+pub fn read_kanban(app: omega_notes.app.runtime.AppContext, vault_id: str) -> KanbanData needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let path: str = file_path(app, vault_id)?
+    if !omega_notes.storage.file_exists(path) {
+        return KanbanData { items: [], wip_limits: Map.new<str, u64>() }
+    }
+    let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch { std.sys.IoError { .. } => .None }
+    if st is .Some(info) && info.len > MAX_BYTES {
+        fail kerr()
+    }
+    let text: str = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail kerr(),
+        std.Malformed { .. } => fail kerr(),
+    }
+    let current: Option<KanbanData> = try { .Some(std.json.decode<KanbanData>(text.clone())?) } catch { std.json.Bad { .. } => .None }
+    let data: KanbanData = match current {
+        .Some(d) => d,
+        .None => {
+            let legacy: Vec<Item> = try { std.json.decode<Vec<Item>>(text)? } catch { std.json.Bad { .. } => fail kerr() }
+            KanbanData { items: legacy, wip_limits: Map.new<str, u64>() }
+        }
+    }
+    if !validate(data.items.clone()) || !validate_wip_limits(data.wip_limits.clone()) {
+        fail kerr()
+    }
+    data
+}
+
+pub fn save_kanban(
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    items: Vec<Item>,
+    wip_limits: Map<str, u64>,
+) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    if !validate(items.clone()) || !validate_wip_limits(wip_limits.clone()) {
+        fail kerr()
+    }
+    let path: str = file_path(app, vault_id)?
+    let data: KanbanData = KanbanData { items: items.clone(), wip_limits: wip_limits.clone() }
+    let encoded: str = std.json.encode<KanbanData>(data)
+    let pretty: str = try { std.json.format_pretty(encoded)? } catch { std.json.Bad { .. } => fail kerr() }
+    if pretty.len() > MAX_BYTES {
+        fail kerr()
+    }
+    try { omega_notes.storage.atomic_write(path, std.bytes.of_str(pretty))? } catch {
+        omega_notes.storage.StorageError { .. } => fail kerr(),
+    }
+}

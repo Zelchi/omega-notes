@@ -1,0 +1,129 @@
+namespace omega_notes.web
+
+priv const MAX_HTML_BYTES: u64 = 512 * 1024
+
+fn werr(message: str) -> omega_notes.app.runtime.RuntimeError {
+    omega_notes.app.runtime.error(message)
+}
+
+fn ipv4_is_public(host: str) -> bool {
+    let parts: Vec<str> = host.split(".")
+    if parts.len() != 4 {
+        return false
+    }
+    let a: u32 = std.num.parse_u32(parts[0]) catch { std.Malformed { .. } => return false, std.Overflow { .. } => return false }
+    let b: u32 = std.num.parse_u32(parts[1]) catch { std.Malformed { .. } => return false, std.Overflow { .. } => return false }
+    let c: u32 = std.num.parse_u32(parts[2]) catch { std.Malformed { .. } => return false, std.Overflow { .. } => return false }
+    let d: u32 = std.num.parse_u32(parts[3]) catch { std.Malformed { .. } => return false, std.Overflow { .. } => return false }
+    if a > 255 || b > 255 || c > 255 || d > 255 {
+        return false
+    }
+    if a == 0 || a == 10 || a == 127 || a >= 224 {
+        return false
+    }
+    if a == 100 && b >= 64 && b <= 127 { return false }
+    if a == 169 && b == 254 { return false }
+    if a == 172 && b >= 16 && b <= 31 { return false }
+    if a == 192 && b == 168 { return false }
+    if a == 192 && b == 0 && (c == 0 || c == 2) { return false }
+    if a == 198 && (b == 18 || b == 19) { return false }
+    if a == 198 && b == 51 && c == 100 { return false }
+    if a == 203 && b == 0 && c == 113 { return false }
+    true
+}
+
+pub fn is_safe_target_url(raw: str, https_only: bool) -> bool {
+    let parsed: Option<std.url.Url> = try { .Some(std.url.parse(raw)?) } catch { std.Malformed { .. } => .None }
+    if parsed is .None {
+        return false
+    }
+    let url: std.url.Url = parsed ?? std.url.Url { text: "", scheme: "", userinfo: "", host: "", port: .None, path: "", query: .None, fragment: .None }
+    let scheme: str = std.text.ascii_lower_str(url.scheme)
+    if https_only {
+        if scheme != "https" { return false }
+    } else if scheme != "http" && scheme != "https" {
+        return false
+    }
+    if !url.userinfo.is_empty() { return false }
+    if url.host.is_empty() { return false }
+    let host: str = url.host
+    let is_ipv4: bool = host.split(".").len() == 4
+    if is_ipv4 {
+        return ipv4_is_public(host)
+    }
+    if host.starts_with("[") {
+        // Literal IPv6 targets are rejected unless clearly global; refuse bracketed literals.
+        return false
+    }
+    true
+}
+
+pub fn parse_public_https_url(value: str) -> str fails { omega_notes.app.runtime.RuntimeError } {
+    if !is_safe_target_url(value, true) {
+        fail werr("MUSIC_URL_INVALID")
+    }
+    value.clone()
+}
+
+pub fn extract_title(html: str) -> Option<str> {
+    let lowered: str = std.text.lower(html)
+    let start_opt: Option<u64> = try { .Some(lowered.find("<title")?) } catch { NotFound { .. } => .None }
+    if start_opt is .None {
+        return .None
+    }
+    let tag_start: u64 = start_opt ?? 0
+    let open_end_opt: Option<u64> = try { .Some(lowered.find_from(">", tag_start)?) } catch { NotFound { .. } => .None }
+    if open_end_opt is .None {
+        return .None
+    }
+    let body_start: u64 = (open_end_opt ?? 0) + 1
+    let close_opt: Option<u64> = try { .Some(lowered.find_from("</title>", body_start)?) } catch { NotFound { .. } => .None }
+    if close_opt is .None {
+        return .None
+    }
+    let body_end: u64 = close_opt ?? 0
+    let raw_title: str = html[body_start..body_end].clone()
+    let title: str = raw_title.replace("\n", " ").replace("\r", " ").replace("\t", " ")
+    let out: str = ""
+    let pending_space: bool = false
+    for word in title.split_whitespace() {
+        if !out.is_empty() { out.push(" ") }
+        out.push(word.clone())
+    }
+    let trimmed: str = out.trim().clone()
+    if trimmed.is_empty() || trimmed.contains("\u{FFFD}") {
+        return .None
+    }
+    let limit: u64 = if trimmed.len() > 300 { 300 } else { trimmed.len() }
+    // Do not split a UTF-8 scalar when truncating.
+    let end: u64 = limit
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1
+    }
+    .Some(trimmed[0..end].clone())
+}
+
+pub fn fetch_url_title(url: str) -> Option<str>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl }
+    fails { omega_notes.app.runtime.RuntimeError }
+{
+    if !is_safe_target_url(url, false) {
+        fail werr("URL_INVALID")
+    }
+    let request: http.ClientRequest = http.ClientRequest.get(url.clone())
+        .with_header("Accept", "text/html,application/xhtml+xml") catch { _ => fail werr("URL_INVALID") }
+    let response: http.ClientResponse = http.Client.execute(request) catch { _ => fail werr("URL_FETCH_FAILED") }
+    if !response.is_ok() {
+        fail werr("URL_FETCH_FAILED")
+    }
+    let content_type: str = response.header("content-type") ?? ""
+    let mime: str = content_type.split(";").get_cloned(0) ?? ""
+    let lowered_mime: str = std.text.ascii_lower_str(mime.trim())
+    if lowered_mime != "text/html" && lowered_mime != "application/xhtml+xml" {
+        return .None
+    }
+    let bytes: [u8] = response.bytes()
+    let limit: u64 = if bytes.len() > MAX_HTML_BYTES { MAX_HTML_BYTES } else { bytes.len() }
+    let body: str = std.text.from_utf8_lossy(bytes[0..limit])
+    extract_title(body)
+}

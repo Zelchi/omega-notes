@@ -1,0 +1,105 @@
+namespace omega_notes.app.runtime
+
+@derive(std.Eq, std.Show)
+pub struct RuntimeError {
+    pub message: str
+}
+
+fn rerr(message: str) -> RuntimeError {
+    RuntimeError { message: message.clone() }
+}
+
+pub fn error(message: str) -> RuntimeError {
+    RuntimeError { message: message.clone() }
+}
+
+@derive(std.Eq, std.Show)
+pub struct ActiveVaultDirectories {
+    pub id: str
+    pub notes: str
+    pub backups: str
+}
+
+pub struct AppContext {
+    pub documents: str
+    pub cache: str
+    pub active: Option<ActiveVaultDirectories>
+    pub pomodoro: omega_notes.pomodoro.PomodoroTimer
+    pub updates: omega_notes.updates.UpdateState
+    pub terminal: omega_notes.terminal.TerminalState
+    pub ai: omega_notes.ai.AiState
+}
+
+pub fn new_app_context(documents: str, cache: str) -> AppContext {
+    AppContext { documents: documents.clone(), cache: cache.clone(), active: .None, pomodoro: omega_notes.pomodoro.new_timer(), updates: omega_notes.updates.new_update_state(), terminal: omega_notes.terminal.new_terminal_state(), ai: omega_notes.ai.new_ai_state() }
+}
+
+const DATA_DIRECTORY_NAME: str = "Ômega Notes"
+
+pub fn app_directory(app: AppContext) -> str needs { std.sys.Fs } fails { RuntimeError } {
+    let base: str = std.path.join(app.documents.clone(), DATA_DIRECTORY_NAME)
+    try { omega_notes.vaults.ensure_app_directory(base)? } catch {
+        omega_notes.vaults.VaultError { message } => fail rerr(message),
+    }
+}
+
+pub fn notes_and_backups_dirs(app: AppContext) -> (str, str) fails { RuntimeError } {
+    match app.active {
+        .Some(active) => (active.notes.clone(), active.backups.clone()),
+        .None => fail rerr("NO_ACTIVE_VAULT"),
+    }
+}
+
+pub fn notes_dir(app: AppContext) -> str fails { RuntimeError } {
+    let (notes, _) = notes_and_backups_dirs(app)?
+    notes
+}
+
+pub fn notes_dir_for_vault(app: AppContext, vault_id: str) -> str fails { RuntimeError } {
+    match app.active {
+        .Some(active) => if active.id == vault_id {
+            active.notes.clone()
+        } else {
+            fail rerr("NOTE_IMAGE_VAULT_CHANGED")
+        },
+        .None => fail rerr("NOTE_IMAGE_VAULT_CHANGED"),
+    }
+}
+
+fn canonicalize_path(path: str, failure_message: str) -> str needs { std.sys.Fs } fails { RuntimeError } {
+    try { std.path.resolve(path)? } catch {
+        std.sys.IoError { .. } => fail rerr(failure_message),
+    }
+}
+
+pub fn set_active_vault(
+    mut app: AppContext,
+    vault_id: Option<str>,
+    notes: Option<str>,
+    backups: Option<str>,
+    failure_message: str,
+) -> () needs { std.sys.Fs } fails { RuntimeError } {
+    let has_dirs: bool = notes is .Some(_) && backups is .Some(_)
+    if has_dirs != (vault_id is .Some(_)) {
+        fail rerr(failure_message)
+    }
+    if vault_id is .Some(id) {
+        let canonical: bool = try {
+            let parsed: std.Uuid = std.Uuid.parse(id)?
+            parsed.text() == id
+        } catch {
+            std.Malformed { .. } => false,
+        }
+        if !canonical {
+            fail rerr(failure_message)
+        }
+    }
+    let resolved: Option<ActiveVaultDirectories> = if notes is .Some(notes_path) && backups is .Some(backups_path) && vault_id is .Some(id) {
+        let notes_c: str = canonicalize_path(notes_path, failure_message)?
+        let backups_c: str = canonicalize_path(backups_path, failure_message)?
+        .Some(ActiveVaultDirectories { id: id.clone(), notes: notes_c, backups: backups_c })
+    } else {
+        .None
+    }
+    app.active = resolved
+}

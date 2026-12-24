@@ -1,0 +1,153 @@
+namespace omega_notes.media
+
+fn merr(message: str) -> omega_notes.app.runtime.RuntimeError {
+    omega_notes.app.runtime.error(message)
+}
+
+pub fn media_directory(notes_directory: str, media_type: str) -> str fails { omega_notes.app.runtime.RuntimeError } {
+    let parent: str = try { std.path.parent(notes_directory)? } catch {
+        NotFound { .. } => fail merr("Pasta de notas sem um Vault válido."),
+    }
+    if media_type == "audio" {
+        std.path.join(parent, "audios")
+    } else if media_type == "video" {
+        std.path.join(parent, "videos")
+    } else {
+        fail merr("Tipo de mídia inválido.")
+    }
+}
+
+pub fn verify_media_directory(folder: str) -> bool needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let st: Option<std.sys.Stat> = try {
+        .Some(std.sys.Fs.lstat(folder)?)
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound {
+                return false
+            }
+            fail merr("Não foi possível verificar a pasta de mídia.")
+        }
+    }
+    match st {
+        .Some(info) => if info.kind is .Dir {
+            true
+        } else {
+            fail merr("A pasta de mídia não é um diretório seguro.")
+        },
+        .None => false,
+    }
+}
+
+pub fn ensure_media_directory(folder: str) needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    if verify_media_directory(folder)? {
+        return
+    }
+    try { std.sys.Fs.make_dir_all(folder)? } catch {
+        std.sys.IoError { .. } => fail merr("Não foi possível criar a pasta de mídia."),
+    }
+    if !verify_media_directory(folder)? {
+        fail merr("A pasta de mídia não foi criada.")
+    }
+}
+
+pub fn extension_from_path(source: str, media_type: str) -> str fails { omega_notes.app.runtime.RuntimeError } {
+    let raw: Option<str> = omega_notes.notes.note_file_extension(source)
+    let extension: str = match raw {
+        .Some(value) => std.text.ascii_lower_str(value),
+        .None => fail merr("Extensão de mídia ausente."),
+    }
+    let allowed: Vec<str> = media_extensions(media_type)?
+    for candidate in allowed {
+        if candidate == extension {
+            return extension
+        }
+    }
+    fail merr("Formato de mídia não compatível.")
+}
+
+pub fn store_copy(
+    notes_directory: str,
+    media_id: str,
+    media_type: str,
+    extension: str,
+    source: str,
+) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let allowed: Vec<str> = media_extensions(media_type)?
+    let ok: bool = false
+    for candidate in allowed {
+        if candidate == extension {
+            ok = true
+        }
+    }
+    if !ok {
+        fail merr("Formato de mídia não compatível.")
+    }
+    if !omega_notes.storage.is_safe_regular_file(source) {
+        fail merr("O arquivo de mídia precisa ser regular.")
+    }
+    let folder: str = media_directory(notes_directory, media_type)?
+    ensure_media_directory(folder)?
+    let destination: str = std.path.join(folder, "${media_id}.${extension}")
+    try { omega_notes.storage.atomic_copy(source, destination)? } catch {
+        omega_notes.storage.StorageError { message } => fail merr(message),
+    }
+}
+
+pub fn find_media(notes_directory: str, media_id: str, media_type: str) -> Option<str> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let folder: str = media_directory(notes_directory, media_type)?
+    let extensions: Vec<str> = media_extensions(media_type)?
+    if !verify_media_directory(folder)? {
+        return .None
+    }
+    for extension in extensions {
+        let path: str = std.path.join(folder, "${media_id}.${extension}")
+        if omega_notes.storage.is_safe_regular_file(path) {
+            return .Some(path)
+        }
+    }
+    .None
+}
+
+pub fn media_path(notes_directory: str, media_id: str, media_type: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let canonical: bool = try {
+        let parsed: std.Uuid = std.Uuid.parse(media_id)?
+        parsed.text() == media_id
+    } catch {
+        std.Malformed { .. } => false,
+    }
+    if !canonical {
+        fail merr("Identificador de mídia inválido.")
+    }
+    match find_media(notes_directory, media_id, media_type)? {
+        .Some(path) => path,
+        .None => fail merr("Mídia não encontrada."),
+    }
+}
+
+pub fn remove_media(notes_directory: str, media_id: str, media_type: str) -> u64 needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let canonical: bool = try {
+        let parsed: std.Uuid = std.Uuid.parse(media_id)?
+        parsed.text() == media_id
+    } catch {
+        std.Malformed { .. } => false,
+    }
+    if !canonical {
+        fail merr("Identificador de mídia inválido.")
+    }
+    let folder: str = media_directory(notes_directory, media_type)?
+    if !verify_media_directory(folder)? {
+        return 0
+    }
+    let extensions: Vec<str> = media_extensions(media_type)?
+    let removed: u64 = 0
+    for extension in extensions {
+        let path: str = std.path.join(folder, "${media_id}.${extension}")
+        if omega_notes.storage.is_safe_regular_file(path) {
+            try { std.sys.Fs.remove(path)? } catch {
+                std.sys.IoError { .. } => fail merr("Não foi possível apagar a mídia."),
+            }
+            removed += 1
+        }
+    }
+    removed
+}

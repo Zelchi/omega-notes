@@ -1,0 +1,35 @@
+namespace omega_notes.media
+
+pub fn import_note_media(
+    notes_directory: str,
+    source_path: str,
+    media_type: str,
+) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    let extension: str = extension_from_path(source_path, media_type)?
+    let media_id: str = try { std.Uuid.v7()?.text() } catch {
+        std.os.Errno { .. } => fail omega_notes.app.runtime.error("Não foi possível importar a mídia."),
+    }
+    store_copy(notes_directory, media_id, media_type, extension, source_path)?
+    media_id
+}
+
+pub fn media_file_path(notes_directory: str, media_id: str, media_type: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    media_path(notes_directory, media_id, media_type)?
+}
+
+pub fn remove_media_asset(notes_directory: str, media_id: str, media_type: str) -> u64 needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    remove_media(notes_directory, media_id, media_type)?
+}
+
+pub fn collect_unreferenced_media(
+    notes_directory: str,
+    media_type: str,
+    candidates: Set<str>,
+    referenced: Set<str>,
+) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    for media_id in candidates.items_view() {
+        if !referenced.contains(media_id.clone()) {
+            let _ = remove_media(notes_directory, media_id.clone(), media_type.clone())?
+        }
+    }
+}

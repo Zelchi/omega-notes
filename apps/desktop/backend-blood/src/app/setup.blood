@@ -1,0 +1,16 @@
+namespace omega_notes.app.setup
+
+pub fn initialize_app(mut app: omega_notes.app.runtime.AppContext) -> () needs { std.sys.Fs } fails { omega_notes.vaults.VaultError } {
+    let directory: str = try { omega_notes.app.runtime.app_directory(app)? } catch {
+        omega_notes.app.runtime.RuntimeError { message } => fail omega_notes.vaults.VaultError { message },
+    }
+    let active: Option<(str, str, str)> = omega_notes.vaults.initialize_active_vault(directory)?
+    if active is .Some(found) {
+        let (vault_id, notes, backups) = found
+        try {
+            omega_notes.app.runtime.set_active_vault(mut app, .Some(vault_id), .Some(notes), .Some(backups), "Não foi possível ativar o vault.")?
+        } catch {
+            omega_notes.app.runtime.RuntimeError { message } => fail omega_notes.vaults.VaultError { message },
+        }
+    }
+}

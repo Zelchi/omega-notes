@@ -1,0 +1,303 @@
+namespace omega_notes.vaults
+
+fn verr(message: str) -> VaultError {
+    VaultError { message: message.clone() }
+}
+
+fn path_file_name(path: str) -> Option<str> {
+    try { .Some(std.path.file_name(path)?) } catch { NotFound { .. } => .None }
+}
+
+fn path_parent(path: str) -> Option<str> {
+    try { .Some(std.path.parent(path)?) } catch { NotFound { .. } => .None }
+}
+
+pub fn vault_deletion_manifest_path(vaults_directory: str, vault_id: str) -> str {
+    std.path.join(vaults_directory, ".vault-delete-${vault_id}.json")
+}
+
+pub fn read_vault_deletion_manifest(path: str, expected_id: str) needs { std.sys.Fs } fails { VaultError } {
+    let st: std.sys.Stat = try { std.sys.Fs.lstat(path)? } catch {
+        std.sys.IoError { .. } => fail verr("Não foi possível verificar os dados de recuperação."),
+    }
+    if !(st.kind is .File) || st.len > 4096 {
+        fail verr("Manifesto de recuperação de vault inválido.")
+    }
+    let text: str = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail verr("VAULT_RECOVERY_FAILED"),
+        std.Malformed { .. } => fail verr("Manifesto de recuperação de vault inválido."),
+    }
+    let manifest: VaultDeletionManifest = try { std.json.decode<VaultDeletionManifest>(text)? } catch {
+        std.json.Bad { .. } => fail verr("Manifesto de recuperação de vault inválido."),
+    }
+    if manifest.version != 1 || manifest.vault_id != expected_id {
+        fail verr("Manifesto de recuperação de vault inválido.")
+    }
+}
+
+pub fn ensure_app_directory(app_directory: str) -> str needs { std.sys.Fs } fails { VaultError } {
+    try { std.sys.Fs.make_dir_all(app_directory)? } catch {
+        std.sys.IoError { .. } => fail verr("Não foi possível criar a pasta de dados."),
+    }
+    try { omega_notes.storage.ensure_key_directory(app_directory)? } catch {
+        omega_notes.storage.StorageError { message } => fail verr(message),
+    }
+    let temporary_directory: str = std.path.join(app_directory, ".temp")
+    try { std.sys.Fs.make_dir_all(temporary_directory)? } catch {
+        std.sys.IoError { .. } => fail verr("Não foi possível criar a pasta .temp."),
+    }
+    app_directory.clone()
+}
+
+pub fn vault_registry_path(directory: str) -> str {
+    std.path.join(directory, "vaults.json")
+}
+
+pub fn empty_vault_registry() -> VaultRegistry {
+    VaultRegistry { version: 1 }
+}
+
+pub fn read_vault_registry(directory: str) -> VaultRegistry needs { std.sys.Fs } fails { VaultError } {
+    let path: str = vault_registry_path(directory)
+    if !omega_notes.storage.is_safe_regular_file(path) {
+        return empty_vault_registry()
+    }
+    let contents: str = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail verr("Não foi possível ler os vaults."),
+        std.Malformed { .. } => fail verr("Não foi possível ler os vaults."),
+    }
+    let registry: VaultRegistry = try { std.json.decode<VaultRegistry>(contents)? } catch {
+        std.json.Bad { .. } => fail verr("Não foi possível interpretar os vaults."),
+    }
+    if registry.version != 1 {
+        fail verr("Formato da lista de vaults incompatível.")
+    }
+    registry
+}
+
+pub fn write_vault_registry(directory: str, registry: VaultRegistry) needs { std.sys.Fs } fails { VaultError } {
+    let encoded: str = std.json.encode<VaultRegistry>(registry)
+    let pretty: str = try { std.json.format_pretty(encoded)? } catch {
+        std.json.Bad { .. } => fail verr("Não foi possível preparar a lista de vaults."),
+    }
+    try { omega_notes.storage.atomic_write(vault_registry_path(directory), std.bytes.of_str(pretty))? } catch {
+        omega_notes.storage.StorageError { message } => fail verr(message),
+    }
+}
+
+pub fn valid_canonical_uuid(value: str) -> bool {
+    try {
+        let parsed: std.Uuid = std.Uuid.parse(value)?
+        parsed.text() == value
+    } catch {
+        std.Malformed { .. } => false,
+    }
+}
+
+pub fn vault_directory(directory: str, vault: Vault) -> str fails { VaultError } {
+    if !valid_canonical_uuid(vault.id) {
+        // Rust accepts any parseable UUID here; keep parse-only validation.
+        try { let _ = std.Uuid.parse(vault.id)? } catch {
+            std.Malformed { .. } => fail verr("Identificador de vault inválido."),
+        }
+    }
+    std.path.join(std.path.join(directory, "vaults"), vault.id)
+}
+
+pub fn vault_backups_directory(directory: str, vault_id: str) -> str {
+    std.path.join(std.path.join(directory, ".temp"), vault_id)
+}
+
+pub fn vault_notes_dir(directory: str, vault: Vault) -> str fails { VaultError } {
+    std.path.join(vault_directory(directory, vault)?, "notes")
+}
+
+pub fn existing_vault_notes_dir(directory: str, vault: Vault) -> Option<str> needs { std.sys.Fs } fails { VaultError } {
+    let notes_directory: str = vault_notes_dir(directory, vault)?
+    if omega_notes.storage.is_safe_directory(notes_directory) { .Some(notes_directory) } else { .None }
+}
+
+pub fn ensure_vault_directories(path: str) needs { std.sys.Fs } fails { VaultError } {
+    for folder in ["notes", "images", "ia"] {
+        try { std.sys.Fs.make_dir_all(std.path.join(path, folder))? } catch {
+            std.sys.IoError { .. } => fail verr("Não foi possível criar a pasta do vault."),
+        }
+    }
+}
+
+pub fn remove_vault_directory(path: str) needs { std.sys.Fs } fails { VaultError } {
+    try { std.sys.Fs.remove_tree(path)? } catch {
+        std.sys.IoError { .. } => fail verr("Não foi possível remover a pasta do vault."),
+    }
+}
+
+pub fn stage_vault_deletion(directory: str, vault: Vault) -> Option<VaultDeletionStage> needs { std.sys.Fs } fails { VaultError } {
+    let source_path: str = vault_directory(directory, vault.clone())?
+    let vaults_directory: str = std.path.join(directory, "vaults")
+    try { std.sys.Fs.make_dir_all(vaults_directory)? } catch {
+        std.sys.IoError { .. } => fail verr("Não foi possível acessar as pastas de vaults."),
+    }
+    if !omega_notes.storage.is_safe_directory(source_path) {
+        if !omega_notes.storage.file_exists(source_path) {
+            return .None
+        }
+        fail verr("A pasta do vault não é um diretório seguro.")
+    }
+    let quarantine_path: str = std.path.join(vaults_directory, ".vault-delete-${vault.id}.deleting")
+    let manifest_path: str = vault_deletion_manifest_path(vaults_directory, vault.id)
+    for path in [quarantine_path.clone(), manifest_path.clone()] {
+        if omega_notes.storage.file_exists(path) {
+            fail verr("Já existe uma operação de exclusão pendente para este vault.")
+        }
+    }
+    let manifest: VaultDeletionManifest = VaultDeletionManifest { version: 1, vault_id: vault.id.clone() }
+    let manifest_bytes: str = std.json.encode<VaultDeletionManifest>(manifest)
+    try { omega_notes.storage.atomic_write(manifest_path, std.bytes.of_str(manifest_bytes))? } catch {
+        omega_notes.storage.StorageError { .. } => fail verr("VAULT_RECOVERY_FAILED"),
+    }
+    try { std.sys.Fs.rename(source_path, quarantine_path)? } catch {
+        std.sys.IoError { .. } => {
+            try { std.sys.Fs.remove(manifest_path)? } catch { std.sys.IoError { .. } => {} }
+            fail verr("Não foi possível preparar a exclusão do vault.")
+        }
+    }
+    .Some(VaultDeletionStage { source_path, quarantine_path, manifest_path })
+}
+
+pub fn recover_vault_deletions(directory: str, registry: VaultRegistry) needs { std.sys.Fs } fails { VaultError } {
+    let vaults_directory: str = std.path.join(directory, "vaults")
+    if !omega_notes.storage.is_safe_directory(vaults_directory) {
+        return
+    }
+    let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(vaults_directory)? } catch {
+        std.sys.IoError { .. } => fail verr("Não foi possível recuperar exclusões de vault."),
+    }
+    for entry in entries {
+        let name: str = entry.name.clone()
+        if !name.starts_with(".vault-delete-") || !name.ends_with(".deleting") {
+            continue
+        }
+        let vault_id: str = name[14..name.len() - 9].clone()
+        if !valid_canonical_uuid(vault_id) {
+            fail verr("Pasta de recuperação de vault inválida.")
+        }
+        let stage_path: str = std.path.join(vaults_directory, name.clone())
+        if !omega_notes.storage.is_safe_directory(stage_path) {
+            fail verr("Pasta de recuperação de vault inválida.")
+        }
+        let source_path: str = std.path.join(vaults_directory, vault_id.clone())
+        let manifest_path: str = vault_deletion_manifest_path(vaults_directory, vault_id.clone())
+        let has_manifest: bool = omega_notes.storage.file_exists(manifest_path)
+        if has_manifest {
+            read_vault_deletion_manifest(manifest_path, vault_id)?
+        }
+        let in_registry: bool = false
+        for vault in registry.vaults {
+            if vault.id == vault_id {
+                in_registry = true
+            }
+        }
+        if in_registry {
+            if omega_notes.storage.file_exists(source_path) {
+                fail verr("O vault existe na pasta original e na área de recuperação.")
+            }
+            try { std.sys.Fs.rename(stage_path, source_path)? } catch {
+                std.sys.IoError { .. } => fail verr("Não foi possível restaurar o vault interrompido."),
+            }
+            if has_manifest {
+                try { std.sys.Fs.remove(manifest_path)? } catch { std.sys.IoError { .. } => {} }
+            }
+        } else if has_manifest {
+            try { std.sys.Fs.remove_tree(stage_path)? } catch {
+                std.sys.IoError { .. } => fail verr("Não foi possível finalizar a exclusão interrompida."),
+            }
+            try { std.sys.Fs.remove(manifest_path)? } catch { std.sys.IoError { .. } => {} }
+        }
+    }
+    let entries2: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(vaults_directory)? } catch {
+        std.sys.IoError { .. } => fail verr("Não foi possível ler as pastas de vault."),
+    }
+    for entry in entries2 {
+        let name: str = entry.name.clone()
+        if !name.starts_with(".vault-delete-") || !name.ends_with(".json") {
+            continue
+        }
+        let vault_id: str = name[14..name.len() - 5].clone()
+        if !valid_canonical_uuid(vault_id) {
+            fail verr("Manifesto de recuperação de vault inválido.")
+        }
+        let manifest_path: str = std.path.join(vaults_directory, name.clone())
+        read_vault_deletion_manifest(manifest_path, vault_id.clone())?
+        let stage_path: str = std.path.join(vaults_directory, ".vault-delete-${vault_id}.deleting")
+        if !omega_notes.storage.file_exists(stage_path) {
+            try { std.sys.Fs.remove(manifest_path)? } catch {
+                std.sys.IoError { .. } => fail verr("Não foi possível limpar os dados de recuperação."),
+            }
+        }
+    }
+}
+
+pub fn restore_vault_deletion(stage: VaultDeletionStage) needs { std.sys.Fs } fails { VaultError } {
+    try { std.sys.Fs.rename(stage.quarantine_path, stage.source_path)? } catch {
+        std.sys.IoError { .. } => fail verr("Não foi possível restaurar a pasta original do vault."),
+    }
+    try { std.sys.Fs.remove(stage.manifest_path)? } catch { std.sys.IoError { .. } => {} }
+}
+
+pub fn cleanup_vault_deletion(stage: VaultDeletionStage) -> Option<str> needs { std.sys.Fs } {
+    let error: Option<str> = .None
+    try { std.sys.Fs.remove_tree(stage.quarantine_path)? } catch {
+        std.sys.IoError { .. } => error = .Some("Não foi possível remover a pasta do vault.".clone()),
+    }
+    if error is .None {
+        try { std.sys.Fs.remove(stage.manifest_path)? } catch {
+            std.sys.IoError { .. } => error = .Some("Não foi possível remover o manifesto de exclusão.".clone()),
+        }
+    }
+    error
+}
+
+pub fn remove_vault_backups_directory(directory: str, vault_id: str) needs { std.sys.Fs } {
+    let path: str = vault_backups_directory(directory, vault_id)
+    if omega_notes.storage.file_exists(path) {
+        try { std.sys.Fs.remove_tree(path)? } catch { std.sys.IoError { .. } => {} }
+    }
+}
+
+pub fn vault_storage_stats(directory: str) -> (u64, u64) needs { std.sys.Fs } fails { VaultError } {
+    let pending: Vec<str> = [directory.clone()]
+    let storage_bytes: u64 = 0
+    let last_modified_at: u64 = 0
+    while pending.len() > 0 {
+        let current: str = pending.pop() ?? ""
+        let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(current)? } catch {
+            std.sys.IoError { .. } => fail verr("Não foi possível ler os arquivos do vault."),
+        }
+        for entry in entries {
+            let path: str = std.path.join(current, entry.name.clone())
+            if entry.kind is .Dir {
+                pending.push(path)
+                continue
+            }
+            if !(entry.kind is .File) {
+                continue
+            }
+            let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch {
+                std.sys.IoError { .. } => fail verr("Não foi possível ler os dados de um arquivo do vault."),
+            }
+            if st is .Some(info) {
+                if info.kind is .File {
+                    storage_bytes += info.len
+                    let ns: i64 = info.modified.ns
+                    if ns > 0 {
+                        let ms: u64 = (ns / 1_000_000).to_u64()
+                        if ms > last_modified_at {
+                            last_modified_at = ms
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (storage_bytes, last_modified_at)
+}

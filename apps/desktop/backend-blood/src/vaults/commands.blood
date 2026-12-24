@@ -1,0 +1,82 @@
+namespace omega_notes.vaults.commands
+
+fn rerr(message: str) -> omega_notes.app.runtime.RuntimeError {
+    omega_notes.app.runtime.RuntimeError { message: message.clone() }
+}
+
+pub fn list_vaults(app: omega_notes.app.runtime.AppContext) -> omega_notes.vaults.VaultLibrary
+    needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError }
+{
+    let directory: str = omega_notes.app.runtime.app_directory(app)?
+    try { omega_notes.vaults.list_vaults(directory)? } catch {
+        omega_notes.vaults.VaultError { message } => fail rerr(message),
+    }
+}
+
+pub fn get_vault_details(
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+) -> omega_notes.vaults.VaultDetails
+    needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError }
+{
+    try { omega_notes.app.vault_details.get_vault_details(app, vault_id)? } catch {
+        omega_notes.vaults.VaultError { message } => fail rerr(message),
+    }
+}
+
+pub fn create_vault(app: omega_notes.app.runtime.AppContext, name: str) -> omega_notes.vaults.VaultLibrary
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
+{
+    let directory: str = omega_notes.app.runtime.app_directory(app)?
+    try { omega_notes.vaults.create_vault(directory, name)? } catch {
+        omega_notes.vaults.VaultError { message } => fail rerr(message),
+    }
+}
+
+pub fn switch_vault(mut app: omega_notes.app.runtime.AppContext, vault_id: str) -> omega_notes.vaults.VaultLibrary
+    needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError }
+{
+    let directory: str = omega_notes.app.runtime.app_directory(app)?
+    let result: (omega_notes.vaults.VaultLibrary, str, str) = try {
+        omega_notes.vaults.switch_vault(directory, vault_id.clone())?
+    } catch {
+        omega_notes.vaults.VaultError { message } => fail rerr(message),
+    }
+    let (library, notes, backups) = result
+    omega_notes.app.runtime.set_active_vault(mut app, .Some(vault_id.clone()), .Some(notes), .Some(backups), "Não foi possível ativar o vault.")?
+    library
+}
+
+pub fn rename_vault(app: omega_notes.app.runtime.AppContext, vault_id: str, vault_name: str) -> omega_notes.vaults.VaultLibrary
+    needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError }
+{
+    let directory: str = omega_notes.app.runtime.app_directory(app)?
+    try { omega_notes.vaults.rename_vault(directory, vault_id, vault_name)? } catch {
+        omega_notes.vaults.VaultError { message } => fail rerr(message),
+    }
+}
+
+pub fn delete_vault(mut app: omega_notes.app.runtime.AppContext, vault_id: str) -> omega_notes.vaults.VaultDeleteResult
+    needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError }
+{
+    let directory: str = omega_notes.app.runtime.app_directory(app)?
+    let outcome: (omega_notes.vaults.VaultDeleteResult, bool) = try {
+        omega_notes.vaults.delete_vault(directory, vault_id.clone())?
+    } catch {
+        omega_notes.vaults.VaultError { message } => fail rerr(message),
+    }
+    let (result, was_active) = outcome
+    if was_active {
+        omega_notes.app.runtime.set_active_vault(mut app, .None, .None, .None, "Não foi possível desativar o vault removido.")?
+    }
+    result
+}
+
+pub fn reorder_vaults(app: omega_notes.app.runtime.AppContext, vault_ids: Vec<str>) -> omega_notes.vaults.VaultLibrary
+    needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError }
+{
+    let directory: str = omega_notes.app.runtime.app_directory(app)?
+    try { omega_notes.vaults.reorder_vaults(directory, vault_ids)? } catch {
+        omega_notes.vaults.VaultError { message } => fail rerr(message),
+    }
+}

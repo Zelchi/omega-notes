@@ -1,0 +1,180 @@
+namespace omega_notes.main
+
+@derive(std.Json)
+priv struct Request {
+    id: u64
+    command: str
+    args: std.json.Value = std.json.Value.Null
+}
+
+priv fn write_line(line: str) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str(line))?
+}
+
+priv fn write_result(id: u64, result: std.json.Value) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let body: str = std.json.Value.encode(result)
+    write_line("{\"id\":${id},\"result\":${body}}\n")?
+}
+
+priv fn write_error(id: u64, message: str) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let encoded_message: str = std.json.encode<str>(message)
+    write_line("{\"id\":${id},\"error\":${encoded_message}}\n")?
+}
+
+priv fn process_line(
+    mut app: omega_notes.app.runtime.AppContext,
+    line: str,
+) -> () needs {
+    std.sys.Fs,
+    std.sys.Env,
+    std.sys.Process,
+    std.sys.Random,
+    std.sys.Clock,
+    std.sys.Net,
+    std.sys.Poll,
+    std.sys.Stdio,
+    std.sys.TlsRoots,
+    http.Client,
+    http.ClientFetchCtrl,
+} {
+    let trimmed: str = line.trim()
+    if trimmed.is_empty() {
+        return
+    }
+    let request: Request = try {
+        std.json.decode<Request>(trimmed)?
+    } catch {
+        std.json.Bad { .. } => {
+            let encoded: str = std.json.encode<str>("Invalid backend request")
+            std.sys.Stdio.write_out(std.bytes.of_str("{\"protocolError\":${encoded}}\n")) catch { std.sys.IoError { .. } => {} }
+            return
+        },
+    }
+    let result: std.json.Value = try {
+        omega_notes.dispatch.dispatch(mut app, request.command, request.args)?
+    } catch {
+        omega_notes.dispatch.DispatchError { message } => {
+            write_error(request.id, message) catch { std.sys.IoError { .. } => {} }
+            return
+        },
+    }
+    write_result(request.id, result) catch { std.sys.IoError { .. } => {} }
+}
+
+priv fn run_protocol(mut app: omega_notes.app.runtime.AppContext) -> () needs {
+    std.sys.Fs,
+    std.sys.Env,
+    std.sys.Process,
+    std.sys.Random,
+    std.sys.Clock,
+    std.sys.Net,
+    std.sys.Poll,
+    std.sys.Stdio,
+    std.sys.TlsRoots,
+    http.Client,
+    http.ClientFetchCtrl,
+} fails { std.sys.IoError } {
+    write_line("{\"ready\":true}\n")?
+    let pending: std.bytes.Bytes = std.bytes.Bytes.new()
+    let chunk: std.bytes.Bytes = std.bytes.Bytes.new()
+    loop {
+        chunk.clear()
+        let read: u64 = std.sys.Stdio.read_in(mut chunk)?
+        if read == 0 {
+            let rest: str = pending.to_str() catch { std.Malformed { .. } => "" }
+            if !rest.trim().is_empty() {
+                process_line(mut app, rest.clone())
+            }
+            break
+        }
+        pending.push_bytes(chunk.view_of())
+        while true {
+            let view: [u8] = pending.view_of()
+            let newline_at: Option<u64> = .None
+            for i in 0..view.len() {
+                if view[i] == '\n' {
+                    newline_at = .Some(i)
+                    break
+                }
+            }
+            if newline_at is .None {
+                break
+            }
+            let cut: u64 = newline_at ?? 0
+            let line: str = std.text.from_utf8_lossy(view[0..cut])
+            let tail: std.bytes.Bytes = std.bytes.Bytes.new()
+            if cut + 1 < view.len() {
+                tail.push_bytes(view[cut + 1..])
+            }
+            pending.clear()
+            pending.push_bytes(tail.view_of())
+            process_line(mut app, line.clone())
+        }
+    }
+}
+
+fn find_arg(args: Vec<str>, name: str) -> Option<str> {
+    for i in 0..args.len() {
+        if args[i] == name && i + 1 < args.len() {
+            return .Some(args[i + 1].clone())
+        }
+    }
+    .None
+}
+
+pub fn main() -> u8 needs {
+    std.sys.Env,
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Random,
+    std.sys.Clock,
+    std.sys.Net,
+    std.sys.Poll,
+    std.sys.Stdio,
+    std.sys.TlsRoots,
+} fails { std.sys.IoError } {
+    let cli: Vec<str> = std.os.args()
+    if cli.len() >= 2 && cli[1] == "--verify-update" {
+        if cli.len() != 4 {
+            std.sys.Stdio.eprintln("Use --verify-update PACKAGE SIGNATURE")
+            return 1
+        }
+        let ok: bool = try {
+            omega_notes.updates.verify_release(cli[2].clone(), cli[3].clone())?
+            true
+        } catch {
+            omega_notes.app.runtime.RuntimeError { message } => {
+                std.sys.Stdio.eprintln(message)
+                false
+            },
+        }
+        return if ok { 0 } else { 1 }
+    }
+    let documents: Option<str> = find_arg(cli.clone(), "--documents-dir")
+    let cache: Option<str> = find_arg(cli.clone(), "--cache-dir")
+    if documents is .None || cache is .None {
+        std.sys.Stdio.eprintln("Missing --documents-dir or --cache-dir")
+        return 1
+    }
+    let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context(documents ?? "", cache ?? "")
+    let initialized: bool = try {
+        omega_notes.app.setup.initialize_app(mut app)?
+        true
+    } catch {
+        omega_notes.vaults.VaultError { message } => {
+            std.sys.Stdio.eprintln("Ômega Notes backend: ${message}")
+            false
+        },
+    }
+    if !initialized {
+        return 1
+    }
+    provide { std.sys.Host } {
+        provide { http.ClientFetch(http.ClientFetchConfig.default().with_allow_http(true)), http.DnsLookup } {
+            run_protocol(mut app) catch {
+                std.sys.IoError { .. } => return 1,
+            }
+        }
+    }
+    0
+}

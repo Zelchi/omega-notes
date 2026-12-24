@@ -1,0 +1,247 @@
+namespace omega_notes.notes.commands
+
+fn cerr(message: str) -> omega_notes.app.runtime.RuntimeError {
+    omega_notes.app.runtime.RuntimeError { message: message.clone() }
+}
+
+fn from_note(error: omega_notes.notes.NoteError) -> omega_notes.app.runtime.RuntimeError {
+    omega_notes.app.runtime.RuntimeError { message: error.message.clone() }
+}
+
+pub fn cancel_note_read(_operation_id: str) -> () {
+}
+
+pub fn list_notes(
+    app: omega_notes.app.runtime.AppContext,
+    external: bool,
+) -> omega_notes.notes.NoteLibrary
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
+{
+    let (directory, backups) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+    if external {
+        let notes: Vec<omega_notes.notes.StudyNote> = Vec.new()
+        let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(directory)? } catch {
+            std.sys.IoError { .. } => fail cerr("NOTE_READ_FAILED"),
+        }
+        for entry in entries {
+            let path: str = std.path.join(directory, entry.name.clone())
+            if omega_notes.notes.note_file_extension(path) != .Some("omega") {
+                continue
+            }
+            if entry.kind is .Symlink {
+                fail cerr("NOTE_READ_FAILED")
+            }
+            let note: omega_notes.notes.StudyNote = try { omega_notes.notes.note_from_path(path)? } catch {
+                omega_notes.notes.NoteError { .. } => fail cerr("NOTE_READ_FAILED"),
+            }
+            notes.push(note)
+        }
+        let (reference_titles, issues) = omega_notes.notes.load_reference_titles(directory)
+        return omega_notes.notes.NoteLibrary { notes, issues, reference_titles }
+    }
+    try { omega_notes.app.library.list_notes(directory, backups)? } catch {
+        omega_notes.notes.NoteError { message } => fail cerr(message),
+    }
+}
+
+pub fn get_note(
+    app: omega_notes.app.runtime.AppContext,
+    note_id: str,
+) -> omega_notes.notes.StudyNote
+    needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError }
+{
+    try { omega_notes.notes.validate_note_id(note_id)? } catch {
+        omega_notes.notes.NoteError { .. } => fail cerr("NOTE_READ_FAILED"),
+    }
+    let (directory, _) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+    let path: str = omega_notes.notes.note_path(directory, note_id)
+    if !omega_notes.storage.is_safe_regular_file(path) {
+        fail cerr("NOTE_READ_FAILED")
+    }
+    try { omega_notes.notes.note_from_path_with_id(path, note_id)? } catch {
+        omega_notes.notes.NoteError { .. } => fail cerr("NOTE_READ_FAILED"),
+    }
+}
+
+pub fn list_note_media(app: omega_notes.app.runtime.AppContext) -> Vec<omega_notes.notes.NoteMediaCatalogItem>
+    needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError }
+{
+    let (directory, _) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+    try { omega_notes.notes.list_note_media(directory)? } catch {
+        omega_notes.notes.NoteError { .. } => fail cerr("NOTE_READ_FAILED"),
+    }
+}
+
+pub fn list_deleted_note_ids(app: omega_notes.app.runtime.AppContext) -> Vec<str>
+    needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError }
+{
+    let (directory, _) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+    let archive: str = omega_notes.notes.deleted_notes_directory(directory)
+    if !omega_notes.storage.is_safe_directory(archive) {
+        return []
+    }
+    let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(archive)? } catch {
+        std.sys.IoError { .. } => fail cerr("NOTE_READ_FAILED"),
+    }
+    let ids: Vec<str> = Vec.new()
+    for entry in entries {
+        let path: str = std.path.join(archive, entry.name.clone())
+        if omega_notes.notes.note_file_extension(path) != .Some("omega") {
+            continue
+        }
+        if entry.kind is .Symlink || !(entry.kind is .File) {
+            fail cerr("NOTE_READ_FAILED")
+        }
+        let id: str = omega_notes.notes.note_file_stem(path) ?? ""
+        let valid: bool = try { omega_notes.notes.validate_note_id(id)?; true } catch {
+            omega_notes.notes.NoteError { .. } => false,
+        }
+        if !valid {
+            fail cerr("NOTE_READ_FAILED")
+        }
+        ids.push(id)
+    }
+    ids.sort()
+    ids
+}
+
+pub fn create_note(
+    app: omega_notes.app.runtime.AppContext,
+    note_title: str,
+    kind: Option<omega_notes.notes.NoteKind>,
+) -> omega_notes.notes.StudyNote
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
+{
+    let (directory, backups) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+    let chosen_kind: omega_notes.notes.NoteKind = kind ?? .Note
+    try { omega_notes.app.library.create_note(directory, backups, note_title, chosen_kind)? } catch {
+        omega_notes.notes.NoteError { message } => fail cerr(message),
+    }
+}
+
+pub fn save_note(
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    note_id: str,
+    note_title: str,
+    document: omega_notes.notes.NoteDocument,
+    expected_title: str,
+    expected_document: omega_notes.notes.NoteDocument,
+) -> omega_notes.notes.NoteSaveResult
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
+{
+    let (directory, backups) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+    let vault_notes: str = omega_notes.app.runtime.notes_dir_for_vault(app, vault_id) catch {
+        omega_notes.app.runtime.RuntimeError { message } => {
+            if message == "NOTE_IMAGE_VAULT_CHANGED" { fail cerr("NOTE_SAVE_VAULT_CHANGED") }
+            fail cerr(message)
+        },
+    }
+    if vault_notes != directory {
+        fail cerr("NOTE_SAVE_VAULT_CHANGED")
+    }
+    let id_valid: bool = try { omega_notes.notes.validate_note_id(note_id)?; true } catch {
+        omega_notes.notes.NoteError { message } => fail cerr(message),
+    }
+    let path: str = omega_notes.notes.note_path(directory, note_id)
+    if omega_notes.notes.lstat_is_symlink(path) {
+        fail cerr("NOTE_EXTERNAL_CONFLICT")
+    }
+    let stored: str = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail cerr("NOTE_EXTERNAL_CONFLICT"),
+        std.Malformed { .. } => fail cerr("NOTE_EXTERNAL_CONFLICT"),
+    }
+    let current: omega_notes.notes.StudyNote = try { omega_notes.notes.note_from_contents(path, note_id, stored)? } catch {
+        omega_notes.notes.NoteError { .. } => fail cerr("NOTE_EXTERNAL_CONFLICT"),
+    }
+    let same_doc: bool = std.json.encode<omega_notes.notes.NoteDocument>(current.document.clone()) == std.json.encode<omega_notes.notes.NoteDocument>(expected_document)
+    if current.title != expected_title || !same_doc {
+        fail cerr("NOTE_EXTERNAL_CONFLICT")
+    }
+    let expected_bytes: Vec<u8> = std.bytes.of_str(stored)
+    let result: omega_notes.notes.NoteSaveResult = try {
+        omega_notes.app.library.save_note_checked(directory, backups, note_id, note_title, document, .Some(expected_bytes))?
+    } catch {
+        omega_notes.notes.NoteError { message } => {
+            let _ = message
+            fail cerr("NOTE_EXTERNAL_CONFLICT")
+        },
+    }
+    result
+}
+
+pub fn rename_note(
+    app: omega_notes.app.runtime.AppContext,
+    note_id: str,
+    note_title: str,
+) -> Vec<omega_notes.notes.StudyNote>
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
+{
+    let (directory, backups) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+    try { omega_notes.app.library.rename_note(directory, backups, note_id, note_title)? } catch {
+        omega_notes.notes.NoteError { message } => fail cerr(message),
+    }
+}
+
+pub fn delete_note(
+    app: omega_notes.app.runtime.AppContext,
+    note_id: str,
+) -> Vec<omega_notes.notes.NoteLoadIssue>
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
+{
+    let (directory, backups) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+    try { omega_notes.app.library.delete_note(directory, backups, note_id)? } catch {
+        omega_notes.notes.NoteError { message } => fail cerr(message),
+    }
+}
+
+pub fn list_deleted_notes(app: omega_notes.app.runtime.AppContext) -> Vec<omega_notes.notes.StudyNote>
+    needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError }
+{
+    let (directory, _) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+    try { omega_notes.app.library.list_deleted_notes(directory)? } catch {
+        omega_notes.notes.NoteError { message } => fail cerr(message),
+    }
+}
+
+pub fn restore_deleted_note(
+    app: omega_notes.app.runtime.AppContext,
+    note_id: str,
+) -> omega_notes.notes.NoteSaveResult
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
+{
+    let (directory, backups) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+    try { omega_notes.app.library.restore_deleted_note(directory, backups, note_id)? } catch {
+        omega_notes.notes.NoteError { message } => fail cerr(message),
+    }
+}
+
+// External-observer change detection placeholder: report a full resync until the
+// observer baseline port lands.
+pub fn notes_changes(
+    app: omega_notes.app.runtime.AppContext,
+    _vault_id: str,
+    observer_id: str,
+) -> omega_notes.notes.NoteChangeSet
+    needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError }
+{
+    if observer_id.is_empty() || observer_id.len() > 128 {
+        fail cerr("NOTE_READ_FAILED")
+    }
+    let _ = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+    omega_notes.notes.NoteChangeSet {
+        full_resync: true,
+        change_token: .None,
+        changed_ids: [],
+        removed_ids: [],
+        notes: [],
+        issues: [],
+        reference_titles: Map.new<str, str>(),
+    }
+}
+
+pub fn acknowledge_note_changes(observer_id: str, _change_token: str) -> () fails { omega_notes.app.runtime.RuntimeError } {
+    if observer_id.is_empty() || observer_id.len() > 128 {
+        fail cerr("NOTE_READ_FAILED")
+    }
+}

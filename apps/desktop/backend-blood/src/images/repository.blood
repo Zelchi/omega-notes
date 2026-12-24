@@ -1,0 +1,200 @@
+namespace omega_notes.images
+
+priv const IMAGE_EXTENSIONS: [str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"]
+
+fn ierr(message: str) -> omega_notes.app.runtime.RuntimeError {
+    omega_notes.app.runtime.error(message)
+}
+
+pub fn image_store_dir(notes_directory: str) -> str fails { omega_notes.app.runtime.RuntimeError } {
+    let parent: str = try { std.path.parent(notes_directory)? } catch {
+        NotFound { .. } => fail ierr("Pasta de notas sem um Vault válido."),
+    }
+    std.path.join(parent, "images")
+}
+
+pub fn verify_image_directory(folder: str) -> bool needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let st: Option<std.sys.Stat> = try {
+        .Some(std.sys.Fs.lstat(folder)?)
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound {
+                return false
+            }
+            fail ierr("Não foi possível verificar a pasta de imagens.")
+        }
+    }
+    match st {
+        .Some(info) => if info.kind is .Dir {
+            true
+        } else {
+            fail ierr("A pasta de imagens não é um diretório seguro.")
+        },
+        .None => false,
+    }
+}
+
+fn bytes_start_with(bytes: [u8], prefix: [u8]) -> bool {
+    if bytes.len() < prefix.len() {
+        return false
+    }
+    for i in 0..prefix.len() {
+        if bytes[i] != prefix[i] {
+            return false
+        }
+    }
+    true
+}
+
+fn bytes_slice_eq(bytes: [u8], from: u64, to: u64, expected: [u8]) -> bool {
+    if bytes.len() < to || to - from != expected.len() {
+        return false
+    }
+    for i in 0..expected.len() {
+        if bytes[from + i] != expected[i] {
+            return false
+        }
+    }
+    true
+}
+
+pub fn extension_from_bytes(bytes: [u8]) -> str fails { omega_notes.app.runtime.RuntimeError } {
+    if bytes_start_with(bytes, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return "png"
+    }
+    if bytes_start_with(bytes, [0xFF, 0xD8, 0xFF]) {
+        return "jpg"
+    }
+    if bytes_start_with(bytes, [0x47, 0x49, 0x46, 0x38, 0x37, 0x61])
+        || bytes_start_with(bytes, [0x47, 0x49, 0x46, 0x38, 0x39, 0x61])
+    {
+        return "gif"
+    }
+    if bytes_start_with(bytes, [0x52, 0x49, 0x46, 0x46]) && bytes_slice_eq(bytes, 8, 12, [0x57, 0x45, 0x42, 0x50]) {
+        return "webp"
+    }
+    if bytes_start_with(bytes, [0x42, 0x4D]) {
+        return "bmp"
+    }
+    if bytes_slice_eq(bytes, 4, 8, [0x66, 0x74, 0x79, 0x70]) {
+        let avif_a: bool = bytes_slice_eq(bytes, 8, 12, [0x61, 0x76, 0x69, 0x66])
+        let avif_b: bool = bytes_slice_eq(bytes, 8, 12, [0x61, 0x76, 0x69, 0x73])
+        if avif_a || avif_b {
+            return "avif"
+        }
+    }
+    fail ierr("O arquivo não é uma imagem compatível.")
+}
+
+pub fn extension_from_path(source_path: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let bytes: Vec<u8> = try { std.sys.Fs.read(source_path)? } catch {
+        std.sys.IoError { .. } => fail ierr("Não foi possível abrir a imagem."),
+    }
+    let end: u64 = if bytes.len() > 12 { 12 } else { bytes.len() }
+    extension_from_bytes(bytes[0..end])?
+}
+
+fn find_identical_image(images: str, bytes: [u8]) -> Option<str> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(images)? } catch {
+        std.sys.IoError { .. } => fail ierr("Não foi possível ler a pasta de imagens."),
+    }
+    for entry in entries {
+        let path: str = std.path.join(images, entry.name.clone())
+        let extension: Option<str> = omega_notes.notes.note_file_extension(path)
+        if extension is .None {
+            continue
+        }
+        let allowed: bool = false
+        for candidate in IMAGE_EXTENSIONS {
+            if extension == .Some(candidate.clone()) {
+                allowed = true
+            }
+        }
+        if !allowed {
+            continue
+        }
+        let stem: str = omega_notes.notes.note_file_stem(path) ?? ""
+        let canonical: bool = try {
+            let parsed: std.Uuid = std.Uuid.parse(stem)?
+            parsed.text() == stem
+        } catch {
+            std.Malformed { .. } => false,
+        }
+        if !canonical {
+            continue
+        }
+        if !omega_notes.storage.is_safe_regular_file(path) {
+            continue
+        }
+        let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch { std.sys.IoError { .. } => .None }
+        if st is .Some(info) && info.len == bytes.len() {
+            let existing: Option<Vec<u8>> = omega_notes.storage.read_optional(path)
+            if existing is .Some(data) && data == bytes {
+                return .Some(stem)
+            }
+        }
+    }
+    .None
+}
+
+pub fn store_unique_bytes(
+    notes_directory: str,
+    image_id: str,
+    extension: str,
+    bytes: [u8],
+) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let images: str = image_store_dir(notes_directory)?
+    try { std.sys.Fs.make_dir_all(images)? } catch {
+        std.sys.IoError { .. } => fail ierr("Não foi possível criar a pasta de imagens."),
+    }
+    if find_identical_image(images, bytes)? is .Some(existing) {
+        return existing
+    }
+    let path: str = std.path.join(images, "${image_id}.${extension}")
+    try { omega_notes.storage.atomic_write(path, bytes)? } catch {
+        omega_notes.storage.StorageError { message } => fail ierr(message),
+    }
+    image_id.clone()
+}
+
+pub fn resolve_image_path(notes_directory: str, image_id: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let images: str = image_store_dir(notes_directory)?
+    if !verify_image_directory(images)? {
+        fail ierr("Imagem não encontrada.")
+    }
+    for extension in IMAGE_EXTENSIONS {
+        let path: str = std.path.join(images, "${image_id}.${extension}")
+        let exists: bool = omega_notes.storage.file_exists(path)
+        if exists && omega_notes.storage.is_safe_regular_file(path) {
+            return path
+        }
+    }
+    fail ierr("Imagem não encontrada.")
+}
+
+pub fn remove_image(notes_directory: str, image_id: str) -> u64 needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let canonical: bool = try {
+        let parsed: std.Uuid = std.Uuid.parse(image_id)?
+        parsed.text() == image_id
+    } catch {
+        std.Malformed { .. } => false,
+    }
+    if !canonical {
+        fail ierr("Identificador de imagem inválido.")
+    }
+    let images: str = image_store_dir(notes_directory)?
+    if !verify_image_directory(images)? {
+        return 0
+    }
+    let removed: u64 = 0
+    for extension in IMAGE_EXTENSIONS {
+        let path: str = std.path.join(images, "${image_id}.${extension}")
+        if omega_notes.storage.is_safe_regular_file(path) {
+            try { std.sys.Fs.remove(path)? } catch {
+                std.sys.IoError { .. } => fail ierr("Não foi possível apagar a imagem."),
+            }
+            removed += 1
+        }
+    }
+    removed
+}

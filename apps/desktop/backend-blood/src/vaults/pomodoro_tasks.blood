@@ -1,0 +1,112 @@
+namespace omega_notes.vaults.pomodoro_tasks
+
+priv const FILE_NAME: str = ".pomodoro-tasks.json"
+priv const MAX_TASKS: u64 = 1000
+priv const MAX_BYTES: u64 = 4_000_000
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Task {
+    pub id: str
+    pub title: str
+    pub completed: bool
+    pub position: u64
+}
+
+fn serr() -> omega_notes.app.runtime.RuntimeError {
+    omega_notes.app.runtime.error("POMODORO_STORAGE_FAILED")
+}
+
+fn file_path(app: omega_notes.app.runtime.AppContext, vault_id: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let directory: str = omega_notes.app.runtime.app_directory(app)?
+    let registry: omega_notes.vaults.VaultRegistry = try { omega_notes.vaults.read_vault_registry(directory)? } catch {
+        omega_notes.vaults.VaultError { .. } => fail serr(),
+    }
+    let vault: Option<omega_notes.vaults.Vault> = .None
+    for candidate in registry.vaults {
+        if candidate.id == vault_id {
+            vault = .Some(candidate.clone())
+        }
+    }
+    let found: omega_notes.vaults.Vault = match vault {
+        .Some(v) => v,
+        .None => fail serr(),
+    }
+    let root: str = try { omega_notes.vaults.vault_directory(directory, found)? } catch {
+        omega_notes.vaults.VaultError { .. } => fail serr(),
+    }
+    if !omega_notes.storage.is_safe_directory(root) {
+        fail serr()
+    }
+    let path: str = std.path.join(root, FILE_NAME)
+    if omega_notes.storage.file_exists(path) && !omega_notes.storage.is_safe_regular_file(path) {
+        fail serr()
+    }
+    path
+}
+
+fn validate(tasks: Vec<Task>) -> bool {
+    if tasks.len() > MAX_TASKS {
+        return false
+    }
+    let ids: Set<str> = Set.new<str>()
+    let positions: Set<u64> = Set.new<u64>()
+    for task in tasks {
+        let canonical: bool = try {
+            let parsed: std.Uuid = std.Uuid.parse(task.id)?
+            parsed.text() == task.id
+        } catch { std.Malformed { .. } => false }
+        let title_chars: u64 = 0
+        for _c in task.title.chars() { title_chars += 1 }
+        if !canonical || ids.contains(task.id) || task.title.trim().is_empty()
+            || title_chars > 500 || task.position >= MAX_TASKS || positions.contains(task.position)
+        {
+            return false
+        }
+        ids.insert(task.id.clone())
+        positions.insert(task.position)
+    }
+    true
+}
+
+pub fn read_pomodoro_tasks(
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+) -> Vec<Task> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let path: str = file_path(app, vault_id)?
+    if !omega_notes.storage.file_exists(path) {
+        return []
+    }
+    let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch { std.sys.IoError { .. } => .None }
+    if st is .Some(info) && info.len > MAX_BYTES {
+        fail serr()
+    }
+    let text: str = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail serr(),
+        std.Malformed { .. } => fail serr(),
+    }
+    let tasks: Vec<Task> = try { std.json.decode<Vec<Task>>(text)? } catch { std.json.Bad { .. } => fail serr() }
+    if !validate(tasks.clone()) {
+        fail serr()
+    }
+    tasks
+}
+
+pub fn save_pomodoro_tasks(
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    tasks: Vec<Task>,
+) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    if !validate(tasks.clone()) {
+        fail serr()
+    }
+    let path: str = file_path(app, vault_id)?
+    let encoded: str = std.json.encode<Vec<Task>>(tasks)
+    let pretty: str = try { std.json.format_pretty(encoded)? } catch { std.json.Bad { .. } => fail serr() }
+    if pretty.len() > MAX_BYTES {
+        fail serr()
+    }
+    try { omega_notes.storage.atomic_write(path, std.bytes.of_str(pretty))? } catch {
+        omega_notes.storage.StorageError { .. } => fail serr(),
+    }
+}

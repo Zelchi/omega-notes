@@ -1,0 +1,107 @@
+namespace omega_notes.core_tests
+
+test "web validates public targets and extracts title text" {
+    assert omega_notes.web.is_safe_target_url("https://example.com/a", true)
+    assert !omega_notes.web.is_safe_target_url("http://example.com/a", true)
+    assert !omega_notes.web.is_safe_target_url("http://127.0.0.1", false)
+    assert !omega_notes.web.is_safe_target_url("http://10.0.0.1", false)
+    assert !omega_notes.web.is_safe_target_url("http://169.254.169.254", false)
+    assert !omega_notes.web.is_safe_target_url("https://user:pass@example.com", false)
+    let title: Option<str> = omega_notes.web.extract_title("<html><head><title>  Olá \n mundo  </title></head></html>")
+    assert title == .Some("Olá mundo")
+    assert omega_notes.web.extract_title("<html><body>sem titulo</body></html>") == .None
+}
+
+test "kanban and pomodoro tasks validate storage" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-core")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app.clone(), "V")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let id: str = std.Uuid.v7()?.text()
+        let item: omega_notes.vaults.kanban.Item = omega_notes.vaults.kanban.Item {
+            id,
+            title: "Tarefa",
+            status: .Backlog,
+        }
+        omega_notes.vaults.kanban.save_kanban(app.clone(), vault_id.clone(), [item], Map.new<str, u64>())?
+        let data = omega_notes.vaults.kanban.read_kanban(app.clone(), vault_id.clone())?
+        assert data.items.len() == 1 && data.items[0].title == "Tarefa"
+        let task_id: str = std.Uuid.v7()?.text()
+        let task: omega_notes.vaults.pomodoro_tasks.Task = omega_notes.vaults.pomodoro_tasks.Task { id: task_id, title: "Ler", completed: false, position: 0 }
+        omega_notes.vaults.pomodoro_tasks.save_pomodoro_tasks(app.clone(), vault_id.clone(), [task])?
+        let tasks = omega_notes.vaults.pomodoro_tasks.read_pomodoro_tasks(app.clone(), vault_id)?
+        assert tasks.len() == 1 && tasks[0].title == "Ler"
+    }
+}
+
+test "images and media import and resolve under the vault" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-media")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app.clone(), "V")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+        let png: [u8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3]
+        let image_id: str = omega_notes.images.commands.import_clipboard_image(app.clone(), png)?
+        let again: str = omega_notes.images.commands.import_clipboard_image(app.clone(), png)?
+        assert image_id == again
+        let resolved: str = omega_notes.images.commands.resolve_note_image_path(app.clone(), vault_id.clone(), image_id)?
+        assert resolved.ends_with("${image_id}.png")
+        let source: str = std.path.join(base, "audio.mp3")
+        try { std.sys.Fs.write(source.clone(), [1u8, 2u8, 3u8])? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        let preferred: str = omega_notes.media.commands.import_note_media(app.clone(), source, "audio")?
+        assert omega_notes.media.media_file_path(omega_notes.app.runtime.notes_dir(app.clone())?, preferred, "audio")?.ends_with(".mp3")
+    }
+}
+
+test "pdf import progress and highlights" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-pdf")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app.clone(), "V")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let source: str = std.path.join(base, "book.pdf")
+        try { std.sys.Fs.write(source.clone(), std.bytes.of_str("%PDF-1.7\nminimal fixture"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        let doc: omega_notes.vaults.pdfs.PdfDocument = omega_notes.vaults.pdfs.import_pdf_document(app.clone(), vault_id.clone(), source, "  Meu livro  ")?
+        assert doc.title == "Meu livro" && doc.size_bytes > 0
+        omega_notes.vaults.pdfs.save_pdf_progress(app.clone(), vault_id.clone(), doc.id.clone(), 2, 10)?
+        let highlight: omega_notes.vaults.pdfs.PdfHighlight = omega_notes.vaults.pdfs.PdfHighlight {
+            id: std.Uuid.v7()?.text(),
+            page: 2,
+            text: "trecho",
+            rects: [omega_notes.vaults.pdfs.PdfHighlightRect { x: 0.1, y: 0.2, width: 0.3, height: 0.04 }],
+        }
+        let saved = omega_notes.vaults.pdfs.add_pdf_highlight(app.clone(), vault_id.clone(), doc.id.clone(), highlight)?
+        assert saved.len() == 1
+        assert omega_notes.vaults.pdfs.read_pdf_documents(app.clone(), vault_id.clone())?[0].last_page == 2
+    }
+}
+
+test "pomodoro timer persists and advances phases" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-pomo")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        let snap = omega_notes.pomodoro.initialize_pomodoro_timer(mut app, 25, 5, 15, 4)?
+        assert snap.phase == .Focus && snap.remaining_seconds == 1500
+        let started = omega_notes.pomodoro.start_pomodoro_timer(mut app)?
+        assert started.running
+        let paused = omega_notes.pomodoro.pause_pomodoro_timer(mut app)?
+        assert !paused.running
+        let next = omega_notes.pomodoro.next_pomodoro_phase(mut app)?
+        assert next.phase == .ShortBreak && next.remaining_seconds == 300
+        let reread = omega_notes.pomodoro.read_pomodoro_timer(mut app)?
+        assert reread.phase == .ShortBreak
+    }
+}
