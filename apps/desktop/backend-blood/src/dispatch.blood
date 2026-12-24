@@ -80,6 +80,7 @@ fn null_value() -> std.json.Value {
 
 pub fn dispatch(
     mut app: omega_notes.app.runtime.AppContext,
+    radio_sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>>,
     command: str,
     args: std.json.Value,
 ) -> std.json.Value
@@ -318,7 +319,7 @@ pub fn dispatch(
         return to_value(result)?
     }
     if command == "music_stream_url" {
-        let result = try { omega_notes.media.commands.music_stream_url(mut app, arg_str(args, "url")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        let result = try { omega_notes.media.commands.music_stream_url(mut app, radio_sources, arg_str(args, "url")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
         return to_value(result)?
     }
     if command == "import_clipboard_image" {

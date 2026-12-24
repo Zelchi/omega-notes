@@ -395,54 +395,6 @@ priv fn prepare_media_response(
     (out, .Some((media_path, rstart, length, include_body)))
 }
 
-pub fn serve_request_full(
-    request: str,
-    token: str,
-    remote_source: Option<(str, str)>,
-    resolve_media_path: (str, str) -> Option<str>,
-) -> Vec<u8>
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl }
-{
-    let lines: Vec<str> = request.lines()
-    if lines.len() == 0 {
-        return respond_empty("400 Bad Request", [])
-    }
-    let parts: Vec<str> = lines[0].split_whitespace()
-    if parts.len() != 3 {
-        return respond_empty("400 Bad Request", [])
-    }
-    let method: str = parts[0].clone()
-    let path: str = parts[1].clone()
-    if method != "GET" && method != "HEAD" {
-        return serve_request(request, token, remote_source, resolve_media_path)
-    }
-    let source_opt = parse_music_path(path, token)
-    if source_opt is .None {
-        return serve_request(request, token, remote_source, resolve_media_path)
-    }
-    let source_id: str = source_opt ?? ""
-    let source_url: Option<str> = match remote_source {
-        .Some(found) => if found.0 == source_id { .Some(found.1.clone()) } else { .None },
-        .None => .None,
-    }
-    if source_url is .None {
-        return respond_empty("404 Not Found", [])
-    }
-    let audio: Option<omega_notes.web.AudioProxy> = try {
-        .Some(omega_notes.web.fetch_audio_bytes(source_url ?? "")?)
-    } catch { omega_notes.app.runtime.RuntimeError { .. } => .None }
-    if audio is .None {
-        return respond_empty("502 Bad Gateway", [])
-    }
-    let proxy: omega_notes.web.AudioProxy = audio ?? omega_notes.web.AudioProxy { content_type: "audio/mpeg", bytes: [] }
-    let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    out.push_str("HTTP/1.1 200 OK\r\nContent-Type: ${proxy.content_type}\r\nContent-Length: ${proxy.bytes.len()}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n")
-    if method != "HEAD" {
-        out.push_bytes(proxy.bytes[0..proxy.bytes.len()])
-    }
-    std.bytes.Bytes.into_vec(out)
-}
-
 pub fn bind_loopback_listener() -> (std.os.Fd, u16) needs { std.sys.Net } fails { std.sys.IoError } {
     let listener: std.os.Fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})?
     let port_opt: Option<u16> = try { .Some(std.sys.Net.local_port(listener)?) } catch {
@@ -454,16 +406,16 @@ pub fn bind_loopback_listener() -> (std.os.Fd, u16) needs { std.sys.Net } fails 
     (listener, port_opt ?? 0)
 }
 
-pub fn serve_connection_full(
+pub fn serve_connection(
     fd: std.os.Fd,
     token: str,
-    remote_source: Option<(str, str)>,
     resolve_media_path: (str, str) -> Option<str>,
+    resolve_remote: (str) -> Option<str>,
 ) -> () needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl } {
     let data: std.bytes.Bytes = std.bytes.Bytes.new()
-    let closed: bool = false
     let attempts: u64 = 0
-    while data.len() < MAX_REQUEST_BYTES && attempts < 1000 {
+    let got_headers: bool = false
+    while data.len() < MAX_REQUEST_BYTES && attempts < 1000 && !got_headers {
         attempts += 1
         let read_res: Option<u64> = try { .Some(std.sys.Net.recv_upto(fd, mut data, MAX_REQUEST_BYTES - data.len())?) } catch {
             std.sys.IoError { kind, .. } => {
@@ -471,7 +423,6 @@ pub fn serve_connection_full(
                     std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000 })
                     .None
                 } else {
-                    closed = true
                     .Some(0)
                 }
             },
@@ -480,70 +431,72 @@ pub fn serve_connection_full(
             continue
         }
         let read: u64 = read_res ?? 0
-        if read == 0 { closed = true; break }
+        if read == 0 { break }
         let view: [u8] = data.view_of()
-        let found: bool = false
         let i: u64 = 0
         while i + 4 <= view.len() {
-            if view[i] == '\r' && view[i+1] == '\n' && view[i+2] == '\r' && view[i+3] == '\n' { found = true; break }
+            if view[i] == '\r' && view[i+1] == '\n' && view[i+2] == '\r' && view[i+3] == '\n' {
+                got_headers = true
+                break
+            }
             i += 1
         }
-        if found { break }
     }
     let request: str = std.text.from_utf8_lossy(data.view_of())
-    let method: str = request_method(request.clone())
     let path: str = request_path(request.clone())
+    let method: str = request_method(request.clone())
     match parse_music_path(path, token.clone()) {
-        .Some(source_id) => match remote_source {
-            .Some(found) => if found.0 == source_id && (method == "GET" || method == "HEAD") {
-                let _ = omega_notes.web.stream_audio_to_fd(found.1.clone(), fd, method == "HEAD")
-                let _ = closed
+        .Some(source_id) => match resolve_remote(source_id.clone()) {
+            .Some(source_url) => {
+                let _ = omega_notes.web.stream_audio_to_fd(source_url, fd, method == "HEAD")
                 try { std.sys.Net.shutdown_write(fd)? } catch { std.sys.IoError { .. } => () }
                 return
             },
-            .None => {},
+            .None => {
+                let _ = try { std.sys.Net.send(fd, respond_empty("404 Not Found", []))?; true } catch { std.sys.IoError { .. } => false }
+                try { std.sys.Net.shutdown_write(fd)? } catch { std.sys.IoError { .. } => () }
+                return
+            },
         },
         .None => {},
     }
-    let response: Vec<u8> = serve_request_full(request, token, remote_source, resolve_media_path)
-    let sent_ok: bool = try { std.sys.Net.send(fd, response)?; true } catch { std.sys.IoError { .. } => false }
-    let _ = closed
+    let prepared = prepare_media_response(request, token, resolve_media_path)
+    let head_sent: bool = try { std.sys.Net.send(fd, prepared.0.view_of())?; true } catch { std.sys.IoError { .. } => false }
+    if head_sent {
+        match prepared.1 {
+            .Some(plan) => if plan.3 && plan.2 > 0u64 {
+                let file_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(plan.0.clone(), std.sys.OpenHow.Read)?) } catch { std.sys.IoError { .. } => .None }
+                match file_opt {
+                    .Some(file_fd) => {
+                        let offset: u64 = 0u64
+                        let sending: bool = true
+                        while sending && offset < plan.2 {
+                            let remaining: u64 = plan.2 - offset
+                            let want: u64 = if remaining > 65_536u64 { 65_536u64 } else { remaining }
+                            let chunk: Option<Vec<u8>> = try { .Some(std.sys.Fs.read_exact_at(file_fd, plan.1 + offset, want)?) } catch { std.sys.IoError { .. } => .None }
+                            match chunk {
+                                .None => sending = false,
+                                .Some(bytes) => if bytes.len() == 0u64 {
+                                    sending = false
+                                } else {
+                                    let sent_ok: bool = try { std.sys.Net.send(fd, bytes)?; true } catch { std.sys.IoError { .. } => false }
+                                    if !sent_ok {
+                                        sending = false
+                                    } else {
+                                        offset += bytes.len()
+                                    }
+                                },
+                            }
+                        }
+                        let _ = try { std.sys.Fs.close(file_fd)?; true } catch { std.sys.IoError { .. } => false }
+                    },
+                    .None => {},
+                }
+            },
+            .None => {},
+        }
+    }
     try { std.sys.Net.shutdown_write(fd)? } catch { std.sys.IoError { .. } => () }
-}
-
-pub fn serve_media_once(
-    listener: std.os.Fd,
-    token: str,
-    remote_source: Option<(str, str)>,
-    resolve_media_path: (str, str) -> Option<str>,
-) -> () needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl } {
-    let conn_opt: Option<std.os.Fd> = try { .Some(std.sys.Net.accept(listener)?) } catch { std.sys.IoError { .. } => .None }
-    match conn_opt {
-        .Some(fd) => {
-            serve_connection_full(fd, token, remote_source, resolve_media_path)
-            std.sys.Net.close_quiet(move fd)
-        }
-        .None => {}
-    }
-}
-
-pub fn serve_media_loop(
-    listener: std.os.Fd,
-    token: str,
-    remote_source: Option<(str, str)>,
-    resolve_media_path: (str, str) -> Option<str>,
-) -> () needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl } {
-    let stop: bool = false
-    while !stop {
-        let accepted_opt: Option<std.os.Fd> = try { .Some(std.sys.Net.accept(listener)?) } catch { std.sys.IoError { .. } => .None }
-        match accepted_opt {
-            .Some(fd) => {
-                serve_connection_full(fd, token, remote_source.clone(), resolve_media_path)
-                std.sys.Net.close_quiet(move fd)
-            }
-            .None => stop = true,
-        }
-    }
 }
 
 pub fn resolve_media_for_documents(documents: str, media_id: str, media_type: str, dev_mode: bool) -> Option<str> needs { std.sys.Fs } {
@@ -592,11 +545,40 @@ pub fn resolve_media_for_documents(documents: str, media_id: str, media_type: st
     }
 }
 
+pub fn register_radio_source(
+    sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>>,
+    source_id: str,
+    source_url: str,
+) -> () {
+    std.sync.Shared.with_mutex(sources, { mut map =>
+        if map.len() >= 32u64 && !map.contains(source_id.clone()) {
+            let keys: [str] = map.keys_view()
+            if keys.len() > 0 {
+                let _ = map.remove(keys[0].clone())
+            }
+        }
+        map.insert(source_id.clone(), source_url.clone())
+    })
+}
+
+pub fn resolve_radio_source(
+    sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>>,
+    source_id: str,
+) -> Option<(str, str)> {
+    std.sync.Shared.with_mutex(sources, { map =>
+        match map.lookup(source_id.clone()) {
+            .Some(url) => .Some((source_id.clone(), url)),
+            .None => .None,
+        }
+    })
+}
+
 pub fn media_worker(
     listener: std.os.Fd,
     token: str,
     documents: str,
     dev_mode: bool,
+    radio_sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>>,
     stop: std.sync.Shared<std.sync.Mutex<u64>>,
 ) -> () needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Stdio, http.Client, http.ClientFetchCtrl } {
     let running: bool = true
@@ -620,59 +602,11 @@ pub fn media_worker(
                     std.sys.Net.close_quiet(move fd)
                     running = false
                 } else {
-                    serve_connection_media(fd, token.clone(), documents.clone(), dev_mode)
+                    serve_connection_media(fd, token.clone(), documents.clone(), dev_mode, radio_sources)
                     std.sys.Net.close_quiet(move fd)
                 }
             },
         }
-    }
-}
-
-priv const REMOTE_SOURCES_FILE: str = ".media-remote.json"
-
-fn remote_registry_path(app_directory: str) -> str {
-    std.path.join(app_directory, REMOTE_SOURCES_FILE)
-}
-
-pub fn register_remote_source(app_directory: str, source_id: str, source_url: str) -> () needs { std.sys.Fs } {
-    let path: str = remote_registry_path(app_directory)
-    let sources: Map<str, str> = read_remote_sources(app_directory)
-    if sources.len() >= 32 && !sources.contains(source_id.clone()) {
-        let keys: [str] = sources.keys_view()
-        if keys.len() > 0 {
-            let _ = sources.remove(keys[0].clone())
-        }
-    }
-    sources.insert(source_id.clone(), source_url.clone())
-    let encoded: str = std.json.encode<Map<str, str>>(sources)
-    let _ = try { omega_notes.storage.atomic_write(path, std.bytes.of_str(encoded))? } catch { omega_notes.storage.StorageError { .. } => () }
-}
-
-pub fn read_remote_sources(app_directory: str) -> Map<str, str> needs { std.sys.Fs } {
-    let path: str = remote_registry_path(app_directory)
-    if !omega_notes.storage.is_safe_regular_file(path) {
-        return Map.new<str, str>()
-    }
-    let text: str = try { std.sys.Fs.read_text(path)? } catch {
-        std.sys.IoError { .. } => return Map.new<str, str>(),
-        std.Malformed { .. } => return Map.new<str, str>(),
-    }
-    try { std.json.decode<Map<str, str>>(text)? } catch { std.json.Bad { .. } => Map.new<str, str>() }
-}
-
-pub fn resolve_remote_source_for_documents(documents: str, source_id: str, dev_mode: bool) -> Option<(str, str)> needs { std.sys.Fs } {
-    let app = omega_notes.app.runtime.new_app_context_mode(documents.clone(), "", dev_mode)
-    let directory_opt: Option<str> = try { .Some(omega_notes.app.runtime.app_directory(app)?) } catch {
-        omega_notes.app.runtime.RuntimeError { .. } => .None,
-    }
-    if directory_opt is .None {
-        return .None
-    }
-    let directory: str = directory_opt ?? ""
-    let sources: Map<str, str> = read_remote_sources(directory)
-    match sources.lookup(source_id.clone()) {
-        .Some(url) => .Some((source_id.clone(), url)),
-        .None => .None,
     }
 }
 
@@ -707,89 +641,12 @@ pub fn serve_connection_media(
     token: str,
     documents: str,
     dev_mode: bool,
+    radio_sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>>,
 ) -> () needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl } {
-    let data: std.bytes.Bytes = std.bytes.Bytes.new()
-    let attempts: u64 = 0
-    let got_headers: bool = false
-    while data.len() < MAX_REQUEST_BYTES && attempts < 1000 && !got_headers {
-        attempts += 1
-        let read_res: Option<u64> = try { .Some(std.sys.Net.recv_upto(fd, mut data, MAX_REQUEST_BYTES - data.len())?) } catch {
-            std.sys.IoError { kind, .. } => {
-                if kind is .WouldBlock || kind is .TimedOut {
-                    std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000 })
-                    .None
-                } else {
-                    .Some(0)
-                }
-            },
-        }
-        if read_res is .None {
-            continue
-        }
-        let read: u64 = read_res ?? 0
-        if read == 0 { break }
-        let view: [u8] = data.view_of()
-        let i: u64 = 0
-        while i + 4 <= view.len() {
-            if view[i] == '\r' && view[i+1] == '\n' && view[i+2] == '\r' && view[i+3] == '\n' {
-                got_headers = true
-                break
-            }
-            i += 1
-        }
-    }
-    let request: str = std.text.from_utf8_lossy(data.view_of())
-    let path: str = request_path(request.clone())
-    let method: str = request_method(request.clone())
-    let remote_pair: Option<(str, str)> = match parse_music_path(path.clone(), token.clone()) {
-        .Some(source_id) => resolve_remote_source_for_documents(documents.clone(), source_id, dev_mode),
-        .None => .None,
-    }
-    match remote_pair {
-        .Some(pair) => if method == "GET" || method == "HEAD" {
-            let _ = omega_notes.web.stream_audio_to_fd(pair.1.clone(), fd, method == "HEAD")
-            try { std.sys.Net.shutdown_write(fd)? } catch { std.sys.IoError { .. } => () }
-            return
-        },
-        .None => {},
-    }
-    let prepared = prepare_media_response(request, token, { id: str, kind: str =>
-        resolve_media_for_documents(documents.clone(), id, kind, dev_mode)
-    })
-    let head_sent: bool = try { std.sys.Net.send(fd, prepared.0.view_of())?; true } catch { std.sys.IoError { .. } => false }
-    if head_sent {
-        match prepared.1 {
-            .Some(plan) => if plan.3 && plan.2 > 0u64 {
-                let file_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(plan.0.clone(), std.sys.OpenHow.Read)?) } catch { std.sys.IoError { .. } => .None }
-                match file_opt {
-                    .Some(file_fd) => {
-                        let offset: u64 = 0u64
-                        let sending: bool = true
-                        while sending && offset < plan.2 {
-                            let remaining: u64 = plan.2 - offset
-                            let want: u64 = if remaining > 65_536u64 { 65_536u64 } else { remaining }
-                            let chunk: Option<Vec<u8>> = try { .Some(std.sys.Fs.read_exact_at(file_fd, plan.1 + offset, want)?) } catch { std.sys.IoError { .. } => .None }
-                            match chunk {
-                                .None => sending = false,
-                                .Some(bytes) => if bytes.len() == 0u64 {
-                                    sending = false
-                                } else {
-                                    let sent_ok: bool = try { std.sys.Net.send(fd, bytes)?; true } catch { std.sys.IoError { .. } => false }
-                                    if !sent_ok {
-                                        sending = false
-                                    } else {
-                                        offset += bytes.len()
-                                    }
-                                },
-                            }
-                        }
-                        let _ = try { std.sys.Fs.close(file_fd)?; true } catch { std.sys.IoError { .. } => false }
-                    },
-                    .None => {},
-                }
-            },
-            .None => {},
-        }
-    }
-    try { std.sys.Net.shutdown_write(fd)? } catch { std.sys.IoError { .. } => () }
+    serve_connection(
+        fd,
+        token,
+        { id: str, kind: str => resolve_media_for_documents(documents.clone(), id, kind, dev_mode) },
+        { source_id: str => match resolve_radio_source(radio_sources, source_id) { .Some(pair) => .Some(pair.1), .None => .None } },
+    )
 }

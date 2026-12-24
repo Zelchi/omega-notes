@@ -97,7 +97,11 @@ entre protocolo e workers, estado mutável compartilhado via
 aprovação de links, canais dedicados de resposta de aprovação Codex/CLI sem
 polling, e encaminhamento de `purpose`/histórico de chat aos CLIs. O
 `scripts/async_smoke.py` valida que um `stream_note_summaries` longo não bloqueia
-um `list_vaults` concorrente. `make dev`, `make dev:linux`, `make dev:blood`, `make test-backend`,
+um `list_vaults` concorrente. O servidor de mídia usa 4 workers concorrentes do
+`PoolTasks`, mantém as fontes de rádio remotas em memória
+(`Shared<Mutex<Map<str, str>>>`), usa um único `serve_connection` para mídia e
+rádio (sem `serve_connection_full`/`fetch_audio_bytes` bufferizados) e escuta
+múltiplas conexões simultâneas, validado por `scripts/media_concurrency_smoke.py`. `make dev`, `make dev:linux`, `make dev:blood`, `make test-backend`,
 `make test-blood`, `make test-electron` e `make build-desktop` usam Blood por
 padrão. Também valida `save_study` (quiz,
 cloze, correction, progresso) e expõe o servidor MCP `--ai-mcp` (initialize/ping/

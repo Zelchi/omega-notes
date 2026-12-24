@@ -57,6 +57,7 @@ pub fn pdf_document_stream_url(
 
 pub fn music_stream_url(
     mut app: omega_notes.app.runtime.AppContext,
+    radio_sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>>,
     source_url: str,
 ) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
     let source: str = omega_notes.web.parse_public_https_url(source_url)?
@@ -73,12 +74,7 @@ pub fn music_stream_url(
             }
             if last_slash is .Some(cut) {
                 let source_id: str = url[cut + 1..].clone()
-                let app_directory: Option<str> = try { .Some(omega_notes.app.runtime.app_directory(app)?) } catch {
-                    omega_notes.app.runtime.RuntimeError { .. } => .None,
-                }
-                if app_directory is .Some(dir) {
-                    omega_notes.media.stream.register_remote_source(dir, source_id, source.clone())
-                }
+                omega_notes.media.stream.register_radio_source(radio_sources, source_id, source.clone())
             }
             url
         }

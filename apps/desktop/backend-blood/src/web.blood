@@ -338,11 +338,6 @@ pub fn fetch_url_title(url: str) -> Option<str>
     extract_title(body)
 }
 
-pub struct AudioProxy {
-    pub content_type: str
-    pub bytes: Vec<u8>
-}
-
 priv fn send_all_fd(fd: std.os.Fd, data: [u8]) -> bool needs { std.sys.Net } {
     try { std.sys.Net.send(fd, data)?; true } catch { std.sys.IoError { .. } => false }
 }
@@ -400,25 +395,3 @@ pub fn stream_audio_to_fd(
     !failed
 }
 
-pub fn fetch_audio_bytes(url: str) -> AudioProxy
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl }
-    fails { omega_notes.app.runtime.RuntimeError }
-{
-    if !is_safe_target_url(url.clone(), true) {
-        fail werr("MUSIC_URL_INVALID")
-    }
-    let base_request: http.ClientRequest = http.ClientRequest.get(url)
-    let with_accept: http.ClientRequest = base_request.with_header("Accept", "audio/mpeg") catch { _ => fail werr("MUSIC_STREAM_FAILED") }
-    let request: http.ClientRequest = with_accept.with_timeout(http.ClientTimeout { connect_ms: 4_000, headers_ms: 15_000, idle_ms: 15_000, total_ms: 0 })
-    let response: http.ClientResponse = http.Client.execute(request) catch { _ => fail werr("MUSIC_STREAM_FAILED") }
-    if !response.is_ok() {
-        fail werr("MUSIC_STREAM_FAILED")
-    }
-    let content_type: str = response.header("content-type") ?? "audio/mpeg"
-    let bytes: [u8] = response.bytes()
-    let out: Vec<u8> = Vec.new()
-    for i in 0..bytes.len() {
-        out.push(bytes[i])
-    }
-    AudioProxy { content_type, bytes: out }
-}

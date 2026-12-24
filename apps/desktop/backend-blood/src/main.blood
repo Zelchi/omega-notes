@@ -576,6 +576,7 @@ priv fn process_line(
     cli_requests: std.sync.Sink<str>,
     cli_responses: std.sync.Channel<str>,
     long_requests: std.sync.Sink<str>,
+    radio_sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>>,
 ) -> () needs {
     std.sys.Fs,
     std.sys.Env,
@@ -733,7 +734,7 @@ priv fn process_line(
         return
     }
     let outcome: Result<std.json.Value, str> = std.sync.Shared.with_mutex(state, { mut app =>
-        try { .Ok(omega_notes.dispatch.dispatch(mut app, request.command.clone(), request.args.clone())?) } catch {
+        try { .Ok(omega_notes.dispatch.dispatch(mut app, radio_sources, request.command.clone(), request.args.clone())?) } catch {
             omega_notes.dispatch.DispatchError { message } => .Err(message),
         }
     })
@@ -752,6 +753,7 @@ priv fn run_protocol(
     cli_requests: std.sync.Sink<str>,
     cli_responses: std.sync.Channel<str>,
     long_requests: std.sync.Sink<str>,
+    radio_sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>>,
 ) -> () needs {
     std.sys.Fs,
     std.sys.Env,
@@ -777,7 +779,7 @@ priv fn run_protocol(
         } else if (read_res ?? 0) == 0 {
             let rest: str = pending.to_str() catch { std.Malformed { .. } => "" }
             if !rest.trim().is_empty() {
-                process_line(state, rest.clone(), ai_requests, ai_responses, codex_link_answers, cli_link_answers, cli_requests, cli_responses, long_requests)
+                process_line(state, rest.clone(), ai_requests, ai_responses, codex_link_answers, cli_link_answers, cli_requests, cli_responses, long_requests, radio_sources)
             }
             stop = true
         } else {
@@ -803,7 +805,7 @@ priv fn run_protocol(
                     }
                     pending.clear()
                     pending.push_bytes(tail.view_of())
-                    process_line(state, line.clone(), ai_requests, ai_responses, codex_link_answers, cli_link_answers, cli_requests, cli_responses, long_requests)
+                    process_line(state, line.clone(), ai_requests, ai_responses, codex_link_answers, cli_link_answers, cli_requests, cli_responses, long_requests, radio_sources)
                 }
             }
         }
@@ -891,6 +893,7 @@ pub fn main() -> u8 needs {
                 let (listener, media_port) = bound
                 app.media_stream = omega_notes.media.stream.new_media_stream(media_port, media_token.clone())
                 let stop = std.sync.Shared.new_mutex<u64>(0)
+                let radio_sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new_mutex<Map<str, str>>(Map.new<str, str>())
                 let documents_dir: str = app.documents.clone()
                 let worker_dev: bool = app.dev_mode
                 let cache_dir: str = app.cache.clone()
@@ -943,8 +946,17 @@ pub fn main() -> u8 needs {
                 let self_exe: str = try { std.sys.Process.self_path()? } catch { std.sys.IoError { .. } => "" }
                 let failed: bool = false
                 scope {
-                    let worker = fork {
-                        omega_notes.media.stream.media_worker(listener, media_token.clone(), documents_dir, worker_dev, stop)
+                    let worker_1 = fork {
+                        omega_notes.media.stream.media_worker(listener, media_token.clone(), documents_dir.clone(), worker_dev, radio_sources, stop)
+                    }
+                    let worker_2 = fork {
+                        omega_notes.media.stream.media_worker(listener, media_token.clone(), documents_dir.clone(), worker_dev, radio_sources, stop)
+                    }
+                    let worker_3 = fork {
+                        omega_notes.media.stream.media_worker(listener, media_token.clone(), documents_dir.clone(), worker_dev, radio_sources, stop)
+                    }
+                    let worker_4 = fork {
+                        omega_notes.media.stream.media_worker(listener, media_token.clone(), documents_dir.clone(), worker_dev, radio_sources, stop)
                     }
                     let codex_worker = fork {
                         omega_notes.ai_session.codex_worker(documents_dir.clone(), cache_dir.clone(), worker_dev, codex_program.clone(), ai_req_ch, ai_resp_sink, codex_link_ch, stop)
@@ -955,7 +967,7 @@ pub fn main() -> u8 needs {
                     let long_worker_task = fork {
                         long_worker(state, long_req_ch, long_tools.clone())
                     }
-                    run_protocol(state, ai_requests, ai_resp_ch, codex_link_answers, cli_link_answers, cli_requests, cli_resp_ch, long_requests) catch {
+                    run_protocol(state, ai_requests, ai_resp_ch, codex_link_answers, cli_link_answers, cli_requests, cli_resp_ch, long_requests, radio_sources) catch {
                         std.sys.IoError { .. } => failed = true,
                     }
                     std.sync.Shared.with_mutex(stop, { mut flag => flag = 1u64 })
@@ -964,9 +976,14 @@ pub fn main() -> u8 needs {
                     codex_link_answers.close()
                     cli_link_answers.close()
                     long_requests.close()
-                    let wake_opt: Option<std.os.Fd> = try { .Some(std.sys.Net.connect(std.sys.SocketAddr.localhost(media_port), .None)?) } catch { std.sys.IoError { .. } => .None }
-                    match wake_opt { .Some(wake_fd) => std.sys.Net.close_quiet(move wake_fd), .None => {} }
-                    std.tasks.Task.join_ok(move worker)
+                    for _ in 0..4u64 {
+                        let wake_opt: Option<std.os.Fd> = try { .Some(std.sys.Net.connect(std.sys.SocketAddr.localhost(media_port), .None)?) } catch { std.sys.IoError { .. } => .None }
+                        match wake_opt { .Some(wake_fd) => std.sys.Net.close_quiet(move wake_fd), .None => {} }
+                    }
+                    std.tasks.Task.join_ok(move worker_1)
+                    std.tasks.Task.join_ok(move worker_2)
+                    std.tasks.Task.join_ok(move worker_3)
+                    std.tasks.Task.join_ok(move worker_4)
                     std.tasks.Task.join_ok(move codex_worker)
                     std.tasks.Task.join_ok(move cli_worker)
                     std.tasks.Task.join_ok(move long_worker_task)
@@ -983,6 +1000,7 @@ pub fn main() -> u8 needs {
                 std.sync.Channel.release<str>(move long_req_ch)
                 std.sync.Sink.release<str>(move cli_link_answers)
                 std.sync.Channel.release<str>(move cli_link_ch)
+                std.sync.Shared.release_mutex(move radio_sources)
                 std.sync.Shared.release_mutex(move state)
                 std.sync.Sink.release<str>(move cli_requests)
                 std.sync.Channel.release<str>(move cli_req_ch)

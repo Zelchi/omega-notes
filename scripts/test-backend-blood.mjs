@@ -16,6 +16,6 @@ const run = (command, args, options = {}) => {
 run(blood, ['check']);
 run(blood, ['test']);
 buildBlood();
-for (const script of ['ai_codex_smoke.py', 'mcp_smoke.py', 'cli_smoke.py', 'opencode_smoke.py', 'async_smoke.py', 'parity.py']) {
+for (const script of ['ai_codex_smoke.py', 'mcp_smoke.py', 'cli_smoke.py', 'opencode_smoke.py', 'async_smoke.py', 'media_concurrency_smoke.py', 'parity.py']) {
     run('python3', [join('scripts', script)]);
 }
