@@ -36,7 +36,10 @@ blood build -o ./omega-notes-backend
 
 - Integrações vivas de AI (CLI providers/Codex/MCP/ferramentas) estão como
   `AI_DISCONNECTED`; o armazenamento e o dispatch já existem.
+- Journal persistente de rename (`.rename-in-progress` + `manifest.json`) foi
+  portado com rollback/recover/commit; o observer incremental de mudanças
+  externas ainda faz resync completo.
 - Terminal ainda não abre PTY real (`pkg/pty`), apenas valida e mantém a sessão.
 - Servidor de streaming de mídia/PDF e rádio remota ainda não foi portado.
-- Cache `.note-summaries.json` já foi portado (versão 7, stamps, stats e atualização/remoção);
-  journal persistente de rename e observer incremental de mudanças externas seguem simplificados.
+- Cache `.note-summaries.json` e journal persistente de rename já foram portados;
+  o observer incremental de mudanças externas segue simplificado.

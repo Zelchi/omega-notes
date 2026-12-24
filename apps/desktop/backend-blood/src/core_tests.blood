@@ -128,3 +128,34 @@ test "summary index cache persists and matches content stats" {
         assert after is .Some(found) && found.entries.len() == 0
     }
 }
+
+test "rename journal persists snapshots, recovers interrupted renames and rolls back" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-journal")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let notes_dir: str = std.path.join(base, "notes")
+        let backups: str = std.path.join(base, "backups")
+        try { std.sys.Fs.make_dir_all(notes_dir.clone())? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("mkdir") }
+        try { std.sys.Fs.make_dir_all(backups.clone())? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("mkdir") }
+        let id: str = std.Uuid.v7()?.text()
+        let doc: omega_notes.notes.NoteDocument = omega_notes.notes.empty_document()?
+        let _ = omega_notes.notes.write_note(notes_dir.clone(), backups.clone(), id.clone(), "Original", doc)?
+        let path: str = omega_notes.notes.note_path(notes_dir.clone(), id.clone())
+        let original: Vec<u8> = try { std.sys.Fs.read(path.clone())? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("read") }
+        let journal = omega_notes.notes.begin_note_rename_journal(notes_dir.clone(), backups.clone(), [id.clone()])?
+        assert omega_notes.storage.file_exists(std.path.join(backups.clone(), ".rename-in-progress/manifest.json"))
+        try { std.sys.Fs.write_atomic(path.clone(), std.bytes.of_str("changed"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        omega_notes.notes.recover_note_rename_journal(notes_dir.clone(), backups.clone())?
+        assert try { std.sys.Fs.read(path.clone())? } catch { std.sys.IoError { .. } => [] } == original
+        assert !omega_notes.storage.file_exists(std.path.join(backups.clone(), ".rename-in-progress"))
+        let journal2 = omega_notes.notes.begin_note_rename_journal(notes_dir.clone(), backups.clone(), [id.clone()])?
+        try { std.sys.Fs.write_atomic(path.clone(), std.bytes.of_str("other"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        omega_notes.notes.rollback_note_rename_journal(journal2)?
+        assert try { std.sys.Fs.read(path.clone())? } catch { std.sys.IoError { .. } => [] } == original
+        let _ = omega_notes.notes.begin_note_rename_journal(notes_dir.clone(), backups.clone(), [id.clone()])?
+        let journal3 = omega_notes.notes.begin_note_rename_journal(notes_dir, backups, [id])?
+        omega_notes.notes.commit_note_rename_journal(journal3)?
+        let _ = journal
+    }
+}

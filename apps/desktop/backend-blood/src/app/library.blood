@@ -102,6 +102,7 @@ pub fn collect_note_summaries(
 {
     let summaries: Vec<omega_notes.notes.NoteSummary> = Vec.new()
     let issues: Vec<omega_notes.notes.NoteLoadIssue> = Vec.new()
+    omega_notes.notes.recover_note_rename_journal(notes_directory, backups_directory)?
     let (paths, entry_errors) = omega_notes.notes.note_paths(notes_directory)?
     for error in entry_errors {
         issues.push(omega_notes.notes.NoteLoadIssue {
@@ -511,28 +512,33 @@ pub fn rename_note(
         }
     }
     updates.sort_by { a, b => a.0.cmp(b.0) }
-    let snapshots: Vec<RenameSnapshot> = Vec.new()
+    let changed_ids: Vec<str> = Vec.new()
     for update in updates {
-        let path: str = omega_notes.notes.note_path(notes_directory, update.0)
-        snapshots.push(RenameSnapshot { path: path.clone(), contents: omega_notes.storage.read_optional(path) })
+        changed_ids.push(update.0.clone())
     }
+    let journal: omega_notes.notes.NoteRenameJournal = omega_notes.notes.begin_note_rename_journal(notes_directory, backups_directory, changed_ids)?
     let saved: Vec<omega_notes.notes.StudyNote> = Vec.new()
-    let write_failed: bool = false
     for update in updates {
-        try {
+        let written: bool = try {
             let note: omega_notes.notes.StudyNote = omega_notes.notes.write_note(notes_directory, backups_directory, update.0, update.1, update.2)?
             saved.push(note)
+            true
         } catch {
             omega_notes.notes.NoteError { message } => {
-                write_failed = true
-                for snapshot in snapshots {
-                    if snapshot.contents is .Some(bytes) {
-                        try { omega_notes.storage.atomic_write(snapshot.path, bytes)? } catch { omega_notes.storage.StorageError { .. } => {} }
-                    }
+                try {
+                    omega_notes.notes.rollback_note_rename_journal(journal.clone())?
+                } catch {
+                    omega_notes.notes.NoteError { message: rollback_error } => fail nerr("RENAME_ROLLBACK_FAILED: ${message} A restauração também falhou: ${rollback_error}"),
                 }
                 fail nerr(message)
-            }
+            },
         }
+        let _ = written
+    }
+    try {
+        omega_notes.notes.commit_note_rename_journal(journal)?
+    } catch {
+        omega_notes.notes.NoteError { message } => fail nerr("RENAME_ROLLBACK_FAILED: ${message}"),
     }
     update_cached_note_summaries(notes_directory, saved.clone())
     saved
