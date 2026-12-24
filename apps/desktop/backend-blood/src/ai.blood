@@ -2,10 +2,11 @@ namespace omega_notes.ai
 
 pub struct AiState {
     pub connected: bool
+    pub cli_connections: Map<str, str>
 }
 
 pub fn new_ai_state() -> AiState {
-    AiState { connected: false }
+    AiState { connected: false, cli_connections: Map.new<str, str>() }
 }
 
 fn aerr(message: str) -> omega_notes.app.runtime.RuntimeError {
@@ -170,56 +171,186 @@ pub fn ai_disconnect(mut app: omega_notes.app.runtime.AppContext) -> () {
     app.ai.connected = false
 }
 
-pub fn ai_installed_providers() -> std.json.Value {
-    decode_default_chat("[]")
+fn cli_program(provider: str) -> Option<str> {
+    if provider == "claude" { .Some("claude") }
+    else if provider == "opencode" { .Some("opencode") }
+    else if provider == "antigravity" { .Some("agy") }
+    else { .None }
 }
 
-pub fn ai_cli_connect(_app: omega_notes.app.runtime.AppContext, provider: str) -> std.json.Value fails { omega_notes.app.runtime.RuntimeError } {
-    if !valid_provider(provider) { fail aerr("AI_INVALID_PROVIDER") }
-    fail aerr("AI_DISCONNECTED")
+fn json_value(text: str) -> std.json.Value {
+    try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => std.json.Value.Null }
 }
 
-pub fn ai_cli_status(_app: omega_notes.app.runtime.AppContext, provider: str) -> std.json.Value fails { omega_notes.app.runtime.RuntimeError } {
-    if !valid_provider(provider) { fail aerr("AI_INVALID_PROVIDER") }
-    fail aerr("AI_DISCONNECTED")
+fn json_text(value: std.json.Value) -> str {
+    std.json.Value.encode(value)
 }
 
-pub fn ai_cli_models(_app: omega_notes.app.runtime.AppContext, provider: str) -> std.json.Value fails { omega_notes.app.runtime.RuntimeError } {
-    if !valid_provider(provider) { fail aerr("AI_INVALID_PROVIDER") }
-    fail aerr("AI_DISCONNECTED")
+fn run_cli(program: str, args: [str], cwd: str, timeout_ms: u64) -> Option<(bool, str)> needs { std.sys.Process } {
+    let arg_vec: Vec<str> = Vec.new()
+    for arg in args { arg_vec.push(arg.clone()) }
+    let cmd: std.sys.Command = std.sys.Command {
+        program: program.clone(),
+        args: arg_vec,
+        cwd: cwd.clone(),
+        env: .None,
+        stdout: .Capture,
+        stderr: .Capture,
+        timeout_ns: timeout_ms * 1_000_000,
+    }
+    let output: std.sys.BytesOutput = try { std.sys.run_bytes(cmd, 4 * 1024 * 1024)? } catch { std.sys.IoError { .. } => return .None }
+    let ok: bool = match output.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+    let text: str = std.text.from_utf8_lossy(output.stdout)
+    .Some((ok, text))
 }
 
-pub fn ai_cli_login(_app: omega_notes.app.runtime.AppContext, provider: str) -> () fails { omega_notes.app.runtime.RuntimeError } {
-    if !valid_provider(provider) { fail aerr("AI_INVALID_PROVIDER") }
-    fail aerr("AI_DISCONNECTED")
+pub fn ai_installed_providers() -> std.json.Value needs { std.sys.Env, std.sys.Fs } {
+    let codex: bool = std.sys.which("codex", .BinaryOnly) is .Some(_)
+    let claude: bool = std.sys.which("claude", .BinaryOnly) is .Some(_)
+    let opencode: bool = std.sys.which("opencode", .BinaryOnly) is .Some(_)
+    let antigravity: bool = std.sys.which("agy", .BinaryOnly) is .Some(_)
+    json_value("{\"codex\":${codex},\"claude\":${claude},\"opencode\":${opencode},\"antigravity\":${antigravity}}")
+}
+
+pub fn ai_cli_connect(
+    mut app: omega_notes.app.runtime.AppContext,
+    provider: str,
+) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    let program: str = match cli_program(provider) { .Some(p) => p, .None => fail aerr("AI_INVALID_PROVIDER") }
+    if std.sys.which(program.clone(), .BinaryOnly) is .None {
+        fail aerr("AI_START_FAILED")
+    }
+    let checked = run_cli(program.clone(), ["--version"], "", 5_000)
+    if checked is .None {
+        fail aerr("AI_START_FAILED")
+    }
+    let (ok, version) = checked ?? (false, "")
+    if !ok {
+        fail aerr("AI_START_FAILED")
+    }
+    let connection_id: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail aerr("AI_START_FAILED") }
+    app.ai.cli_connections.insert(provider.clone(), connection_id.clone())
+    json_value("{\"connected\":true,\"authenticated\":true,\"connectionId\":\"${connection_id}\"}")
+}
+
+pub fn ai_cli_status(app: omega_notes.app.runtime.AppContext, provider: str) -> std.json.Value fails { omega_notes.app.runtime.RuntimeError } {
+    if cli_program(provider) is .None {
+        fail aerr("AI_INVALID_PROVIDER")
+    }
+    match app.ai.cli_connections.lookup(provider) {
+        .Some(connection_id) => json_value("{\"connected\":true,\"authenticated\":true,\"connectionId\":\"${connection_id}\"}"),
+        .None => fail aerr("AI_DISCONNECTED"),
+    }
+}
+
+pub fn ai_cli_models(
+    app: omega_notes.app.runtime.AppContext,
+    provider: str,
+) -> std.json.Value needs { std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
+    if app.ai.cli_connections.lookup(provider.clone()) is .None {
+        fail aerr("AI_DISCONNECTED")
+    }
+    if provider == "claude" {
+        let parsed: Option<std.json.Value> = try {
+            .Some(std.json.Value.parse("[{\"id\":\"\",\"name\":\"Default\",\"isDefault\":true,\"defaultEffort\":\"\",\"efforts\":[],\"serviceTiers\":[]},{\"id\":\"sonnet\",\"name\":\"Sonnet\",\"isDefault\":false,\"defaultEffort\":\"\",\"efforts\":[\"low\",\"medium\",\"high\"],\"serviceTiers\":[]},{\"id\":\"opus\",\"name\":\"Opus\",\"isDefault\":false,\"defaultEffort\":\"\",\"efforts\":[\"low\",\"medium\",\"high\"],\"serviceTiers\":[]},{\"id\":\"haiku\",\"name\":\"Haiku\",\"isDefault\":false,\"defaultEffort\":\"\",\"efforts\":[],\"serviceTiers\":[]}]")?)
+        } catch { std.json.Bad { .. } => .None }
+        return parsed ?? json_value("[]")
+    }
+    if provider == "antigravity" {
+        return json_value("[]")
+    }
+    let program: str = cli_program(provider) ?? ""
+    let models = run_cli(program, ["models", "--standalone"], "", 10_000)
+    if models is .None {
+        fail aerr("AI_OPENCODE_CLI_FAILED")
+    }
+    let (ok, output) = models ?? (false, "")
+    if !ok {
+        fail aerr("AI_OPENCODE_CLI_FAILED")
+    }
+    let parsed: std.json.Value = json_value(output)
+    if parsed is .Null {
+        fail aerr("AI_PROTOCOL_ERROR")
+    }
+    parsed
+}
+
+pub fn ai_cli_login(
+    app: omega_notes.app.runtime.AppContext,
+    provider: str,
+) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let _ = app
+    if cli_program(provider) is .None {
+        fail aerr("AI_INVALID_PROVIDER")
+    }
+    fail aerr("AI_LOGIN_TERMINAL_UNAVAILABLE")
 }
 
 pub fn ai_cli_send(
-    _app: omega_notes.app.runtime.AppContext,
+    mut app: omega_notes.app.runtime.AppContext,
     provider: str,
-    _vault_id: str,
+    vault_id: str,
     request_id: str,
     text: str,
     model: Option<str>,
     _effort: Option<str>,
     _purpose: Option<str>,
-) -> std.json.Value fails { omega_notes.app.runtime.RuntimeError } {
-    if !valid_provider(provider) { fail aerr("AI_INVALID_PROVIDER") }
-    if text.trim().is_empty() || text.len() > 32_000 || !canonical_uuid(request_id) {
+) -> std.json.Value needs { std.sys.Fs, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
+    let program: str = match cli_program(provider.clone()) { .Some(p) => p, .None => fail aerr("AI_INVALID_PROVIDER") }
+    if text.trim().is_empty() || text.len() > 32_000 || !canonical_uuid(request_id.clone()) {
         fail aerr("AI_INVALID_MESSAGE")
     }
     if model is .Some(m) && (m.len() > 300 || m.contains("\n") || m.contains("\r")) {
         fail aerr("AI_INVALID_MESSAGE")
     }
-    fail aerr("AI_DISCONNECTED")
+    if app.ai.cli_connections.lookup(provider.clone()) is .None {
+        fail aerr("AI_DISCONNECTED")
+    }
+    let cwd: str = try { omega_notes.app.runtime.notes_dir_for_vault(app, vault_id.clone())? } catch {
+        omega_notes.app.runtime.RuntimeError { .. } => fail aerr("AI_INVALID_VAULT"),
+    }
+    let root: str = try { std.path.parent(cwd)? } catch { NotFound { .. } => "" }
+    let args: Vec<str> = Vec.new()
+    if provider == "claude" {
+        args.push("-p")
+        args.push(text.trim().clone())
+        if model is .Some(m) { args.push("--model"); args.push(m.clone()) }
+    } else if provider == "opencode" {
+        args.push("run")
+        if model is .Some(m) { args.push("--model"); args.push(m.clone()) }
+        args.push(text.trim().clone())
+    } else {
+        args.push("-p")
+        args.push(text.trim().clone())
+    }
+    let result = run_cli(program, args, root, 120_000)
+    if result is .None {
+        fail aerr("AI_REQUEST_FAILED")
+    }
+    let (ok, output) = result ?? (false, "")
+    if !ok {
+        fail aerr("AI_REQUEST_FAILED")
+    }
+    json_value("{\"kind\":\"completed\",\"status\":\"completed\",\"requestId\":\"${request_id}\",\"text\":${std.json.encode<str>(output.trim().clone())}}")
 }
 
 pub fn ai_cli_cancel(_app: omega_notes.app.runtime.AppContext, provider: str, _vault_id: str, _clear: bool, _request_id: Option<str>) -> () fails { omega_notes.app.runtime.RuntimeError } {
-    if !valid_provider(provider) { fail aerr("AI_INVALID_PROVIDER") }
+    if cli_program(provider) is .None {
+        fail aerr("AI_INVALID_PROVIDER")
+    }
 }
 
-pub fn ai_cli_disconnect(_app: omega_notes.app.runtime.AppContext, provider: str) -> () fails { omega_notes.app.runtime.RuntimeError } {
-    if !valid_provider(provider) { fail aerr("AI_INVALID_PROVIDER") }
+pub fn ai_cli_disconnect(
+    mut app: omega_notes.app.runtime.AppContext,
+    provider: str,
+) -> () fails { omega_notes.app.runtime.RuntimeError } {
+    if cli_program(provider.clone()) is .None {
+        fail aerr("AI_INVALID_PROVIDER")
+    }
+    let _ = app.ai.cli_connections.remove(provider)
 }
 
 pub fn complete_ai_link_request(

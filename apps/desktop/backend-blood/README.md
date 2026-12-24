@@ -37,8 +37,10 @@ blood build -o ./omega-notes-backend
 
 ## Limitações atuais (próxima etapa)
 
-- Integrações vivas de AI (CLI providers/Codex/MCP/ferramentas) estão como
-  `AI_DISCONNECTED`; o armazenamento e o dispatch já existem.
+- AI: `ai_installed_providers` usa `std.sys.which`; `ai_cli_connect/status/models`
+  e `ai_cli_send` one-shot executam os CLIs reais (`claude`/`opencode`/`agy`) via
+  processo. Ainda faltam o app-server JSON-RPC do Codex, sessões persistentes,
+  streaming de eventos do provedor, MCP e ferramentas de notas.
 - Journal persistente de rename (`.rename-in-progress` + `manifest.json`) foi
   portado com rollback/recover/commit.
 - Observer incremental de mudanças externas portado (snapshot por observer, TTL,

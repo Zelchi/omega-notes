@@ -377,7 +377,7 @@ pub fn dispatch(
         return omega_notes.ai.ai_installed_providers()
     }
     if command == "ai_cli_connect" {
-        let result = try { omega_notes.ai.ai_cli_connect(app, arg_str(args, "providerId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        let result = try { omega_notes.ai.ai_cli_connect(mut app, arg_str(args, "providerId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
         return result
     }
     if command == "ai_cli_status" {
@@ -395,7 +395,7 @@ pub fn dispatch(
     }
     if command == "ai_cli_send" {
         let result = try {
-            omega_notes.ai.ai_cli_send(app, arg_str(args, "providerId")?, arg_str(args, "vaultId")?, arg_str(args, "requestId")?, arg_str(args, "text")?, arg_opt<str>(args, "model")?, arg_opt<str>(args, "effort")?, arg_opt<str>(args, "purpose")?)?
+            omega_notes.ai.ai_cli_send(mut app, arg_str(args, "providerId")?, arg_str(args, "vaultId")?, arg_str(args, "requestId")?, arg_str(args, "text")?, arg_opt<str>(args, "model")?, arg_opt<str>(args, "effort")?, arg_opt<str>(args, "purpose")?)?
         } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
         return result
     }
@@ -405,7 +405,7 @@ pub fn dispatch(
         return null_value()
     }
     if command == "ai_cli_disconnect" {
-        try { omega_notes.ai.ai_cli_disconnect(app, arg_str(args, "providerId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        try { omega_notes.ai.ai_cli_disconnect(mut app, arg_str(args, "providerId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
         return null_value()
     }
     if command == "complete_ai_link_request" {

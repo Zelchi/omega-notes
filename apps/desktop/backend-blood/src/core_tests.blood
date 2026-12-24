@@ -419,3 +419,17 @@ test "interactive terminal pty session supports open/write/poll/resize/ack/close
         omega_notes.terminal.close_terminal_pty(move closed)
     }
 }
+
+test "ai installed providers and cli connection validation work" {
+    provide { std.sys.Host } {
+        let installed: std.json.Value = omega_notes.ai.ai_installed_providers()
+        assert installed.is_object()
+        let text: str = std.json.Value.encode(installed)
+        assert text.contains("codex") && text.contains("claude") && text.contains("opencode") && text.contains("antigravity")
+        let app = omega_notes.app.runtime.new_app_context("/tmp/opencode/ai-docs", "/tmp/opencode/ai-cache")
+        let invalid: bool = try { let _ = omega_notes.ai.ai_cli_connect(mut app, "codex")?; false } catch { omega_notes.app.runtime.RuntimeError { message } => message == "AI_INVALID_PROVIDER" }
+        assert invalid
+        let status_err: bool = try { let _ = omega_notes.ai.ai_cli_status(app, "claude")?; false } catch { omega_notes.app.runtime.RuntimeError { message } => message == "AI_DISCONNECTED" }
+        assert status_err
+    }
+}
