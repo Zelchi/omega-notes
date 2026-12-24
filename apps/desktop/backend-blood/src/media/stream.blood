@@ -368,3 +368,124 @@ pub fn serve_request(
     }
     std.bytes.Bytes.into_vec(out)
 }
+
+pub fn serve_request_full(
+    request: str,
+    token: str,
+    remote_source: Option<(str, str)>,
+    resolve_media_path: (str, str) -> Option<str>,
+) -> Vec<u8>
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl }
+{
+    let lines: Vec<str> = request.lines()
+    if lines.len() == 0 {
+        return respond_empty("400 Bad Request", [])
+    }
+    let parts: Vec<str> = lines[0].split_whitespace()
+    if parts.len() != 3 {
+        return respond_empty("400 Bad Request", [])
+    }
+    let method: str = parts[0].clone()
+    let path: str = parts[1].clone()
+    if method != "GET" && method != "HEAD" {
+        return serve_request(request, token, remote_source, resolve_media_path)
+    }
+    let source_opt = parse_music_path(path, token)
+    if source_opt is .None {
+        return serve_request(request, token, remote_source, resolve_media_path)
+    }
+    let source_id: str = source_opt ?? ""
+    let source_url: Option<str> = match remote_source {
+        .Some(found) => if found.0 == source_id { .Some(found.1.clone()) } else { .None },
+        .None => .None,
+    }
+    if source_url is .None {
+        return respond_empty("404 Not Found", [])
+    }
+    let audio: Option<omega_notes.web.AudioProxy> = try {
+        .Some(omega_notes.web.fetch_audio_bytes(source_url ?? "")?)
+    } catch { omega_notes.app.runtime.RuntimeError { .. } => .None }
+    if audio is .None {
+        return respond_empty("502 Bad Gateway", [])
+    }
+    let proxy: omega_notes.web.AudioProxy = audio ?? omega_notes.web.AudioProxy { content_type: "audio/mpeg", bytes: [] }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("HTTP/1.1 200 OK\r\nContent-Type: ${proxy.content_type}\r\nContent-Length: ${proxy.bytes.len()}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n")
+    if method != "HEAD" {
+        out.push_bytes(proxy.bytes[0..proxy.bytes.len()])
+    }
+    std.bytes.Bytes.into_vec(out)
+}
+
+pub fn bind_loopback_listener() -> (std.os.Fd, u16) needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener: std.os.Fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})?
+    let port_opt: Option<u16> = try { .Some(std.sys.Net.local_port(listener)?) } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Net.close_quiet(move listener)
+            fail std.sys.io(kind, "local_port")
+        },
+    }
+    (listener, port_opt ?? 0)
+}
+
+pub fn serve_connection_full(
+    fd: std.os.Fd,
+    token: str,
+    remote_source: Option<(str, str)>,
+    resolve_media_path: (str, str) -> Option<str>,
+) -> () needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl } {
+    let data: std.bytes.Bytes = std.bytes.Bytes.new()
+    let closed: bool = false
+    while data.len() < MAX_REQUEST_BYTES {
+        let read: u64 = try { std.sys.Net.recv_upto(fd, mut data, MAX_REQUEST_BYTES - data.len())? } catch { std.sys.IoError { .. } => { closed = true; break } }
+        if read == 0 { closed = true; break }
+        let view: [u8] = data.view_of()
+        let found: bool = false
+        let i: u64 = 0
+        while i + 4 <= view.len() {
+            if view[i] == '\r' && view[i+1] == '\n' && view[i+2] == '\r' && view[i+3] == '\n' { found = true; break }
+            i += 1
+        }
+        if found { break }
+    }
+    let request: str = std.text.from_utf8_lossy(data.view_of())
+    let response: Vec<u8> = serve_request_full(request, token, remote_source, resolve_media_path)
+    let _ = try { std.sys.Net.send(fd, response)? } catch { std.sys.IoError { .. } => () }
+    let _ = closed
+    try { std.sys.Net.shutdown_write(fd)? } catch { std.sys.IoError { .. } => () }
+}
+
+pub fn serve_media_once(
+    listener: std.os.Fd,
+    token: str,
+    remote_source: Option<(str, str)>,
+    resolve_media_path: (str, str) -> Option<str>,
+) -> () needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl } {
+    let conn_opt: Option<std.os.Fd> = try { .Some(std.sys.Net.accept(listener)?) } catch { std.sys.IoError { .. } => .None }
+    match conn_opt {
+        .Some(fd) => {
+            serve_connection_full(fd, token, remote_source, resolve_media_path)
+            std.sys.Net.close_quiet(move fd)
+        }
+        .None => {}
+    }
+}
+
+pub fn serve_media_loop(
+    listener: std.os.Fd,
+    token: str,
+    remote_source: Option<(str, str)>,
+    resolve_media_path: (str, str) -> Option<str>,
+) -> () needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl } {
+    let stop: bool = false
+    while !stop {
+        let accepted_opt: Option<std.os.Fd> = try { .Some(std.sys.Net.accept(listener)?) } catch { std.sys.IoError { .. } => .None }
+        match accepted_opt {
+            .Some(fd) => {
+                serve_connection_full(fd, token, remote_source.clone(), resolve_media_path)
+                std.sys.Net.close_quiet(move fd)
+            }
+            .None => stop = true,
+        }
+    }
+}

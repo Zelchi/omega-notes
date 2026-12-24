@@ -295,3 +295,54 @@ test "media stream serves authorized PDF ranges with CORS and rejects bad routes
         assert options.contains("Access-Control-Allow-Headers: Range")
     }
 }
+
+test "media stream listener binds loopback and serves a real socketpair exchange" {
+    provide { std.sys.Host, http.ClientFetch(http.ClientFetchConfig.default().with_allow_http(true)), http.DnsLookup } {
+        let tmp = std.test.TempDir.with_prefix("omega-stream-live")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let media_path: str = std.path.join(base, "sample.mp4")
+        try { std.sys.Fs.write(media_path.clone(), std.bytes.of_str("0123456789"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        let listener_pair = omega_notes.media.stream.bind_loopback_listener() catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("bind") }
+        let (listener, port) = listener_pair
+        assert port > 0
+        std.sys.Net.close_quiet(move listener)
+        let pair = std.sys.Unix.pair() catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("pair") }
+        let (server_fd, client_fd) = pair
+        let token: str = "stream-token"
+        let media_id: str = "018f4f1a-7b2c-7abc-8def-0123456789ab"
+        let request: str = "GET /media/${token}/video/${media_id}.mp4 HTTP/1.1\r\nHost: localhost\r\nRange: bytes=2-5\r\n\r\n"
+        let sent: bool = try {
+            std.sys.Net.send(client_fd, std.bytes.of_str(request))?
+            true
+        } catch { std.sys.IoError { .. } => false }
+        assert sent
+        omega_notes.media.stream.serve_connection_full(server_fd, token, .None, { requested_id: str, media_type: str =>
+            if requested_id == media_id && media_type == "video" { .Some(media_path.clone()) } else { .None }
+        })
+        std.sys.Net.close_quiet(move server_fd)
+        let response: std.bytes.Bytes = std.bytes.Bytes.new()
+        let stop: bool = false
+        while !stop {
+            let read: u64 = try { std.sys.Net.recv_upto(client_fd, mut response, 4096)? } catch { std.sys.IoError { .. } => 0 }
+            if read == 0 { stop = true }
+        }
+        std.sys.Net.close_quiet(move client_fd)
+        let text: str = std.text.from_utf8_lossy(response.view_of())
+        assert text.starts_with("HTTP/1.1 206 Partial Content")
+        assert text.contains("Content-Range: bytes 2-5/10")
+        assert text.ends_with("\r\n\r\n2345")
+    }
+}
+
+test "media stream remote radio validation and source registration" {
+    provide { std.sys.Host } {
+        let stream = omega_notes.media.stream.new_media_stream(1234u16, "tok")
+        let url_opt: Option<str> = omega_notes.media.stream.remote_url(mut stream, "https://radio.example/live.mp3")?
+        assert url_opt is .Some(url) && url.starts_with("http://127.0.0.1:1234/music/tok/")
+        assert omega_notes.media.stream.remote_url(mut stream, "http://radio.example/live.mp3")? is .None
+        assert omega_notes.media.stream.remote_url(mut stream, "https://127.0.0.1/live.mp3")? is .None
+        let local = omega_notes.media.stream.media_stream_url(stream.clone(), "audio", "018f4f1a-7b2c-7abc-8def-0123456789ab", "mp3")
+        assert local == "http://127.0.0.1:1234/media/tok/audio/018f4f1a-7b2c-7abc-8def-0123456789ab.mp3"
+    }
+}

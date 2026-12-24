@@ -44,8 +44,10 @@ blood build -o ./omega-notes-backend
 - Observer incremental de mudanças externas portado (snapshot por observer, TTL,
   diff pendente por token, acknowledge e `notes_changes` incremental).
 - Terminal ainda não abre PTY real (`pkg/pty`), apenas valida e mantém a sessão.
-- `media/stream`: handler HTTP/1.1 local, ranges, CORS e validação de rádio foram
-  portados e testados; faltam o listener TCP de fundo/accept loop e o proxy ao vivo
-  do áudio remoto (hoje o handler responde 502 para `/music/...`).
+- `media/stream`: handler HTTP/1.1 local, ranges, CORS, listener TCP/accept loop,
+  `serve_connection_full`, proxy ao vivo de rádio (`web.fetch_audio_bytes`) e
+  validação de URL pública foram portados; falta apenas o start automático do
+  listener pelo `AppContext`/main (as funções de servidor já existem e são testadas
+  via socketpair real).
 - Cache `.note-summaries.json`, journal persistente de rename e observer
   incremental de mudanças externas já foram portados.
