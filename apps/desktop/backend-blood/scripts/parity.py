@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Runs the Rust and Blood omega-notes backends side by side and compares replies/disk."""
-import json, re, shutil, subprocess, sys, tempfile
+import json, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -73,6 +73,7 @@ def run_flow(backend, base):
     r = backend.call("create_note", {"noteTitle": "Minha nota"})
     out.append(r)
     note_id = r["result"]["id"]
+    time.sleep(0.02)
     out.append(backend.call("create_note", {"noteTitle": "Canvas", "kind": "canvas"}))
     out.append(backend.call("list_notes", {}))
     doc = r["result"]["document"]
