@@ -59,7 +59,9 @@ xvfb-run -a node_modules/electron/dist/electron --no-sandbox \
   registro/validação de rádio remota por URL pública.
 - `src/updates.blood` — manifesto, seleção de pacote, download e verificação
   minisign (Ed25519/BLAKE2b).
-- `src/ai.blood` — chats, providers, comandos AI e armazenamento de estudos.
+- `src/ai/` — submódulos `state`, `chat`, `tools`, `markdown_segments`,
+  `cli_providers`, `study_context` e `studies` (namespace `omega_notes.ai`
+  preservado), cobrindo chats, providers, comandos AI e armazenamento de estudos.
 - `src/dispatch.blood` + `src/main.blood` — dispatch dos comandos restantes e
   protocolo JSON-lines (`ready`, `id`/`result`/`error`, `protocolError`).
   O modo Gambiarra e o terminal PTY foram removidos do projeto (backend Blood,

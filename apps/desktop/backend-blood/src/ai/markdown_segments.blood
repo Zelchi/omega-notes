@@ -1,0 +1,443 @@
+namespace omega_notes.ai
+
+pub struct AiHeadings {
+    pub levels: Vec<u64>
+    pub titles: Vec<str>
+    pub starts: Vec<u64>
+    pub lines: Vec<u64>
+}
+
+pub fn ai_char_count(value: str) -> u64 {
+    let count: u64 = 0
+    for _c in value.chars() { count += 1 }
+    count
+}
+
+pub fn ai_slice_chars(value: str, offset: u64, limit: u64) -> str {
+    let out: str = ""
+    let seen: u64 = 0
+    let taken: u64 = 0
+    for c in value.chars() {
+        if seen >= offset && taken < limit {
+            out.push_char(c)
+            taken += 1
+        }
+        seen += 1
+    }
+    out
+}
+
+pub fn ai_line_count(contents: str) -> u64 {
+    let len: u64 = contents.len()
+    if len == 0u64 { return 0u64 }
+    let count: u64 = 0
+    for i in 0..len {
+        if contents.byte(i) == '\n' { count += 1 }
+    }
+    if contents.byte(len - 1u64) == '\n' { count } else { count + 1u64 }
+}
+
+pub fn ai_headings(contents: str) -> AiHeadings {
+    let levels: Vec<u64> = Vec.new()
+    let titles: Vec<str> = Vec.new()
+    let starts: Vec<u64> = Vec.new()
+    let lines: Vec<u64> = Vec.new()
+    let len: u64 = contents.len()
+    let cursor: u64 = 0u64
+    let line_no: u64 = 0u64
+    let fence_len: u64 = 0u64
+    while cursor < len {
+        let nl_opt: Option<u64> = .None
+        let scan: u64 = cursor
+        while scan < len {
+            if contents.byte(scan) == '\n' {
+                nl_opt = .Some(scan)
+                break
+            }
+            scan += 1u64
+        }
+        let line_end: u64 = match nl_opt {
+            .Some(value) => value + 1u64,
+            .None => len,
+        }
+        let line: str = contents[cursor..line_end].clone()
+        line_no += 1u64
+        let off: u64 = 0u64
+        while off < line.len() && (line.byte(off) == ' ' || line.byte(off) == '\t') {
+            off += 1u64
+        }
+        let trimmed: str = line[off..].clone()
+        let ticks: u64 = 0u64
+        while ticks < trimmed.len() && trimmed.byte(ticks) == '`' {
+            ticks += 1u64
+        }
+        let rest: str = trimmed[ticks..].clone()
+        let fence: bool = ticks >= 3u64 && !rest.contains("`")
+        if fence_len > 0u64 {
+            if fence && ticks >= fence_len && rest.trim().is_empty() {
+                fence_len = 0u64
+            }
+        } else if fence {
+            fence_len = ticks
+        } else {
+            let level: u64 = 0u64
+            while level < line.len() && line.byte(level) == '#' {
+                level += 1u64
+            }
+            if level >= 1u64 && level <= 6u64 && level < line.len() && (line.byte(level) == ' ' || line.byte(level) == '\t') {
+                levels.push(level)
+                titles.push(line[level..].trim().clone())
+                starts.push(cursor)
+                lines.push(line_no)
+            }
+        }
+        cursor = line_end
+    }
+    AiHeadings { levels, titles, starts, lines }
+}
+
+pub fn ai_section_bounds(contents: str, headings: AiHeadings, section: u64) -> Result<(u64, u64, u64, u64), str> {
+    let total_lines: u64 = ai_line_count(contents.clone())
+    let count: u64 = headings.levels.len()
+    if section == 0u64 {
+        if count == 0u64 {
+            return .Ok((0u64, contents.len(), 1u64, total_lines))
+        }
+        return .Ok((0u64, headings.starts[0], 1u64, headings.lines[0] - 1u64))
+    }
+    let idx: u64 = section - 1u64
+    if idx >= count {
+        return .Err("AI_SECTION_NOT_FOUND".clone())
+    }
+    let level: u64 = headings.levels[idx]
+    let start: u64 = headings.starts[idx]
+    let start_line: u64 = headings.lines[idx]
+    let next_idx: Option<u64> = .None
+    let j: u64 = section
+    while j < count {
+        if headings.levels[j] <= level {
+            next_idx = .Some(j)
+            break
+        }
+        j += 1u64
+    }
+    match next_idx {
+        .Some(ni) => .Ok((start, headings.starts[ni], start_line, headings.lines[ni] - 1u64)),
+        .None => .Ok((start, contents.len(), start_line, total_lines)),
+    }
+}
+
+pub struct AiMdHeading {
+    pub level: u64
+    pub title: str
+}
+
+pub struct AiSegment {
+    pub id: u64
+    pub kind: str
+    pub title: str
+    pub heading_path_json: str
+    pub start: u64
+    pub end: u64
+}
+
+pub fn ai_is_ws_char(c: std.text.Char) -> bool {
+    std.text.is_whitespace(c)
+}
+
+pub fn ai_line_body(line: str) -> str {
+    let end: u64 = line.len()
+    while end > 0u64 && (line.byte(end - 1u64) == '\n' || line.byte(end - 1u64) == '\r') {
+        end -= 1u64
+    }
+    line[0..end].clone()
+}
+
+pub fn ai_trim_range(contents: str, start: u64, end: u64) -> Option<(u64, u64)> {
+    if start >= end { return .None }
+    let raw: str = contents[start..end].clone()
+    let len: u64 = raw.len()
+    let lead: u64 = 0u64
+    while lead < len {
+        let b: u8 = raw.byte(lead)
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' { lead += 1u64 } else { break }
+    }
+    if lead >= len { return .None }
+    let tail: u64 = len
+    while tail > lead {
+        let b: u8 = raw.byte(tail - 1u64)
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' { tail -= 1u64 } else { break }
+    }
+    .Some((start + lead, start + tail))
+}
+
+pub fn ai_has_unescaped_pipe(line: str) -> bool {
+    let escaped: bool = false
+    for ch in line.chars() {
+        if ch == '|' && !escaped { return true }
+        if ch == '\\' {
+            escaped = !escaped
+        } else {
+            escaped = false
+        }
+    }
+    false
+}
+
+pub fn ai_is_table_delimiter(line: str) -> bool {
+    if !ai_has_unescaped_pipe(line.clone()) { return false }
+    let trimmed: str = line.trim()
+    let start: u64 = if trimmed.starts_with("|") { 1u64 } else { 0u64 }
+    let end: u64 = if trimmed.len() > start && trimmed.ends_with("|") { trimmed.len() - 1u64 } else { trimmed.len() }
+    let core: str = trimmed[start..end].clone()
+    let cells: Vec<str> = Vec.new()
+    for part in core.split("|") {
+        cells.push(part.clone())
+    }
+    if cells.len() == 0u64 { return false }
+    for cell in cells {
+        let c: str = cell.trim()
+        if c.len() == 0u64 { return false }
+        let hyphens: u64 = 0u64
+        for i in 0..c.len() {
+            let b: u8 = c.byte(i)
+            if b == '-' { hyphens += 1u64 }
+            else if b != ':' { return false }
+        }
+        if hyphens < 3u64 { return false }
+    }
+    true
+}
+
+pub fn ai_fence(line: str) -> Option<(u8, u64)> {
+    let trimmed: str = line.trim()
+    if trimmed.len() == 0u64 { return .None }
+    let marker: u8 = trimmed.byte(0)
+    if marker != '`' && marker != '~' { return .None }
+    let length: u64 = 0u64
+    while length < trimmed.len() && trimmed.byte(length) == marker { length += 1u64 }
+    if length < 3u64 { return .None }
+    let rest: str = trimmed[length..].clone()
+    if marker == '`' && rest.contains("`") { return .None }
+    .Some((marker, length))
+}
+
+pub fn ai_closes_fence(line: str, marker: u8, open_len: u64) -> bool {
+    let trimmed: str = line.trim()
+    let length: u64 = 0u64
+    while length < trimmed.len() && trimmed.byte(length) == marker { length += 1u64 }
+    length >= open_len && trimmed[length..].trim().is_empty()
+}
+
+pub fn ai_md_heading(line: str) -> Option<(u64, str)> {
+    let off: u64 = 0u64
+    while off < line.len() && (line.byte(off) == ' ' || line.byte(off) == '\t') { off += 1u64 }
+    let trimmed: str = line[off..].clone()
+    let level: u64 = 0u64
+    while level < trimmed.len() && trimmed.byte(level) == '#' { level += 1u64 }
+    if level < 1u64 || level > 6u64 { return .None }
+    if level < trimmed.len() && trimmed.byte(level) != ' ' && trimmed.byte(level) != '\t' { return .None }
+    let rest: str = trimmed[level..].clone()
+    let title: str = rest.trim()
+    .Some((level, title.clone()))
+}
+
+pub fn ai_heading_path_json(path: Vec<AiMdHeading>) -> str {
+    let parts: Vec<str> = Vec.new()
+    for heading in path {
+        parts.push("{\"level\":${heading.level},\"title\":${std.json.encode<str>(heading.title)}}")
+    }
+    "[${std.text.join(parts, ",")}]"
+}
+
+pub fn ai_md_heading_title(path: Vec<AiMdHeading>) -> str {
+    let title: str = ""
+    for heading in path {
+        if !heading.title.is_empty() { title = heading.title.clone() }
+    }
+    if title.is_empty() { "Introdução".clone() } else { title }
+}
+
+pub fn ai_char_utf8_len(c: std.text.Char) -> u64 {
+    let s: str = ""
+    s.push_char(c)
+    s.len()
+}
+
+pub fn ai_md_split_range(
+    contents: str,
+    kind: str,
+    heading_path: Vec<AiMdHeading>,
+    start_in: u64,
+    end: u64,
+    mut segments: Vec<AiSegment>,
+    mut table_number: u64,
+) -> u64 {
+    let trimmed = ai_trim_range(contents.clone(), start_in, end)
+    if trimmed is .None { return table_number }
+    let pair = trimmed ?? (start_in, end)
+    let mut_start: u64 = pair.0
+    let range_end: u64 = pair.1
+    if kind == "table" {
+        table_number += 1u64
+        let title: str = "Tabela ${table_number}"
+        let hp: str = ai_heading_path_json(heading_path)
+        segments.push(AiSegment { id: segments.len() + 1u64, kind: kind.clone(), title, heading_path_json: hp, start: mut_start, end: range_end })
+        return table_number
+    }
+    let title: str = ai_md_heading_title(heading_path.clone())
+    let hp: str = ai_heading_path_json(heading_path)
+    while mut_start < range_end {
+        let remaining: str = contents[mut_start..range_end].clone()
+        let candidate: str = ai_slice_chars(remaining.clone(), 0u64, 4000u64)
+        let length: u64 = candidate.len()
+        if length < remaining.len() {
+            let nl_opt: Option<u64> = try { .Some(candidate.find_from("\n", 0u64)?) } catch { NotFound { .. } => .None }
+            let last_nl: Option<u64> = .None
+            let scan: u64 = 0u64
+            while scan < candidate.len() {
+                let found: Option<u64> = try { .Some(candidate.find_from("\n", scan)?) } catch { NotFound { .. } => .None }
+                if found is .None { break }
+                let at: u64 = found ?? 0u64
+                last_nl = .Some(at + 1u64)
+                scan = at + 1u64
+            }
+            let boundary: u64 = 0u64
+            match last_nl {
+                .Some(value) => if value > length / 2u64 { boundary = value },
+                .None => {},
+            }
+            if boundary == 0u64 {
+                let ws_boundary: u64 = 0u64
+                let seen: u64 = 0u64
+                for ch in candidate[0..length].chars() {
+                    let blen: u64 = ai_char_utf8_len(ch)
+                    if std.text.is_whitespace(ch) { ws_boundary = seen + blen }
+                    seen += blen
+                }
+                if ws_boundary > length / 2u64 { boundary = ws_boundary }
+            }
+            if boundary > 0u64 { length = boundary }
+        }
+        let chunk_end: u64 = mut_start + length
+        let chunk_trim = ai_trim_range(contents.clone(), mut_start, chunk_end)
+        match chunk_trim {
+            .Some(cp) => segments.push(AiSegment { id: segments.len() + 1u64, kind: kind.clone(), title: title.clone(), heading_path_json: hp.clone(), start: cp.0, end: cp.1 }),
+            .None => {},
+        }
+        mut_start = chunk_end
+        while mut_start < range_end {
+            let next_str: str = contents[mut_start..range_end].clone()
+            let first_opt: Option<std.text.Char> = .None
+            for ch in next_str.chars() {
+                first_opt = .Some(ch)
+                break
+            }
+            match first_opt {
+                .Some(ch) => {
+                    if !std.text.is_whitespace(ch) { break }
+                    mut_start += ai_char_utf8_len(ch)
+                },
+                .None => break,
+            }
+        }
+    }
+    table_number
+}
+
+pub fn ai_markdown_segments(contents: str) -> Vec<AiSegment> {
+    let starts: Vec<u64> = Vec.new()
+    let ends: Vec<u64> = Vec.new()
+    let len: u64 = contents.len()
+    let cursor: u64 = 0u64
+    while cursor < len {
+        let nl_opt: Option<u64> = try { .Some(contents.find_from("\n", cursor)?) } catch { NotFound { .. } => .None }
+        let next: u64 = match nl_opt {
+            .Some(value) => value + 1u64,
+            .None => len,
+        }
+        starts.push(cursor)
+        ends.push(next)
+        cursor = next
+    }
+    let segments: Vec<AiSegment> = Vec.new()
+    let heading_path: Vec<AiMdHeading> = Vec.new()
+    let prose_start: Option<u64> = .None
+    let fence_marker: u8 = 0u8
+    let fence_len: u64 = 0u64
+    let table_number: u64 = 0u64
+    let index: u64 = 0u64
+    let line_count: u64 = starts.len()
+    while index < line_count {
+        let line: str = ai_line_body(contents[starts[index]..ends[index]].clone())
+        if fence_len > 0u64 {
+            if ai_closes_fence(line, fence_marker, fence_len) {
+                fence_marker = 0u8
+                fence_len = 0u64
+            }
+            index += 1u64
+            continue
+        }
+        let open_opt = ai_fence(line.clone())
+        if open_opt is .Some(open) {
+            let (marker, flen) = open
+            fence_marker = marker
+            fence_len = flen
+            if prose_start is .None { prose_start = .Some(starts[index]) }
+            index += 1u64
+            continue
+        }
+        if index + 1u64 < line_count {
+            let next_line: str = ai_line_body(contents[starts[index + 1u64]..ends[index + 1u64]].clone())
+            if ai_has_unescaped_pipe(line.clone()) && ai_is_table_delimiter(next_line) {
+                let table_start: u64 = starts[index]
+                if prose_start is .Some(p0) {
+                    let pstart: u64 = p0
+                    table_number = ai_md_split_range(contents.clone(), "text", heading_path.clone(), pstart, starts[index], mut segments, mut table_number)
+                    prose_start = .None
+                }
+                let table_end: u64 = ends[index + 1u64]
+                index += 2u64
+                while index < line_count {
+                    let row: str = ai_line_body(contents[starts[index]..ends[index]].clone())
+                    if row.trim().is_empty() || !ai_has_unescaped_pipe(row) { break }
+                    table_end = ends[index]
+                    index += 1u64
+                }
+                table_number = ai_md_split_range(contents.clone(), "table", heading_path.clone(), table_start, table_end, mut segments, mut table_number)
+                continue
+            }
+        }
+        let head_opt = ai_md_heading(line.clone())
+        if head_opt is .Some(head) {
+            let (level, title) = head
+            if prose_start is .Some(p0) {
+                let pstart: u64 = p0
+                table_number = ai_md_split_range(contents.clone(), "text", heading_path.clone(), pstart, starts[index], mut segments, mut table_number)
+                prose_start = .None
+            }
+            let kept: Vec<AiMdHeading> = Vec.new()
+            for old in heading_path {
+                if old.level < level { kept.push(AiMdHeading { level: old.level, title: old.title.clone() }) }
+            }
+            heading_path = kept
+            heading_path.push(AiMdHeading { level, title })
+            index += 1u64
+            continue
+        }
+        if prose_start is .None { prose_start = .Some(starts[index]) }
+        index += 1u64
+    }
+    if prose_start is .Some(p0) {
+        let pstart: u64 = p0
+        table_number = ai_md_split_range(contents.clone(), "text", heading_path.clone(), pstart, contents.len(), mut segments, mut table_number)
+    }
+    segments
+}
+
+pub fn ai_segment_descriptor_json(contents: str, seg: AiSegment) -> str {
+    let seg_text: str = contents[seg.start..seg.end].clone()
+    let chars: u64 = ai_char_count(seg_text)
+    "{\"segmentId\":${seg.id},\"kind\":${std.json.encode<str>(seg.kind.clone())},\"title\":${std.json.encode<str>(seg.title.clone())},\"headingPath\":${seg.heading_path_json.clone()},\"totalCharacters\":${chars}}"
+}
+

@@ -1,0 +1,436 @@
+namespace omega_notes.ai
+
+pub struct AiState {
+    pub connected: bool
+    pub cli_connections: Map<str, str>
+    pub codex_connection_id: Option<str>
+}
+
+pub fn new_ai_state() -> AiState {
+    AiState { connected: false, cli_connections: Map.new<str, str>(), codex_connection_id: .None }
+}
+
+pub fn aerr(message: str) -> omega_notes.app.runtime.RuntimeError {
+    omega_notes.app.runtime.error(message)
+}
+
+pub fn valid_provider(provider: str) -> bool {
+    provider == "codex" || provider == "claude" || provider == "opencode" || provider == "antigravity"
+}
+
+pub fn canonical_uuid(value: str) -> bool {
+    try {
+        let parsed: std.Uuid = std.Uuid.parse(value)?
+        parsed.text() == value
+    } catch {
+        std.Malformed { .. } => false,
+    }
+}
+
+pub fn field_str(value: std.json.Value, key: str) -> str {
+    match value.get_view(key) {
+        .Some(v) => match v.as_str() {
+            .Some(text) => text,
+            .None => "",
+        },
+        .None => "",
+    }
+}
+
+pub fn field_value(value: std.json.Value, key: str) -> std.json.Value {
+    match value.get_view(key) {
+        .Some(v) => try { std.json.decode<std.json.Value>(std.json.Value.encode(v.clone()))? } catch { std.json.Bad { .. } => std.json.Value.Null },
+        .None => std.json.Value.Null,
+    }
+}
+
+pub fn codex_call(
+    app: omega_notes.app.runtime.AppContext,
+    method: str,
+    params: std.json.Value,
+) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    let program: Option<str> = std.sys.which("codex", .BinaryOnly)
+    if program is .None {
+        fail aerr("AI_NOT_FOUND")
+    }
+    let cache_dir: str = std.path.join(app.cache.clone(), "codex")
+    try { std.sys.Fs.make_dir_all(cache_dir.clone())? } catch { std.sys.IoError { .. } => fail aerr("AI_START_FAILED") }
+    let command: std.sys.Command = std.sys.command(program ?? "")
+    let command_args: Vec<str> = Vec.new()
+    command_args.push("app-server")
+    command_args.push("--listen")
+    command_args.push("stdio://")
+    command_args.push("-c")
+    command_args.push("forced_login_method=\"chatgpt\"")
+    command_args.push("-c")
+    command_args.push("model_provider=\"openai\"")
+    command.args = command_args
+    command.cwd = cache_dir
+    let proc: std.sys.PipeChild = try { std.sys.spawn_stdin(command)? } catch {
+        std.sys.IoError { .. } => fail aerr("AI_START_FAILED"),
+    }
+    let init_line: str = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"omega_notes\",\"title\":\"Ômega Notes\",\"version\":\"0.8.15\"},\"capabilities\":{\"experimentalApi\":true}}}\n"
+    let ready_line: str = "{\"method\":\"initialized\",\"params\":{}}\n"
+    let params_text: str = std.json.Value.encode(params)
+    let request_line: str = "{\"id\":2,\"method\":\"${method}\",\"params\":${params_text}}\n"
+    let wrote: bool = try {
+        proc.write_all(std.bytes.of_str(init_line.clone()))?
+        proc.write_all(std.bytes.of_str(ready_line.clone()))?
+        proc.write_all(std.bytes.of_str(request_line.clone()))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !wrote {
+        proc.abort()
+        fail aerr("AI_DISCONNECTED")
+    }
+    let pending: std.bytes.Bytes = std.bytes.Bytes.new()
+    let attempts: u64 = 0
+    let reply_opt: Option<std.json.Value> = .None
+    let failure_opt: Option<str> = .None
+    while reply_opt is .None && failure_opt is .None && attempts < 2000 {
+        attempts += 1
+        let got: u64 = try {
+            proc.read_within(mut pending, 50_000_000)?
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .TimedOut { 0 } else { 1 }
+            },
+        }
+        let view: [u8] = pending.view_of()
+        let nl: Option<u64> = .None
+        for i in 0..view.len() {
+            if view[i] == '\n' { nl = .Some(i); break }
+        }
+        if nl is .Some(cut) {
+            let line_text: str = std.text.from_utf8_lossy(view[0..cut])
+            let tail: std.bytes.Bytes = std.bytes.Bytes.new()
+            if cut + 1 < view.len() { tail.push_bytes(view[cut + 1..]) }
+            pending.clear()
+            pending.push_bytes(tail.view_of())
+            let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(line_text)?) } catch { std.json.Bad { .. } => .None }
+            if parsed is .Some(message) {
+                let id_val: std.json.Value = field_value(message.clone(), "id")
+                match id_val.as_u64() {
+                    .Some(2) => {
+                        let err_val: std.json.Value = field_value(message.clone(), "error")
+                        if !err_val.is_null() {
+                            let detail: str = field_str(field_value(message.clone(), "error"), "message")
+                            failure_opt = .Some(if detail.is_empty() { "AI_REQUEST_FAILED".clone() } else { detail })
+                        } else {
+                            reply_opt = .Some(field_value(message, "result"))
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    proc.abort()
+    if failure_opt is .Some(message) {
+        fail aerr(message.clone())
+    }
+    reply_opt ?? std.json.Value.Null
+}
+
+pub fn codex_status(app: omega_notes.app.runtime.AppContext) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    let connection_id: str = match app.ai.codex_connection_id {
+        .Some(id) => id,
+        .None => fail aerr("AI_DISCONNECTED"),
+    }
+    let result: std.json.Value = codex_call(app, "account/read", std.json.Value.parse("{\"refreshToken\":false}") catch { std.json.Bad { .. } => std.json.Value.Null })?
+    let account: std.json.Value = field_value(result, "account")
+    let account_type: str = field_str(account.clone(), "type")
+    let email: str = field_str(account.clone(), "email")
+    let plan: str = field_str(account, "planType")
+    let authenticated: bool = account_type == "chatgpt"
+    let email_json: str = std.json.encode<str>(email)
+    let plan_json: str = std.json.encode<str>(plan)
+    let encoded: str = "{\"connected\":true,\"connectionId\":\"${connection_id}\",\"authenticated\":${authenticated},\"email\":${email_json},\"plan\":${plan_json}}"
+    std.json.Value.parse(encoded) catch { std.json.Bad { .. } => std.json.Value.Null }
+}
+
+pub fn ai_connect(
+    mut app: omega_notes.app.runtime.AppContext,
+) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { omega_notes.app.runtime.RuntimeError } {
+    let connection_id: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail aerr("AI_START_FAILED") }
+    app.ai.codex_connection_id = .Some(connection_id)
+    app.ai.connected = true
+    codex_status(app) catch {
+        omega_notes.app.runtime.RuntimeError { message } => {
+            app.ai.codex_connection_id = .None
+            app.ai.connected = false
+            fail aerr(message)
+        },
+    }
+}
+
+pub fn ai_status(
+    app: omega_notes.app.runtime.AppContext,
+) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    codex_status(app)?
+}
+
+pub fn ai_login(
+    app: omega_notes.app.runtime.AppContext,
+) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    let result: std.json.Value = codex_call(app, "account/login/start", std.json.Value.parse("{\"type\":\"chatgpt\"}") catch { std.json.Bad { .. } => std.json.Value.Null })?
+    let url: str = field_str(result, "authUrl")
+    if !url.starts_with("https://auth.openai.com/") && !url.starts_with("https://chatgpt.com/") {
+        fail aerr("AI_PROTOCOL_ERROR")
+    }
+    url
+}
+
+pub fn ai_models(
+    app: omega_notes.app.runtime.AppContext,
+) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    if app.ai.codex_connection_id is .None {
+        fail aerr("AI_DISCONNECTED")
+    }
+    let result: std.json.Value = codex_call(app, "model/list", std.json.Value.parse("{\"limit\":100,\"cursor\":null,\"includeHidden\":false}") catch { std.json.Bad { .. } => std.json.Value.Null })?
+    let data: std.json.Value = field_value(result, "data")
+    if data.is_array() { data } else { std.json.Value.parse("[]") catch { std.json.Bad { .. } => std.json.Value.Null } }
+}
+
+pub fn emit_ai_event(payload_json: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
+    omega_notes.protocol_io.write_line("{\"event\":\"ai-event\",\"payload\":${payload_json}}\n") catch { std.sys.IoError { .. } => () }
+}
+
+pub fn codex_spawn(app: omega_notes.app.runtime.AppContext) -> std.sys.PipeChild needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
+    let program: Option<str> = std.sys.which("codex", .BinaryOnly)
+    if program is .None {
+        fail aerr("AI_NOT_FOUND")
+    }
+    let cache_dir: str = std.path.join(app.cache.clone(), "codex")
+    try { std.sys.Fs.make_dir_all(cache_dir.clone())? } catch { std.sys.IoError { .. } => fail aerr("AI_START_FAILED") }
+    let command: std.sys.Command = std.sys.command(program ?? "")
+    let args: Vec<str> = Vec.new()
+    args.push("app-server")
+    args.push("--listen")
+    args.push("stdio://")
+    args.push("-c")
+    args.push("forced_login_method=\"chatgpt\"")
+    args.push("-c")
+    args.push("model_provider=\"openai\"")
+    command.args = args
+    command.cwd = cache_dir
+    try { std.sys.spawn_stdin(command)? } catch { std.sys.IoError { .. } => fail aerr("AI_START_FAILED") }
+}
+
+pub fn ai_send(
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    request_id: str,
+    text: str,
+    model: Option<str>,
+    effort: Option<str>,
+    fast: bool,
+    _purpose: Option<str>,
+) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random } fails { omega_notes.app.runtime.RuntimeError } {
+    if text.trim().is_empty() || text.len() > 32_000 || !canonical_uuid(request_id.clone()) {
+        fail aerr("AI_INVALID_MESSAGE")
+    }
+    let connection_id: str = match app.ai.codex_connection_id {
+        .Some(id) => id,
+        .None => fail aerr("AI_DISCONNECTED"),
+    }
+    let vault_dir: str = try { omega_notes.app.runtime.notes_dir_for_vault(app.clone(), vault_id.clone())? } catch {
+        omega_notes.app.runtime.RuntimeError { .. } => fail aerr("AI_INVALID_VAULT"),
+    }
+    let vault_root: str = try { std.path.parent(vault_dir)? } catch { NotFound { .. } => "" }
+    let proc: std.sys.PipeChild = codex_spawn(app)?
+    let init_line: str = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"omega_notes\",\"title\":\"Ômega Notes\",\"version\":\"0.8.15\"},\"capabilities\":{\"experimentalApi\":true}}}\n"
+    let ready_line: str = "{\"method\":\"initialized\",\"params\":{}}\n"
+    let model_json: str = match model { .Some(m) => std.json.encode<str>(m), .None => "null" }
+    let effort_json: str = match effort { .Some(e) => std.json.encode<str>(e), .None => "null" }
+    let thread_params: str = "{\"model\":${model_json},\"ephemeral\":true,\"environments\":[],\"selectedCapabilityRoots\":[],\"approvalPolicy\":\"never\",\"sandbox\":\"read-only\",\"cwd\":${std.json.encode<str>(vault_root)},\"developerInstructions\":${std.json.encode<str>(CODEX_DEVELOPER_INSTRUCTIONS)},\"dynamicTools\":${ai_tool_definitions_json()}}"
+    let thread_line: str = "{\"id\":2,\"method\":\"thread/start\",\"params\":${thread_params}}\n"
+    let wrote: bool = try {
+        proc.write_all(std.bytes.of_str(init_line))?
+        proc.write_all(std.bytes.of_str(ready_line))?
+        proc.write_all(std.bytes.of_str(thread_line))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !wrote {
+        proc.abort()
+        fail aerr("AI_DISCONNECTED")
+    }
+    let pending: std.bytes.Bytes = std.bytes.Bytes.new()
+    let thread_id_opt: Option<str> = .None
+    let failure_opt: Option<str> = .None
+    let read_attempts: u64 = 0
+    while thread_id_opt is .None && failure_opt is .None && read_attempts < 2000 {
+        read_attempts += 1
+        let got: u64 = try { proc.read_within(mut pending, 50_000_000)? } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { 0 } else { 1 } }
+
+        let view: [u8] = pending.view_of()
+        let nl: Option<u64> = .None
+        for i in 0..view.len() { if view[i] == '\n' { nl = .Some(i); break } }
+        if nl is .Some(cut) {
+            let line_text: str = std.text.from_utf8_lossy(view[0..cut])
+            let tail: std.bytes.Bytes = std.bytes.Bytes.new()
+            if cut + 1 < view.len() { tail.push_bytes(view[cut + 1..]) }
+            pending.clear()
+            pending.push_bytes(tail.view_of())
+            let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(line_text)?) } catch { std.json.Bad { .. } => .None }
+            if parsed is .Some(message) {
+                let id_val: std.json.Value = field_value(message.clone(), "id")
+                match id_val.as_u64() {
+                    .Some(2) => {
+                        let err_val: std.json.Value = field_value(message.clone(), "error")
+                        if !err_val.is_null() {
+                            let detail: str = field_str(err_val, "message")
+                            failure_opt = .Some(if detail.is_empty() { "AI_REQUEST_FAILED".clone() } else { detail })
+                        } else {
+                            let result: std.json.Value = field_value(message, "result")
+                            let thread: std.json.Value = field_value(result, "thread")
+                            let tid: str = field_str(thread, "id")
+                            if tid.is_empty() {
+                                failure_opt = .Some("AI_PROTOCOL_ERROR".clone())
+                            } else {
+                                thread_id_opt = .Some(tid)
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    if failure_opt is .Some(message) {
+        proc.abort()
+        fail aerr(message.clone())
+    }
+    if thread_id_opt is .None {
+        proc.abort()
+        fail aerr(if read_attempts >= 2000 { "AI_TIMEOUT".clone() } else { "AI_PROTOCOL_ERROR".clone() })
+    }
+    let thread_id: str = thread_id_opt ?? ""
+    let text_json: str = std.json.encode<str>(text.trim().clone())
+    let tier: str = if fast { "fast" } else { "default" }
+    let turn_params: str = "{\"threadId\":${std.json.encode<str>(thread_id.clone())},\"model\":${model_json},\"effort\":${effort_json},\"serviceTierForTurn\":\"${tier}\",\"input\":[{\"type\":\"text\",\"text\":${text_json}}]}"
+    let turn_line: str = "{\"id\":3,\"method\":\"turn/start\",\"params\":${turn_params}}\n"
+    let turn_wrote: bool = try { proc.write_all(std.bytes.of_str(turn_line))?; true } catch { std.sys.IoError { .. } => false }
+    if !turn_wrote {
+        proc.abort()
+        fail aerr("AI_DISCONNECTED")
+    }
+    let completed: bool = false
+    let turn_error: Option<str> = .None
+    let attempts: u64 = 0
+    while !completed && turn_error is .None && attempts < 4000 {
+        attempts += 1
+        let got: u64 = try { proc.read_within(mut pending, 50_000_000)? } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { 0 } else { 1 } }
+
+        let view: [u8] = pending.view_of()
+        let nl: Option<u64> = .None
+        for i in 0..view.len() { if view[i] == '\n' { nl = .Some(i); break } }
+        if nl is .Some(cut) {
+            let line_text: str = std.text.from_utf8_lossy(view[0..cut])
+            let tail: std.bytes.Bytes = std.bytes.Bytes.new()
+            if cut + 1 < view.len() { tail.push_bytes(view[cut + 1..]) }
+            pending.clear()
+            pending.push_bytes(tail.view_of())
+            let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(line_text)?) } catch { std.json.Bad { .. } => .None }
+            if parsed is .Some(message) {
+                let method: str = field_str(message.clone(), "method")
+                let params_val: std.json.Value = field_value(message.clone(), "params")
+                let id_val: std.json.Value = field_value(message.clone(), "id")
+                if method.is_empty() {
+                    if id_val.as_u64() is .Some(3) {
+                        let err_val: std.json.Value = field_value(message.clone(), "error")
+                        if !err_val.is_null() {
+                            let detail: str = field_str(err_val, "message")
+                            turn_error = .Some(if detail.is_empty() { "AI_REQUEST_FAILED".clone() } else { detail })
+                        }
+                    }
+                } else {
+                    if id_val.is_null() {
+                        if method == "item/agentMessage/delta" {
+                            let payload: str = "{\"kind\":\"delta\",\"connectionId\":${std.json.encode<str>(connection_id.clone())},\"vaultId\":${std.json.encode<str>(vault_id.clone())},\"requestId\":${std.json.encode<str>(request_id.clone())},\"itemId\":${std.json.encode<str>(field_str(params_val.clone(), "itemId"))},\"text\":${std.json.encode<str>(field_str(params_val.clone(), "delta"))}}"
+                            emit_ai_event(payload)
+                        } else if method == "item/completed" {
+                            let item: std.json.Value = field_value(params_val.clone(), "item")
+                            if field_str(item.clone(), "type") == "agentMessage" {
+                                let payload: str = "{\"kind\":\"message\",\"connectionId\":${std.json.encode<str>(connection_id.clone())},\"vaultId\":${std.json.encode<str>(vault_id.clone())},\"requestId\":${std.json.encode<str>(request_id.clone())},\"itemId\":${std.json.encode<str>(field_str(item.clone(), "id"))},\"text\":${std.json.encode<str>(field_str(item, "text"))}}"
+                                emit_ai_event(payload)
+                            }
+                        } else if method == "turn/completed" {
+                            let turn: std.json.Value = field_value(params_val.clone(), "turn")
+                            let status: str = field_str(turn.clone(), "status")
+                            let err_val: std.json.Value = field_value(turn, "error")
+                            let failed: bool = !err_val.is_null()
+                            let payload: str = "{\"kind\":\"completed\",\"connectionId\":${std.json.encode<str>(connection_id.clone())},\"vaultId\":${std.json.encode<str>(vault_id.clone())},\"requestId\":${std.json.encode<str>(request_id.clone())},\"status\":${std.json.encode<str>(status)},\"failed\":${failed},\"errorDetail\":${if failed { std.json.encode<str>(field_str(err_val, "message")) } else { "null" }}}"
+                            emit_ai_event(payload)
+                            completed = true
+                        } else if method == "error" {
+                            let err_val: std.json.Value = field_value(params_val.clone(), "error")
+                            let payload: str = "{\"kind\":\"error\",\"connectionId\":${std.json.encode<str>(connection_id.clone())},\"vaultId\":${std.json.encode<str>(vault_id.clone())},\"requestId\":${std.json.encode<str>(request_id.clone())},\"retrying\":${field_value(params_val, "willRetry").is_bool()},\"errorDetail\":${std.json.encode<str>(field_str(err_val, "message"))}}"
+                            emit_ai_event(payload)
+                        }
+                    } else {
+                        let id_text: str = std.json.Value.encode(id_val)
+                        let reply: str = if method == "item/tool/call" {
+                            let tool_name: str = field_str(params_val.clone(), "tool")
+                            let tool_args: std.json.Value = field_value(params_val.clone(), "arguments")
+                            let called = run_note_tool(app.clone(), vault_id.clone(), tool_name, tool_args)
+                            match called {
+                                .Ok(data) => {
+                                    let text_json: str = std.json.encode<str>(std.json.Value.encode(data.clone()))
+                                    "{\"id\":${id_text},\"result\":{\"success\":true,\"contentItems\":[{\"type\":\"inputText\",\"text\":${text_json}}]}}\n"
+                                }
+                                .Err(error) => "{\"id\":${id_text},\"result\":{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":${std.json.encode<str>(error)}}]}}\n",
+                            }
+                        } else if method.ends_with("requestApproval") {
+                            "{\"id\":${id_text},\"result\":{\"decision\":\"decline\"}}\n"
+                        } else {
+                            "{\"id\":${id_text},\"error\":{\"code\":-32601,\"message\":\"Unsupported host request\"}}\n"
+                        }
+                        try { proc.write_all(std.bytes.of_str(reply))? } catch { std.sys.IoError { .. } => () }
+                    }
+                }
+            }
+        }
+    }
+    proc.abort()
+    if turn_error is .Some(message) {
+        fail aerr(message.clone())
+    }
+    if !completed {
+        fail aerr("AI_TIMEOUT")
+    }
+    std.json.Value.parse("{\"threadId\":${std.json.encode<str>(thread_id)}}") catch { std.json.Bad { .. } => std.json.Value.Null }
+}
+
+pub fn ai_steer(
+    _app: omega_notes.app.runtime.AppContext,
+    _vault_id: str,
+    request_id: str,
+    text: str,
+) -> std.json.Value fails { omega_notes.app.runtime.RuntimeError } {
+    if text.trim().is_empty() || text.len() > 32_000 || !canonical_uuid(request_id) {
+        fail aerr("AI_INVALID_MESSAGE")
+    }
+    fail aerr("AI_TURN_FINISHED")
+}
+
+pub fn ai_cancel(_app: omega_notes.app.runtime.AppContext, _vault_id: str, _clear: bool, _request_id: Option<str>) -> () {
+}
+
+pub fn ai_disconnect(mut app: omega_notes.app.runtime.AppContext) -> () {
+    app.ai.connected = false
+    app.ai.codex_connection_id = .None
+}
+
+pub fn complete_ai_link_request(
+    _app: omega_notes.app.runtime.AppContext,
+    ticket: str,
+    _connection_id: str,
+    _vault_id: str,
+    _request_id: str,
+    _approved: bool,
+    _error: Option<str>,
+) -> () fails { omega_notes.app.runtime.RuntimeError } {
+    if ticket.is_empty() { fail aerr("AI_LINK_REQUEST_INVALID") }
+}
+
