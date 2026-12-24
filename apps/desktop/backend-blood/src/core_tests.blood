@@ -214,3 +214,84 @@ test "notes_changes reports incremental changes and full resync baseline" {
         assert !third.full_resync && third.notes.len() == 0 && third.change_token is .None
     }
 }
+
+test "media stream path parsing, ranges and content types match Rust parity cases" {
+    let TOKEN: str = "stream-token"
+    let MEDIA: str = "018f4f1a-7b2c-7abc-8def-0123456789ab"
+    let VAULT: str = "018f4f1a-7b2c-7abc-8def-0123456789ab"
+    let DOC: str = "019f4f1a-7b2c-7abc-8def-0123456789ac"
+    assert omega_notes.media.stream.parse_media_path("/media/${TOKEN}/audio/${MEDIA}.mp3?player=1", TOKEN) == .Some(("audio", MEDIA.clone(), "mp3"))
+    assert omega_notes.media.stream.parse_media_path("/media/wrong-token/audio/${MEDIA}.mp3", TOKEN) is .None
+    assert omega_notes.media.stream.parse_media_path("/media/${TOKEN}/image/${MEDIA}.png", TOKEN) is .None
+    assert omega_notes.media.stream.parse_media_path("/media/${TOKEN}/video/${MEDIA}.mp4/extra", TOKEN) is .None
+    assert omega_notes.media.stream.parse_media_path("/media/${TOKEN}/pdf/${VAULT}~${DOC}.pdf", TOKEN) == .Some(("pdf", "${VAULT}~${DOC}", "pdf"))
+    assert omega_notes.media.stream.parse_media_path("/media/${TOKEN}/pdf/${VAULT}~not-a-uuid.pdf", TOKEN) is .None
+    assert omega_notes.media.stream.parse_media_path("/media/${TOKEN}/pdf/${VAULT}~${DOC}.txt", TOKEN) is .None
+    assert omega_notes.media.stream.parse_music_path("/music/${TOKEN}/${MEDIA}?player=1", TOKEN) == .Some(MEDIA.clone())
+    assert omega_notes.media.stream.parse_music_path("/music/wrong-token/${MEDIA}", TOKEN) is .None
+    assert omega_notes.media.stream.parse_music_path("/music/${TOKEN}/not-a-uuid", TOKEN) is .None
+    assert omega_notes.media.stream.parse_music_path("/music/${TOKEN}/${MEDIA}/extra", TOKEN) is .None
+    assert omega_notes.media.stream.media_content_type("pdf", "pdf") == .Some("application/pdf")
+    assert omega_notes.media.stream.parse_byte_range(.Some("bytes=0-2"), 10) == .Range { start: 0, end: 2 }
+    assert omega_notes.media.stream.parse_byte_range(.Some("bytes=3-"), 10) == .Range { start: 3, end: 9 }
+    assert omega_notes.media.stream.parse_byte_range(.Some("bytes=-3"), 10) == .Range { start: 7, end: 9 }
+    assert omega_notes.media.stream.parse_byte_range(.Some("bytes=-20"), 10) == .Range { start: 0, end: 9 }
+    assert omega_notes.media.stream.parse_byte_range(.Some("items=0-2"), 10) == .Invalid
+    assert omega_notes.media.stream.parse_byte_range(.Some("bytes=10-11"), 10) == .Invalid
+    assert omega_notes.media.stream.parse_byte_range(.Some("bytes=4-3"), 10) == .Invalid
+    assert omega_notes.media.stream.parse_byte_range(.Some("bytes=-0"), 10) == .Invalid
+    assert omega_notes.media.stream.parse_byte_range(.Some("bytes=0-1,3-4"), 10) == .Invalid
+    assert omega_notes.media.stream.parse_byte_range(.Some("bytes=0-0"), 0) == .Invalid
+    assert omega_notes.media.stream.parse_byte_range(.None, 10) == .None
+}
+
+test "media stream serves authorized PDF ranges with CORS and rejects bad routes" {
+    provide { std.sys.Host } {
+        let TOKEN: str = "stream-token"
+        let VAULT: str = "018f4f1a-7b2c-7abc-8def-0123456789ab"
+        let DOC: str = "019f4f1a-7b2c-7abc-8def-0123456789ac"
+        let MEDIA: str = "018f4f1a-7b2c-7abc-8def-0123456789ab"
+        let tmp = std.test.TempDir.with_prefix("omega-stream")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let pdf_path: str = std.path.join(base, "book.pdf")
+        try { std.sys.Fs.write(pdf_path.clone(), std.bytes.of_str("%PDF-1.7abcdefghij"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        let request: str = "GET /media/${TOKEN}/pdf/${VAULT}~${DOC}.pdf HTTP/1.1\r\nHost: localhost\r\nRange: bytes=5-9\r\n\r\n"
+        let response: Vec<u8> = omega_notes.media.stream.serve_request(request, TOKEN, .None, { requested_id: str, media_type: str =>
+            if requested_id == "${VAULT}~${DOC}" && media_type == "pdf" { .Some(pdf_path.clone()) } else { .None }
+        })
+        let text: str = std.text.from_utf8_lossy(response)
+        assert text.starts_with("HTTP/1.1 206 Partial Content")
+        assert text.contains("Content-Type: application/pdf")
+        assert text.contains("Content-Range: bytes 5-9/18")
+        assert text.contains("Access-Control-Allow-Origin: *")
+        assert text.contains("Access-Control-Expose-Headers: Accept-Ranges, Content-Length, Content-Range")
+        assert text.ends_with("\r\n\r\n1.7ab")
+
+        let video_path: str = std.path.join(base, "sample.mp4")
+        try { std.sys.Fs.write(video_path.clone(), std.bytes.of_str("0123456789"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        let video_request: str = "GET /media/${TOKEN}/video/${MEDIA}.mp4 HTTP/1.1\r\nHost: localhost\r\nUser-Agent: \u{FFFD}megaNotes/0.5.1\r\nRange: bytes=2-5\r\n\r\n"
+        let video_response: str = std.text.from_utf8_lossy(omega_notes.media.stream.serve_request(video_request, TOKEN, .None, { requested_id: str, media_type: str =>
+            if requested_id == MEDIA && media_type == "video" { .Some(video_path.clone()) } else { .None }
+        }))
+        assert video_response.starts_with("HTTP/1.1 206 Partial Content")
+        assert video_response.contains("Content-Range: bytes 2-5/10")
+        assert video_response.contains("Content-Length: 4")
+        assert video_response.contains("Access-Control-Allow-Origin: *")
+        assert video_response.ends_with("\r\n\r\n2345")
+
+        let no_range: str = std.text.from_utf8_lossy(omega_notes.media.stream.serve_request(
+            "GET /media/wrong-token/audio/${MEDIA}.mp3 HTTP/1.1\r\nHost: x\r\n\r\n", TOKEN, .None,
+            { id: str, kind: str => .None }))
+        assert no_range.starts_with("HTTP/1.1 404 Not Found")
+        let bad_range: str = std.text.from_utf8_lossy(omega_notes.media.stream.serve_request(
+            "GET /media/${TOKEN}/video/${MEDIA}.mp4 HTTP/1.1\r\nHost: x\r\nRange: bytes=10-11\r\n\r\n", TOKEN, .None,
+            { id: str, kind: str => .Some(video_path.clone()) }))
+        assert bad_range.starts_with("HTTP/1.1 416 Range Not Satisfiable")
+        let options: str = std.text.from_utf8_lossy(omega_notes.media.stream.serve_request(
+            "OPTIONS /media/${TOKEN}/pdf/${VAULT}~${DOC}.pdf HTTP/1.1\r\nHost: x\r\n\r\n", TOKEN, .None,
+            { id: str, kind: str => .Some(pdf_path.clone()) }))
+        assert options.starts_with("HTTP/1.1 204 No Content")
+        assert options.contains("Access-Control-Allow-Headers: Range")
+    }
+}

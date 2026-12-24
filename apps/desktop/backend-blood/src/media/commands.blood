@@ -18,31 +18,53 @@ pub fn delete_note_media(
     omega_notes.images.delete_media_from_all_vaults(app_directory, media_type, media_id)?
 }
 
+fn ensure_stream(mut app: omega_notes.app.runtime.AppContext) -> omega_notes.media.stream.MediaStream needs { std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    if app.media_stream.token.is_empty() {
+        let token: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail omega_notes.app.runtime.error("Não foi possível iniciar o servidor de mídia.") }
+        app.media_stream = omega_notes.media.stream.new_media_stream(0, token)
+    }
+    app.media_stream.clone()
+}
+
 pub fn note_media_stream_url(
-    app: omega_notes.app.runtime.AppContext,
+    mut app: omega_notes.app.runtime.AppContext,
     media_id: str,
     media_type: str,
-) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
     let directory: str = omega_notes.app.runtime.notes_dir(app)?
-    let path: str = omega_notes.media.media_file_path(directory, media_id, media_type)?
-    let extension: Option<str> = omega_notes.notes.note_file_extension(path)
-    match extension {
-        .Some(_) => fail omega_notes.app.runtime.error("Não foi possível iniciar o servidor de mídia."),
+    let path: str = omega_notes.media.media_file_path(directory, media_id.clone(), media_type.clone())?
+    let extension: str = match omega_notes.notes.note_file_extension(path) {
+        .Some(ext) => ext,
         .None => fail omega_notes.app.runtime.error("Extensão de mídia inválida."),
     }
+    let stream = ensure_stream(mut app)?
+    omega_notes.media.stream.media_stream_url(stream, media_type, media_id, extension)
 }
 
 pub fn pdf_document_stream_url(
-    _app: omega_notes.app.runtime.AppContext,
-    _vault_id: str,
-    _document_id: str,
-) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
-    fail omega_notes.app.runtime.error("Não foi possível preparar o PDF.")
+    mut app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    document_id: str,
+) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    let path: str = omega_notes.vaults.pdfs.pdf_document_path(app.clone(), vault_id.clone(), document_id.clone())?
+    let extension: str = match omega_notes.notes.note_file_extension(path) {
+        .Some(ext) => ext,
+        .None => fail omega_notes.app.runtime.error("Extensão de PDF inválida."),
+    }
+    let stream = ensure_stream(mut app)?
+    omega_notes.media.stream.media_stream_url(stream, "pdf", "${vault_id}~${document_id}", extension)
 }
 
 pub fn music_stream_url(
-    _app: omega_notes.app.runtime.AppContext,
-    _source_url: str,
-) -> str fails { omega_notes.app.runtime.RuntimeError } {
-    fail omega_notes.app.runtime.error("Não foi possível preparar a estação.")
+    mut app: omega_notes.app.runtime.AppContext,
+    source_url: str,
+) -> str needs { std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    let source: str = omega_notes.web.parse_public_https_url(source_url)?
+    let stream = ensure_stream(mut app)?
+    let url_opt: Option<str> = try { omega_notes.media.stream.remote_url(mut stream, source)? } catch { std.os.Errno { .. } => fail omega_notes.app.runtime.error("Não foi possível preparar a estação.") }
+    app.media_stream = stream
+    match url_opt {
+        .Some(url) => url,
+        .None => fail omega_notes.app.runtime.error("MUSIC_URL_INVALID"),
+    }
 }

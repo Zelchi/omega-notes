@@ -25,6 +25,9 @@ blood build -o ./omega-notes-backend
   imagens/áudio/vídeo.
 - `src/pomodoro.blood` — timer persistido, fases e configurações.
 - `src/web.blood` — validação de URLs públicas e extração de título HTML.
+- `src/media/stream.blood` — parser de rotas tokenizadas (`/media/...`, `/music/...`),
+  ranges HTTP, CORS, content-types, AUX de streams locais (PDF/áudio/vídeo) e
+  registro/validação de rádio remota por URL pública.
 - `src/updates.blood` — manifesto, seleção de pacote, download e verificação
   minisign (Ed25519/BLAKE2b).
 - `src/terminal.blood` — sincronização de instruções, sessão e pedidos de estudo.
@@ -41,6 +44,8 @@ blood build -o ./omega-notes-backend
 - Observer incremental de mudanças externas portado (snapshot por observer, TTL,
   diff pendente por token, acknowledge e `notes_changes` incremental).
 - Terminal ainda não abre PTY real (`pkg/pty`), apenas valida e mantém a sessão.
-- Servidor de streaming de mídia/PDF e rádio remota ainda não foi portado.
+- `media/stream`: handler HTTP/1.1 local, ranges, CORS e validação de rádio foram
+  portados e testados; faltam o listener TCP de fundo/accept loop e o proxy ao vivo
+  do áudio remoto (hoje o handler responde 502 para `/music/...`).
 - Cache `.note-summaries.json`, journal persistente de rename e observer
   incremental de mudanças externas já foram portados.
