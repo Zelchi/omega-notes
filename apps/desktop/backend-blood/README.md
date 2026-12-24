@@ -12,6 +12,30 @@ blood build -o ./omega-notes-backend
 ./omega-notes-backend --documents-dir DIR --cache-dir DIR
 ```
 
+## Rodar o app desktop com este backend (Linux/Electron dev)
+
+```sh
+# na raiz do repositório
+export PATH="$HOME/.blood/bin:$PATH"
+OMEGA_DEV_DOCUMENTS=/tmp/omega-notes-test \
+OMEGA_DEV_PROFILE=/tmp/omega-notes-profile \
+yarn dev:desktop:blood
+```
+
+`yarn dev:desktop:blood` compila este pacote e passa o binário ao Electron via
+`OMEGA_BACKEND`. Alternativamente, compile e rode `yarn dev:desktop:electron`
+com `OMEGA_BACKEND=/caminho/absoluto/omega-notes-backend`. Use
+`OMEGA_DEV_DOCUMENTS`/`OMEGA_DEV_PROFILE` para dados isolados: o backend Blood usa
+`Ômega Notes`, enquanto o Rust de debug usa `Ômega Notes Dev`.
+
+Smoke completo do Electron usando o backend Blood (sem display gráfico):
+
+```sh
+OMEGA_BACKEND="$PWD/apps/desktop/backend-blood/omega-notes-backend" \
+xvfb-run -a node_modules/electron/dist/electron --no-sandbox \
+  apps/desktop/bridge/electron/smoke.mjs
+```
+
 ## Módulos portados
 
 - `src/notes/` — modelos `.omega`, validação, documento texto/canvas, IO atômico,

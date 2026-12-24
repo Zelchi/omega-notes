@@ -14,6 +14,7 @@
         "dev:desktop": "node scripts/desktop.mjs dev",
         "build:desktop": "node scripts/desktop.mjs build",
         "dev:desktop:electron": "node scripts/desktop.mjs electron dev",
+        "dev:desktop:blood": "node scripts/desktop-blood.mjs",
         "build:desktop:electron": "node scripts/desktop.mjs electron build",
         "dev:desktop:tauri": "node scripts/desktop.mjs tauri dev",
         "build:desktop:tauri": "node scripts/desktop.mjs tauri build",

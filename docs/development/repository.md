@@ -32,6 +32,48 @@ yarn dev:desktop
 | `yarn build:desktop:electron --dir` | Empacota Electron sem instalador |
 | `yarn build:desktop:tauri --no-bundle` | Compila o host Tauri sem instalador |
 
+### Testar o app com o backend Blood
+
+No Linux/Electron em desenvolvimento, o backend pode ser trocado pelo binário Blood.
+O script compila `apps/desktop/backend-blood` e injeta `OMEGA_BACKEND` no Electron:
+
+```sh
+export PATH="$HOME/.blood/bin:$PATH"
+yarn dev:desktop:blood
+```
+
+Para testar sem tocar nos dados reais, use diretórios isolados:
+
+```sh
+OMEGA_DEV_DOCUMENTS=/tmp/omega-notes-test \
+OMEGA_DEV_PROFILE=/tmp/omega-notes-profile \
+yarn dev:desktop:blood
+```
+
+O backend Blood grava em `Ômega Notes` (o Rust de debug usa `Ômega Notes Dev`), por
+isso o diretório temporário evita misturar os dados. Também é possível rodar o
+Electron manualmente após compilar:
+
+```sh
+cd apps/desktop/backend-blood && blood build -o ./omega-notes-backend && cd ../../..
+OMEGA_BACKEND="$PWD/apps/desktop/backend-blood/omega-notes-backend" \
+OMEGA_DEV_DOCUMENTS=/tmp/omega-notes-test \
+OMEGA_DEV_PROFILE=/tmp/omega-notes-profile \
+yarn dev:desktop:electron
+```
+
+Os testes automatizados do pacote Blood ficam em `apps/desktop/backend-blood`:
+
+```sh
+cd apps/desktop/backend-blood
+blood check && blood test && blood build -o ./omega-notes-backend
+python3 scripts/ai_codex_smoke.py
+python3 scripts/mcp_smoke.py
+python3 scripts/cli_smoke.py
+python3 scripts/opencode_smoke.py
+python3 scripts/parity.py
+```
+
 As saídas Electron ficam em `apps/desktop/release` e incluem .deb/.rpm. O Tauri gera NSIS .exe e artefatos de atualização em `apps/desktop/bridge/tauri/target/release/bundle/nsis`. A versão precisa coincidir em `apps/desktop/package.json`, nos dois `Cargo.toml` e em `bridge/tauri/tauri.conf.json`; cada crate Rust mantém seu lock Cargo e o lock Yarn é único na raiz.
 
 O site Astro mantém seus comandos `yarn dev:web`, `check:web`, `build:web` e `preview:web`. Sua publicação pelo workflow Pages é independente do desktop.

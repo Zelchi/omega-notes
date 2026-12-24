@@ -184,7 +184,9 @@ else {
         else void quit();
     });
     desktopReady = app.whenReady().then(async () => {
-    const executable = app.isPackaged ? join(process.resourcesPath, 'bin', `omega-notes-backend${process.platform === 'win32' ? '.exe' : ''}`) : join(desktop, 'backend/target/debug', `omega-notes-backend${process.platform === 'win32' ? '.exe' : ''}`);
+    const executable = development && process.env.OMEGA_BACKEND
+        ? resolve(process.env.OMEGA_BACKEND)
+        : app.isPackaged ? join(process.resourcesPath, 'bin', `omega-notes-backend${process.platform === 'win32' ? '.exe' : ''}`) : join(desktop, 'backend/target/debug', `omega-notes-backend${process.platform === 'win32' ? '.exe' : ''}`);
     backend = new Backend(executable, ['--documents-dir', development && process.env.OMEGA_DEV_DOCUMENTS || app.getPath('documents'), '--cache-dir', join(app.getPath('userData'), 'cache')], message => {
         if (message.event) emit(message.event, message.payload);
         else if (window && !window.isDestroyed()) window.webContents.send('omega:channel', message.channel, message.payload);
