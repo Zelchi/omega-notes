@@ -80,6 +80,7 @@ export const styles = {
 		flexDirection: "column",
 		flex: 1,
 		width: "100%",
+		height: "100%",
 		minWidth: 0,
 		minHeight: 0,
 		overflow: "hidden",
@@ -287,6 +288,8 @@ export const styles = {
 	stageWrap: style({
 		position: "relative",
 		flex: 1,
+		width: "100%",
+		height: "100%",
 		minWidth: 0,
 		minHeight: 0,
 		overflow: "hidden",
