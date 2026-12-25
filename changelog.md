@@ -1,5 +1,14 @@
 # Histórico de atualizações
 
+## v0.9.0
+
+### Arquitetura e Desempenho
+
+- Backend desktop reescrito 100% em Blood puro, mantendo total compatibilidade com os vaults, notas `.omega`, anexos, PDFs, Kanban, Pomodoro, Rádio lo-fi, IA e estudos existentes.
+- No Windows, o aplicativo passa a usar Electrobun com Microsoft Edge WebView2 nativo e instalador NSIS próprio, mantendo atualização direta sobre instalações anteriores (`≤ v0.8.15`) e migração automática das preferências salvas.
+- No Linux, o aplicativo continua em Electron (`.deb` e `.rpm`) com camada nativa migrada para TypeScript e integrada ao mesmo backend Blood.
+- Atualizador unificado com verificação criptográfica Minisign (BLAKE2b + Ed25519) em streaming no próprio backend.
+
 ## v0.8.15
 
 ### Notas Canvas

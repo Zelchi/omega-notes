@@ -4,7 +4,7 @@ export default {
 	app: {
 		name: "Ômega Notes",
 		identifier: "com.omegastudy.app",
-		version: "0.8.15",
+		version: "0.9.0",
 		description: "Um espaço local para guardar e organizar seus estudos",
 	},
 	build: {

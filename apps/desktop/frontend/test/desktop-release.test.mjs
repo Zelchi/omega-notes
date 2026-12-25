@@ -147,10 +147,10 @@ test('release CI prepares stable website aliases using Electron (Linux), Electro
 		assert.ok(workflow.includes(`cp release-assets/${source} release-assets/${alias}`), `Release workflow alias missing ${alias}`);
 	}
 	for (const asset of [
-		'Omega.Notes_0.8.15_x64-setup.exe',
-		'omega-notes-0.8.15-amd64.deb',
-		'omega-notes-0.8.15-x86_64.rpm',
+		'Omega.Notes_0.9.0_x64-setup.exe',
+		'omega-notes-0.9.0-amd64.deb',
+		'omega-notes-0.9.0-x86_64.rpm',
 	]) {
-		assert.ok(homepage.includes(`/releases/download/v0.8.15/${asset}`), `Homepage download link missing ${asset}`);
+		assert.ok(homepage.includes(`/releases/download/v0.9.0/${asset}`), `Homepage download link missing ${asset}`);
 	}
 });
