@@ -21,20 +21,23 @@ export const useUpdatesController = (beforeInstall: () => Promise<boolean>, canI
 		const candidate = update;
 		try {
 			setStatus("downloading");
-			setProgress(undefined);
+			setProgress(0);
 			let downloaded = 0;
 			let total: number | undefined;
 			const repository = await import("../api/updates.repository");
 			if (!active) return;
 			if (downloadedUpdate !== candidate) await repository.downloadUpdate(candidate, (event) => {
 				if (!active) return;
-				if (event.event === "Started") total = event.data.contentLength;
-				else if (event.event === "Progress") downloaded += event.data.chunkLength;
-				if (total) setProgress(Math.min(100, Math.floor(downloaded / total * 100)));
+				if (event.event === "Started") { total = event.data.contentLength; setProgress(0); }
+				else if (event.event === "Progress") {
+					downloaded += event.data.chunkLength;
+					if (total) setProgress(Math.min(100, Math.floor(downloaded / total * 100)));
+				} else if (event.event === "Finished") setProgress(100);
 			});
 			if (!active) return;
 			downloadedUpdate = candidate;
-			if (!canInstall()) { setStatus("available"); return; }
+			setProgress(100);
+			if (!canInstall()) { setStatus("available"); setProgress(undefined); return; }
 			setStatus("installing");
 			if (!(await beforeInstall())) throw new Error("UPDATE_SAVE_FAILED");
 			if (!active) return;
