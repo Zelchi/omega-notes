@@ -123,7 +123,7 @@ test('packaging preserves upgrade compatibility for Electron Linux and Electrobu
 	}
 });
 
-test('release CI prepares stable website aliases using Electron (Linux), Electrobun (Windows) and Blood backend', async () => {
+test('release CI publishes installers and native-latest.json using Electron (Linux), Electrobun (Windows) and Blood backend', async () => {
 	const workflow = await readFile(new URL('../../../../.github/workflows/release.yml', import.meta.url), 'utf8');
 	const quality = await readFile(new URL('../../../../.github/workflows/quality.yml', import.meta.url), 'utf8');
 	const homepage = await readFile(new URL('../../../web/src/pages/index.astro', import.meta.url), 'utf8');
@@ -133,19 +133,15 @@ test('release CI prepares stable website aliases using Electron (Linux), Electro
 	assert.match(workflow, /OMEGA_VERIFY_BACKEND:.*backend\/omega-notes-backend/);
 	assert.match(workflow, /Omega\.Notes_\*_x64-setup\.exe/);
 	assert.doesNotMatch(workflow, /\.nsis\.zip/);
+	assert.doesNotMatch(workflow, /omega-notes-(?:windows|ubuntu|fedora)-x64/);
+	assert.doesNotMatch(workflow, /release-assets\/\*\.sig/);
+	assert.match(workflow, /gh release upload "\$RELEASE_TAG" --repo "\$GITHUB_REPOSITORY" --clobber release-assets\/\*\.deb release-assets\/\*\.rpm release-assets\/\*\.exe release-assets\/native-latest\.json/);
 	assert.match(quality, /desktop-linux:/);
 	assert.match(quality, /desktop-windows:/);
 	assert.match(quality, /scripts\/desktop\.mjs electron build/);
 	assert.match(quality, /scripts\/desktop\.mjs electrobun build/);
 	assert.match(quality, /scripts\/package\.mjs windows/);
 	assert.doesNotMatch(quality, /bridge\/tauri|backend\/Cargo\.toml/);
-	for (const [source, alias] of [
-		['*.exe', 'omega-notes-windows-x64.exe'],
-		['*.deb', 'omega-notes-ubuntu-x64.deb'],
-		['*.rpm', 'omega-notes-fedora-x64.rpm'],
-	]) {
-		assert.ok(workflow.includes(`cp release-assets/${source} release-assets/${alias}`), `Release workflow alias missing ${alias}`);
-	}
 	for (const asset of [
 		'Omega.Notes_0.9.0_x64-setup.exe',
 		'omega-notes-0.9.0-amd64.deb',

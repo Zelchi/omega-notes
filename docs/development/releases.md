@@ -21,8 +21,8 @@ Atualize a versão em `apps/desktop/package.json`; `make release-prepare` (ou `b
 
 1. Compila e empacota Electron + Blood no Linux (`electron-builder` → `.deb`/`.rpm`) e Electrobun + Blood no Windows (`makensis` → `Omega.Notes_<ver>_x64-setup.exe`).
 2. Assina `.deb`, `.rpm` e `.exe` com `cargo packager signer sign` (usando `UPDATER_PRIVATE_KEY` / `UPDATER_PRIVATE_PASSWORD`) e verifica as 3 assinaturas com o binário Blood (`--verify-update`).
-3. Gera `native-latest.json` com `packages.linux-x86_64` e `platforms.windows-x86_64`, além dos aliases estáveis (`omega-notes-windows-x64.exe`, `omega-notes-ubuntu-x64.deb`, `omega-notes-fedora-x64.rpm`).
-4. Cria uma release em rascunho, envia os instaladores, assinaturas e manifesto, e publica ao final.
+3. Gera `native-latest.json` com `packages.linux-x86_64` e `platforms.windows-x86_64` (já contendo as assinaturas Minisign).
+4. Cria uma release em rascunho, envia os 3 instaladores (`.deb`, `.rpm`, `.exe`) e `native-latest.json`, e publica ao final.
 
 No GitHub Actions, configure os secrets `UPDATER_PRIVATE_KEY` e `UPDATER_PRIVATE_PASSWORD`, correspondentes à chave pública em `apps/desktop/app/key.txt`. Nenhuma chave privada entra nos pacotes.
 
