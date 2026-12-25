@@ -31,7 +31,7 @@ if (mode === 'linux') {
 const findBuildApp = async () => {
     const buildRoot = join(app, 'build');
     if (!existsSync(buildRoot)) throw new Error('Build Electrobun ausente; execute bun scripts/desktop.mjs electrobun build antes.');
-    const prefixes = ['stable-windows-', 'canary-windows-', 'dev-windows-'];
+    const prefixes = ['stable', 'canary', 'dev'].flatMap(channel => [`${channel}-win-`, `${channel}-windows-`]);
     const entries = (await readdir(buildRoot, { withFileTypes: true })).filter(entry => entry.isDirectory() && prefixes.some(prefix => entry.name.startsWith(prefix)));
     for (const entry of entries) {
         const channelRoot = join(buildRoot, entry.name);
