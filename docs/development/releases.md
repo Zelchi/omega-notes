@@ -1,6 +1,6 @@
 # Publicação e atualização desktop
 
-O desktop compartilha SolidJS, o app Electrobun (`apps/desktop/app/electrobun`) e o backend em Blood (`apps/desktop/backend`). Linux x64 usa CEF embutido e publica `.deb`/`.rpm` via `nFPM`; Windows x64 usa Edge WebView2 nativo e publica o instalador NSIS `.exe` via `makensis`. macOS e AppImage não fazem parte do produto.
+O desktop compartilha SolidJS, o app Electrobun (`apps/desktop/app/electrobun`) e o backend em Blood (`apps/desktop/backend`). Linux x64 usa WebKitGTK nativo e publica `.deb`/`.rpm` via `nFPM`; Windows x64 usa Edge WebView2 nativo e publica o instalador NSIS `.exe` via `makensis`. macOS e AppImage não fazem parte do produto.
 
 ## Desenvolvimento e builds
 

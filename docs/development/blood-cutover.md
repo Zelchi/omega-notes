@@ -11,6 +11,6 @@ O backend do desktop foi consolidado em **Blood** no pacote `apps/desktop/backen
 
 ## Histórico
 
-- O cutover começou no Linux/Electron com o binário Blood como backend padrão e seguiu para o app Electrobun unificado (CEF no Linux, Edge WebView2 nativo no Windows).
+- O cutover começou no Linux/Electron com o binário Blood como backend padrão e seguiu para o app Electrobun unificado (WebKitGTK nativo no Linux, Edge WebView2 nativo no Windows).
 - A compatibilidade de atualização in-place para instalações `≤ v0.8.15` foi preservada nos instaladores e no updater (`storage-migration.ts`, `native-latest.json`, chaves Minisign e `/P /S /R /UPDATE /D=` no NSIS).
 - O gate de auditoria cripto/TLS e a remoção dos hosts legados foram concluídos com a consolidação do Electrobun; detalhes de arquitetura e empacotamento estão em [app Electrobun](electrobun.md).

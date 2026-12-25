@@ -6,7 +6,7 @@ apps/desktop/
   frontend/                  SolidJS, componentes, recursos, assets e traduções
   backend/                   Backend em Blood (protocolo, armazenamento, mídia, IA e updater)
   app/
-    electrobun/              Aplicativo Electrobun em Bun/TypeScript (CEF Linux + WebView2 Windows)
+    electrobun/              Aplicativo Electrobun em Bun/TypeScript (WebKitGTK Linux + WebView2 Windows)
     icons/                   Ícones compartilhados (app, tray e hicolor)
     backend-commands.json    Allowlist compartilhada dos comandos de backend
     key.txt                  Chave pública Minisign do updater
@@ -17,7 +17,7 @@ scripts/                     Desenvolvimento, build, empacotamento e releases
 docs/                        Documentação do produto e desenvolvimento
 ```
 
-O projeto usa **Bun 1.4.5** como runtime, gerenciador de pacotes e executor de testes, mais o **Blood 0.0.22** para o backend. O frontend fica em SolidJS; o host desktop é **Electrobun** (CEF no Linux e Edge WebView2 nativo no Windows) com **empacotamento próprio**, e o backend é **Blood** (`apps/desktop/backend`).
+O projeto usa **Bun 1.4.5** como runtime, gerenciador de pacotes e executor de testes, mais o **Blood 0.0.22** para o backend. O frontend fica em SolidJS; o host desktop é **Electrobun** (WebKitGTK nativo no Linux e Edge WebView2 nativo no Windows) com **empacotamento próprio**, e o backend é **Blood** (`apps/desktop/backend`).
 
 Não há `package.json` nem lockfile na raiz. Cada pacote mantém o próprio `bun.lock`: `apps/desktop/bun.lock`, `apps/web/bun.lock` e `apps/desktop/app/electrobun/bun.lock`. Use os alvos do `makefile` na raiz:
 

@@ -25,7 +25,7 @@ e mantenha seus arquivos no seu computador.
 
 - **Frontend desktop:** SolidJS, TypeScript, Vite e Vanilla Extract.
 - **Canvas e mídia:** Konva, Rough.js, perfect-freehand, PrismJS, PDF.js e asciify-engine.
-- **Desktop e empacotamento:** **Electrobun** (Electron + Bun; CEF no Linux, Edge WebView2 nativo no Windows) com **empacotamento próprio** (`nFPM` `.deb`/`.rpm` + `NSIS` `.exe`).
+- **Desktop e empacotamento:** **Electrobun** (Electron + Bun; WebKitGTK nativo no Linux, Edge WebView2 nativo no Windows) com **empacotamento próprio** (`nFPM` `.deb`/`.rpm` + `NSIS` `.exe`).
 - **Backend:** **Blood** (`apps/desktop/backend`), comunicando-se via `stdin`/`stdout` JSON-lines.
 - **Site:** Astro.
 - **Testes e ferramentas:** Bun 1.4.5 (dependências, scripts e `bun test`), Blood CLI e GitHub Actions.

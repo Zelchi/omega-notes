@@ -22,15 +22,9 @@ export default {
 			bundleCEF: false,
 		},
 		linux: {
-			bundleCEF: true,
-			defaultRenderer: "cef",
+			bundleCEF: false,
+			defaultRenderer: "native",
 			icon: ".electrobun-assets/icons/icon.png",
-			chromiumFlags: {
-				"disable-gpu": false,
-				"ignore-gpu-blocklist": true,
-				"enable-gpu-rasterization": true,
-				"enable-zero-copy": true,
-			},
 		},
 		win: {
 			bundleCEF: false,
