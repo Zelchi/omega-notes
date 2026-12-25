@@ -6,6 +6,12 @@
 !define INSTALL_REGISTRY_KEY "Software\Ômega Notes"
 !define UNINSTALL_REGISTRY_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Ômega Notes"
 
+!macro customUnInstall
+  DeleteRegKey HKCU "Software\com.omegastudy.app\Ômega Notes"
+  DeleteRegKey HKCU "Software\omegastudy\Ômega Notes"
+!macroend
+
+!ifndef BUILD_UNINSTALLER
 Var /GLOBAL OmegaLegacyTransition
 
 !macro customInit
@@ -14,11 +20,6 @@ Var /GLOBAL OmegaLegacyTransition
 
 !macro customInstall
   Call OmegaCleanupLegacyFiles
-!macroend
-
-!macro customUnInstall
-  DeleteRegKey HKCU "Software\com.omegastudy.app\Ômega Notes"
-  DeleteRegKey HKCU "Software\omegastudy\Ômega Notes"
 !macroend
 
 ; Normaliza um caminho removendo espaços nas pontas, aspas e barras invertidas finais.
@@ -344,3 +345,4 @@ Function OmegaCleanupLegacyFiles
   Delete "$INSTDIR\WebView2Loader.dll"
   Delete "$INSTDIR\Resources\app.ico"
 FunctionEnd
+!endif
