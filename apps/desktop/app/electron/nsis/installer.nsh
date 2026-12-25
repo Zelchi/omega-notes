@@ -6,6 +6,10 @@
 !define INSTALL_REGISTRY_KEY "Software\Ômega Notes"
 !define UNINSTALL_REGISTRY_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Ômega Notes"
 
+!ifndef APP_FILENAME
+  !define APP_FILENAME "omega-notes"
+!endif
+
 !macro customUnInstall
   DeleteRegKey HKCU "Software\com.omegastudy.app\Ômega Notes"
   DeleteRegKey HKCU "Software\omegastudy\Ômega Notes"
@@ -194,30 +198,6 @@ omega_valid_done:
   Exch $R0
 FunctionEnd
 
-; Retorna "1" se /D= foi informado explicitamente na linha de comando.
-Function OmegaHasExplicitDirArg
-  Push $R0
-  Push $R1
-  Push $R2
-  Push $R3
-  StrCpy $R0 "0"
-  StrLen $R1 $CMDLINE
-  StrCpy $R2 0
-  ${DoWhile} $R2 < $R1
-    StrCpy $R3 $CMDLINE 4 $R2
-    StrCmp $R3 " /D=" omega_found_dir_arg
-    IntOp $R2 $R2 + 1
-  ${Loop}
-  Goto omega_has_dir_done
-omega_found_dir_arg:
-  StrCpy $R0 "1"
-omega_has_dir_done:
-  Pop $R3
-  Pop $R2
-  Pop $R1
-  Exch $R0
-FunctionEnd
-
 !macro OmegaAcceptNormalizedDir
   Push $R0
   Call OmegaNormalizePath
@@ -262,11 +242,10 @@ Function OmegaResolveLegacyInstall
 
   StrCpy $OmegaLegacyTransition "1"
 
-  Call OmegaHasExplicitDirArg
-  Pop $R0
-  ${If} $R0 == "1"
-    Goto omega_resolve_normalize
-  ${EndIf}
+  ; Se o initMultiUser já resolveu um destino diferente do padrão (por /D= ou
+  ; InstallLocation de uma instalação anterior), preserva esse diretório.
+  StrCpy $R2 "$LOCALAPPDATA\Programs\${APP_FILENAME}"
+  StrCmp $INSTDIR $R2 0 omega_keep_current_dir
 
   StrCpy $R3 ""
 
@@ -313,7 +292,9 @@ Function OmegaResolveLegacyInstall
   ${Else}
     StrCpy $INSTDIR "$LOCALAPPDATA\Ômega Notes"
   ${EndIf}
+  Goto omega_resolve_normalize
 
+omega_keep_current_dir:
 omega_resolve_normalize:
   Push $INSTDIR
   Call OmegaNormalizePath
