@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { pushStaticNodes, separateStaticNodes } from '../src/pages/canvas/lib/static-layout.ts';
 
 test('locked notes stay fixed and overlapping unlocked notes move around them', () => {

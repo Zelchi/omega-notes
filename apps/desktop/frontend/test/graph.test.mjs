@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import assert from 'node:assert/strict';
 import { graphEdgeKey, graphEdgePath, graphEdges, graphEdgesCrossedByStroke, graphEdgePointAt, nearestGraphEdgePoint, nodeSize, routeGraphEdges, slideZipTie, zipTiesAfterNodeMove, zipTieClearOfNotes, zipTiePlacement } from '../src/pages/canvas/lib/graph.ts';
 import { readGraphState } from '../src/pages/canvas/api/graph.repository.ts';

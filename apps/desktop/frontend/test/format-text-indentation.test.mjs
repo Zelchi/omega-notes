@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { indentSelection } from '../src/features/format-text/model/indentation.ts';
 
 test('a collapsed caret inserts four spaces and moves with the indent', () => {

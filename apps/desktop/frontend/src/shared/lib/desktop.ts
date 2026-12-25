@@ -1,7 +1,6 @@
 import type { DesktopApi } from './desktop-contract';
 
 export const isDesktopRuntime = (): boolean => typeof window !== 'undefined' && !!window.omegaDesktop;
-export const isTauriRuntime = (): boolean => import.meta.env?.VITE_DESKTOP_RUNTIME === 'tauri';
 export const isElectrobunRuntime = (): boolean => import.meta.env?.VITE_DESKTOP_RUNTIME === 'electrobun';
 let electrobunImageBaseUrl = '';
 let electrobunStageDropUrl = '';

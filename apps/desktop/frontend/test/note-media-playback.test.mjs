@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { isNoteMediaPlaying, setNoteMediaPlaying } from '../src/shared/lib/note-media-playback.ts';
 
 test('note media keeps lo-fi ducked until every playing media is stopped', () => {

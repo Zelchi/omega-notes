@@ -17,10 +17,10 @@ Falhas ao buscar diretório ou metadados não impedem o uso das fontes disponív
 ## Código
 
 - [Lista e validação das fontes](../../apps/desktop/frontend/src/features/lofi-player/model/sources.ts)
-- [Repositório e comando da bridge](../../apps/desktop/frontend/src/features/lofi-player/api/music.repository.ts)
+- [Repositório e comando do app](../../apps/desktop/frontend/src/features/lofi-player/api/music.repository.ts)
 - [Player global e ciclo de reprodução](../../apps/desktop/frontend/src/features/lofi-player/model/player.tsx)
 - [Controles no Pomodoro](../../apps/desktop/frontend/src/features/lofi-player/ui/lofi-player-panel/index.tsx)
-- [Validação de destino e proxy local](../../apps/desktop/backend/src/web/client.rs), [registro da URL](../../apps/desktop/backend/src/media/commands.rs), [servidor de mídia](../../apps/desktop/backend/src/media/stream.rs)
+- [Validação de destino e proxy local](../../apps/desktop/backend/src/web.blood), [registro da URL](../../apps/desktop/backend/src/media/commands.blood), [servidor de mídia](../../apps/desktop/backend/src/media/stream.blood)
 - [Coordenação com players das notas](../../apps/desktop/frontend/src/shared/lib/note-media-playback.ts)
 - [Testes das fontes e fallback](../../apps/desktop/frontend/test/lofi-player.test.mjs)
 - [Teste de coordenação de áudio](../../apps/desktop/frontend/test/note-media-playback.test.mjs)

@@ -122,9 +122,9 @@ balão, e permitem interpretar mensagens anteriores sem confundir com a nota atu
   respectivo provedor e vault. Renomear o vault preserva essa associação.
 - Trocar de vault solicita a interrupção da resposta anterior. Eventos atrasados
   continuam associados ao vault, à conexão e à solicitação de origem.
-- As ferramentas recebem a pasta autorizada pelo Rust. A IA não pode fornecer
+- As ferramentas recebem a pasta autorizada pelo backend Blood. A IA não pode fornecer
   outro vault nem um caminho de arquivo.
-- Antes de cada leitura, o Rust verifica se o vault continua registrado e ativo.
+- Antes de cada leitura, o backend Blood verifica se o vault continua registrado e ativo.
 - O host oferece quatorze ferramentas de consulta e uma ferramenta restrita de vinculação, com
   paginação e limites de leitura.
   `get_kanban_board` consulta as colunas, os limites WIP e os cartões visíveis do Kanban,
@@ -174,7 +174,7 @@ caracteres Unicode no texto completo retornado por `read_note`; páginas lidas c
 `offset` precisam somar esse deslocamento. A IA deve ler as notas candidatas
 para avaliar o contexto e a ambiguidade antes de escolher os destinos.
 
-O Rust valida os destinos no mesmo vault, a revisão, os trechos exatos e a ausência
+O backend Blood valida os destinos no mesmo vault, a revisão, os trechos exatos e a ausência
 de sobreposição. Autorreferências à própria nota de origem são permitidas.
 Na inserção, código, links existentes, URLs e partes de palavras são recusados.
 Se o trecho for exatamente igual ao título atual do destino, incluindo maiúsculas
@@ -207,13 +207,13 @@ Desativar Recursos de IA remove esse estado de desfazer, mas mantém os links j�
 
 ## Ferramentas de consulta
 
-O catálogo e as descrições ficam em `apps/desktop/backend/src/ai/tools/catalog.rs`.
+O catálogo e as descrições ficam em `apps/desktop/backend/src/ai/tools.blood`.
 Codex recebe esse catálogo como ferramentas dinâmicas; Claude, OpenCode e Antigravity o consultam
 pelo MCP. As permissões desses dois provedores são geradas a partir do catálogo.
 Todas as consultas são de leitura e usam somente o vault autorizado.
 Resultados que identificam notas também incluem `reference`, com o link `[[ID]]`
 pronto para copiar na resposta; fontes de links sem destino usam `sourceReference`.
-As instruções compartilhadas em `ai/instructions.rs` orientam os três provedores
+As instruções compartilhadas em `ai/tools.blood` orientam os três provedores
 a usar esses links também em listas, resumos e confirmações, em vez de apenas nomes em negrito.
 
 | Ferramenta | Consulta e limites |
@@ -250,11 +250,11 @@ Rótulos de títulos de seção e destinos sem referência são limitados a 600 
 com `titleTruncated` ou `targetTruncated` indicando cortes. A leitura da seção ou
 da nota de origem permite consultar o conteúdo completo.
 
-Os testes geram vaults temporários e ficam em `apps/desktop/backend/test/ai_tools.rs`
-e `apps/desktop/backend/test/ai_provider_tools.rs`:
+Os testes geram vaults temporários e ficam no pacote `apps/desktop/backend`:
 
 ```sh
-CCACHE_DIR=/tmp/omega-notes-ccache cargo test --locked --manifest-path apps/desktop/backend/Cargo.toml --lib
+cd apps/desktop/backend
+blood test
 ```
 
 ## Dados e conta
@@ -283,19 +283,12 @@ exigirá um fluxo próprio de revisão e confirmação das alterações.
 - `apps/desktop/frontend/src/features/chat-with-ai/api/providers/codex.ts`: adaptador específico do Codex.
 - `apps/desktop/frontend/src/features/chat-with-ai/api/chat.repository.ts`: armazenamento comum dos dados do Chat.
 - `apps/desktop/frontend/src/app`: compõe a feature com o vault ativo e o salvamento pendente.
-- `apps/desktop/backend/src/ai/commands.rs`: comandos IPC; trabalho bloqueante fora da interface.
-- `apps/desktop/backend/src/ai/state.rs`: estado e encerramento da conexão de IA.
-- `apps/desktop/backend/src/ai/providers/codex.rs`: processo `codex app-server`, JSON-RPC, threads e eventos.
-- `apps/desktop/backend/src/ai/providers/cli.rs`: conexões Claude/OpenCode/Antigravity, sessões, respostas e cancelamento.
-- `apps/desktop/backend/src/ai/providers/antigravity.rs`: autenticação existente, modelos, configuração isolada, MCP e erros do Antigravity CLI.
-- `apps/desktop/backend/src/ai/providers/claude.rs`: validação de versão, autenticação, comando restrito e identificação dos erros do Claude.
-- `apps/desktop/backend/src/ai/providers/process.rs`: descoberta dos CLIs e controle dos processos.
-- `apps/desktop/backend/src/ai/providers/protocol.rs`: normalização dos eventos dos provedores.
-- `apps/desktop/backend/src/ai/mcp.rs`: consultas de notas por MCP, restritas ao vault autorizado.
-- `apps/desktop/backend/src/ai/repository.rs`: leitura e gravação atômica dos dados de IA por vault.
-- `apps/desktop/backend/src/ai/tools.rs`: resolução do vault, validação e despacho das consultas.
-- `apps/desktop/backend/src/ai/tools/`: catálogo, leitura, seções, consultas ao grafo e validação de vínculos.
-- `apps/desktop/backend/src/ai/link_requests.rs`: aplicação pelo frontend e ponte temporária para processos MCP.
+- `apps/desktop/backend/src/ai_session.blood`: comandos AI, estado, provedores Codex/Claude/OpenCode/Antigravity e eventos.
+- `apps/desktop/backend/src/cli_session.blood` e `opencode_session.blood`: sessões CLI persistentes e streaming.
+- `apps/desktop/backend/src/mcp.blood`: servidor MCP e consulta de notas por ferramentas.
+- `apps/desktop/backend/src/ai/chat.blood`: leitura e gravação atômica dos dados de IA por vault.
+- `apps/desktop/backend/src/ai/tools.blood`: catálogo, validação e despacho das consultas.
+- `apps/desktop/backend/src/ai/study_context.blood` e `studies.blood`: contexto de estudo, geração e progresso.
 
 Na integração Codex, não é aberto um servidor HTTP. As ferramentas são registradas diretamente no
 App Server por `dynamicTools`, uma API experimental. A implementação segue o
@@ -371,7 +364,7 @@ exclusivo passado ao CLI pelo argumento nativo de diretório de estado.
 Somente o MCP omega é configurado ali. Um agente omega contém as instruções da
 finalidade do pedido e não recebe ferramentas nativas; permissões bloqueiam
 arquivos, comandos e navegação. Um hook PreToolUse valida o nome de cada ferramenta
-e permite apenas o catálogo MCP dessa finalidade. O servidor Rust também valida
+e permite apenas o catálogo MCP dessa finalidade. O servidor MCP em Blood também valida
 vault, solicitação e autorização em cada chamada. Configurações, MCPs, hooks e
 históricos pessoais não são importados. A autenticação usa o keyring do sistema;
 um cache legado específico do CLI, quando presente, é copiado apenas para o

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import {
 	tableBlockRange, tableDeleteRange, tableExitTarget,
 } from '../src/pages/notes/ui/note-text-node/table-editing.ts';

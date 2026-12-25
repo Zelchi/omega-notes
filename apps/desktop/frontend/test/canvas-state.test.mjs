@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import assert from 'node:assert/strict';
 import { readGraphState, saveGraphState } from '../src/pages/canvas/api/graph.repository.ts';
 import { ForceLayout } from '../src/pages/canvas/lib/force-layout.ts';

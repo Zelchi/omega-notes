@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { readMuteLofiDuringBreaks, saveMuteLofiDuringBreaks } from '../src/features/pomodoro/api/tasks.repository.ts';
 import { createPomodoroPlayHandler, shouldMuteLofi } from '../src/features/pomodoro/model/controller.ts';
 

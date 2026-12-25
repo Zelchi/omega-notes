@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { retainExitingMessage } from '../src/shared/ui/delete-confirmation-dialog/message.ts';
 
 test('delete confirmation uses the current message while open and retains it during exit', () => {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { createPdfReaderPanController, createPdfReaderPanHandlers } from '../src/features/manage-pdfs/model/page-pan.ts';
 
 const viewport = () => ({ scrollLeft: 100, scrollTop: 200 });

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { prepareTextFormatting } from '../src/pages/notes/ui/note-text-node/text-formatting.ts';
 
 test('text formatting returns the transformed document and selection range', () => {

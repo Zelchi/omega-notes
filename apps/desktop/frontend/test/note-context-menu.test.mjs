@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { clampContextMenu, CONTEXT_MENU_MARGIN } from '../src/pages/notes/ui/note-text-node/context-menu.ts';
 
 test('context menu position is clamped to the viewport with a margin', () => {

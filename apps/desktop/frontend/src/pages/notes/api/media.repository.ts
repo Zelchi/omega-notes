@@ -1,6 +1,4 @@
-import { invoke, isTauriRuntime } from "@/shared/lib/desktop";
-import { pathForFile } from "@/shared/lib/desktop";
-import { open } from "@/shared/lib/desktop";
+import { invoke, open, pathForFile } from "@/shared/lib/desktop";
 
 type DroppedMediaFiles = {
 	paths: string[];
@@ -9,11 +7,6 @@ type DroppedMediaFiles = {
 };
 
 export const onMediaFilesDropped = async (handler: (drop: DroppedMediaFiles) => void): Promise<() => void> => {
-	if (isTauriRuntime()) {
-		const drop = (event: Event) => handler((event as CustomEvent<DroppedMediaFiles>).detail);
-		window.addEventListener("omega-files-dropped", drop);
-		return () => window.removeEventListener("omega-files-dropped", drop);
-	}
     const dragover = (event: DragEvent) => { if (event.dataTransfer?.types.includes("Files")) event.preventDefault(); };
     const drop = async (event: DragEvent) => {
         if (!event.dataTransfer?.files.length) return;

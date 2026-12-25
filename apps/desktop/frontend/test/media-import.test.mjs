@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { importMediaPaths, readMediaSource, readVideoThumbnailSource } from '../src/pages/notes/model/media-import.ts';
 import { mockDesktop } from './helpers.mjs';
 

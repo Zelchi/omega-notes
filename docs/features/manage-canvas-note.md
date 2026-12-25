@@ -16,7 +16,7 @@ Em modo leitura o quadro fica somente leitura: permite pan/zoom e reprodução d
 
 Imagem, áudio e vídeo podem ser inseridos pela barra (catálogo de mídias com importação de arquivos), por arrastar e soltar sobre o quadro, e imagens também com `Ctrl+V`. No desktop os arquivos usam os mesmos comandos de importação das notas (`import_note_image`, `import_note_media`, `import_clipboard_image`) e ficam na pasta de mídias do vault; no fallback web usam `dataUrl` dentro do próprio documento. A imagem é desenhada no canvas do Konva; áudio e vídeo reutilizam os players das notas numa camada DOM sincronizada com o pan/zoom, com alça de mover e redimensionar em modo edição. Elementos de mídia usam IDs UUID canônicos para continuarem catalogáveis.
 
-A validação Rust (`notes/document.rs`) e o decodificador TypeScript (`entities/note/model/canvas-document.ts`) aplicam os mesmos limites: até 2.000 elementos, 5.000 pontos/pressões, texto de 4.000 caracteres, dimensões/rotação/opacidade/seed válidos, IDs de mídia canônicos e extensões suportadas. A limpeza e o catálogo de mídias consideram imagens/áudios/vídeos referenciados dentro de documentos Canvas; apagar uma mídia remove os elementos correspondentes do Canvas.
+A validação Blood (`notes/document.blood`) e o decodificador TypeScript (`entities/note/model/canvas-document.ts`) aplicam os mesmos limites: até 2.000 elementos, 5.000 pontos/pressões, texto de 4.000 caracteres, dimensões/rotação/opacidade/seed válidos, IDs de mídia canônicos e extensões suportadas. A limpeza e o catálogo de mídias consideram imagens/áudios/vídeos referenciados dentro de documentos Canvas; apagar uma mídia remove os elementos correspondentes do Canvas.
 
 ## Falhas e riscos
 
@@ -27,5 +27,5 @@ O Canvas não aparece no chat de IA como documento de texto rico: as ferramentas
 ## Testes
 
 - [canvas-note.test.mjs](../../apps/desktop/frontend/test/canvas-note.test.mjs) cobre decodificador, mídias, textos, links, repositório web/desktop, criação e integração do editor.
-- [document.rs](../../apps/desktop/backend/src/notes/document.rs) cobre validação, extração de texto/IDs e remoção de referências de mídia em Canvas.
+- [document_tests.blood](../../apps/desktop/backend/src/notes/document_tests.blood) cobre validação, extração de texto/IDs e remoção de referências de mídia em Canvas.
 - `desktop-command-contract.test.mjs` valida o contrato do comando `create_note` com `kind`; `save-checkpoints` e contratos de notas continuam protegendo o fluxo comum.

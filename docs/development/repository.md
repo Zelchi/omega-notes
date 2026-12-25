@@ -1,84 +1,84 @@
 # Organização do repositório
 
 ```text
+makefile                     Único ponto de entrada para scripts na raiz
 apps/desktop/
   frontend/                  SolidJS, componentes, recursos, assets e traduções
-  backend/                   Serviços Rust, protocolo, armazenamento e atualizador
-  bridge/
-    electron/                Main, preload, transporte, ícones e chave pública
-    tauri/                   Host Windows Tauri e configuração do updater
+  backend/                   Backend em Blood (protocolo, armazenamento, mídia, IA e updater)
+  app/
+    electrobun/              Aplicativo Electrobun em Bun/TypeScript (CEF Linux + WebView2 Windows)
+    icons/                   Ícones compartilhados (app, tray e hicolor)
+    backend-commands.json    Allowlist compartilhada dos comandos de backend
+    key.txt                  Chave pública Minisign do updater
+    updater.json             Endpoint e chave pública para geração de updater_config.blood
+  packaging/                 Empacotamento próprio (nFPM Linux + NSIS Windows)
 apps/web/                    Site Astro independente
-scripts/                     Desenvolvimento, build e preparação de releases
+scripts/                     Desenvolvimento, build, empacotamento e releases
 docs/                        Documentação do produto e desenvolvimento
 ```
 
-Use Node.js 22.12+, Yarn 1, Rust 1.95+ e Tauri CLI 2.12.3. O frontend continua em SolidJS; não existe backend Node para os dados do usuário. Linux usa Electron e um processo backend Rust; Windows usa Tauri e o mesmo crate Rust em processo.
+O projeto usa **Bun 1.4.5** como runtime, gerenciador de pacotes e executor de testes, mais o **Blood 0.0.22** para o backend. O frontend fica em SolidJS; o host desktop é **Electrobun** (CEF no Linux e Edge WebView2 nativo no Windows) com **empacotamento próprio**, e o backend é **Blood** (`apps/desktop/backend`).
+
+Não há `package.json` nem lockfile na raiz. Cada pacote mantém o próprio `bun.lock`: `apps/desktop/bun.lock`, `apps/web/bun.lock` e `apps/desktop/app/electrobun/bun.lock`. Use os alvos do `makefile` na raiz:
 
 ```sh
-yarn install --frozen-lockfile
-yarn dev:desktop
+make install
+make dev
 ```
 
-`yarn dev:desktop` escolhe Electron no Linux e Tauri no Windows. Os comandos `dev:desktop:electron` e `dev:desktop:tauri` selecionam um host explicitamente. A interface tem HMR; alterações Rust exigem reiniciar o host. `yarn dev:frontend` abre somente o frontend no navegador, com os fallbacks existentes.
+`make dev` compila o backend Blood, sobe o Vite com HMR e abre o Electrobun. `make dev-frontend` abre somente o frontend no navegador, com os fallbacks existentes.
 
 | Comando | Função |
 | --- | --- |
-| `yarn typecheck` | Tipos do frontend |
-| `yarn test:desktop` | Testes Solid/TypeScript |
-| `yarn test:backend` | Testes dos serviços Rust |
-| `yarn test:electron` | Build Rust e testes reais de RPC/bridge |
-| `yarn build` | Build do frontend |
-| `yarn build:desktop` | Seleciona o host e empacota para o sistema atual |
-| `yarn build:desktop:electron --dir` | Empacota Electron sem instalador |
-| `yarn build:desktop:tauri --no-bundle` | Compila o host Tauri sem instalador |
+| `make install` | Instala dependências do desktop, do site e do app Electrobun com Bun |
+| `make dev` | Dev completo com Blood + Electrobun + Vite HMR |
+| `make dev-frontend` | Vite do frontend no navegador |
+| `make dev-web` | Site Astro em modo dev |
+| `make typecheck` | Tipos do frontend e do app Electrobun |
+| `make check-web` | Validação do site Astro |
+| `make test` | Testes do frontend desktop com `bun test` |
+| `make test-coverage` | Testes do frontend com cobertura |
+| `make test-backend` | `blood check`, `blood lint`, `blood test`, build e smokes Blood |
+| `make test-app` | Testes do app Electrobun + Blood |
+| `make build` | Build do frontend |
+| `make build-desktop` | Build do bundle Electrobun + Blood |
+| `make build-web` | Build do site Astro |
+| `make package-linux` | Empacota `.deb`/`.rpm` via nFPM |
+| `make package-windows` | Empacota instalador NSIS `.exe` |
+| `make release-prepare` | Sincroniza versão e configuração de updater |
 
 ### Testar o app com o backend Blood
 
-No Linux/Electron em desenvolvimento, o backend Blood é o padrão. `make dev`,
-`make dev:linux` e `make dev:blood` compilam `apps/desktop/backend-blood` e usam o
-binário Blood no Electron:
-
-```sh
-export PATH="$HOME/.blood/bin:$PATH"
-make dev:blood
-```
-
-Para testar sem tocar nos dados reais, use diretórios isolados:
+`make dev` compila `apps/desktop/backend` e usa o binário Blood no Electrobun. Para testar sem tocar nos dados reais, use diretórios isolados:
 
 ```sh
 OMEGA_DEV_DOCUMENTS=/tmp/omega-notes-test \
 OMEGA_DEV_PROFILE=/tmp/omega-notes-profile \
-make dev:blood
+make dev
 ```
 
-O backend Blood grava em `Ômega Notes` (o Rust de debug usa `Ômega Notes Dev`), por
-isso o diretório temporário evita misturar os dados. Também é possível rodar o
-Electron manualmente após compilar:
+Também é possível compilar o backend manualmente e apontar um binário existente:
 
 ```sh
-cd apps/desktop/backend-blood && blood build -o ./omega-notes-backend && cd ../../..
-OMEGA_BACKEND="$PWD/apps/desktop/backend-blood/omega-notes-backend" \
-OMEGA_DEV_DOCUMENTS=/tmp/omega-notes-test \
-OMEGA_DEV_PROFILE=/tmp/omega-notes-profile \
-yarn dev:desktop:electron
+cd apps/desktop/backend && blood build -o ./omega-notes-backend && cd ../../..
+OMEGA_BACKEND="$PWD/apps/desktop/backend/omega-notes-backend" make dev
 ```
 
-Os testes automatizados do pacote Blood ficam em `apps/desktop/backend-blood`:
+Os testes automatizados do pacote Blood ficam em `apps/desktop/backend`:
 
 ```sh
-cd apps/desktop/backend-blood
+cd apps/desktop/backend
 blood check && blood test && blood build -o ./omega-notes-backend
 python3 scripts/ai_codex_smoke.py
 python3 scripts/mcp_smoke.py
 python3 scripts/cli_smoke.py
 python3 scripts/opencode_smoke.py
-python3 scripts/parity.py
 ```
 
-As saídas Electron ficam em `apps/desktop/release` e incluem .deb/.rpm. O Tauri gera NSIS .exe e artefatos de atualização em `apps/desktop/bridge/tauri/target/release/bundle/nsis`. A versão precisa coincidir em `apps/desktop/package.json`, nos dois `Cargo.toml` e em `bridge/tauri/tauri.conf.json`; cada crate Rust mantém seu lock Cargo e o lock Yarn é único na raiz.
+Os instaladores ficam em `apps/desktop/release`: `.deb`/`.rpm` no Linux e `Omega.Notes_<versão>_x64-setup.exe` no Windows. A versão precisa coincidir em `apps/desktop/package.json`, `apps/desktop/app/electrobun/electrobun.config.ts` e `apps/desktop/backend/package.blood`; `make release-prepare` sincroniza os manifestos e gera `backend/src/updater_config.blood`.
 
-O site Astro mantém seus comandos `yarn dev:web`, `check:web`, `build:web` e `preview:web`. Sua publicação pelo workflow Pages é independente do desktop.
+O site Astro mantém seus comandos em `apps/web/package.json` e pode ser executado pelos alvos `make dev-web`, `make check-web`, `make build-web` e `make preview-web`. Sua publicação pelo workflow Pages é independente do desktop.
 
-O fallback executado por `yarn dev:frontend` usa implementações de navegador para dados que, no desktop, ficam no backend. Seus formatos antigos conhecidos, limites e restrições de armazenamento estão catalogados em [compatibilidade de dados](data-compatibility.md).
+O fallback executado por `make dev-frontend` usa implementações de navegador para dados que, no desktop, ficam no backend. Seus formatos antigos conhecidos, limites e restrições de armazenamento estão catalogados em [compatibilidade de dados](data-compatibility.md).
 
-A nova bridge unificada em Electrobun, o empacotamento declarativo (nFPM/NSIS) e o roteiro de migração estão em [bridge Electrobun](electrobun.md); o gate PoC em [PoC Electrobun](electrobun-poc.md). O cutover do backend Blood no Windows/Tauri (sidecar opt-in via `OMEGA_BACKEND=blood`, scripts `*:tauri:blood`) e o gate formal de auditoria cripto/TLS estão em [cutover do backend Blood](blood-cutover.md). O mapa das fronteiras internas da aplicação, do editor, do leitor de PDF e dos serviços Rust está em [arquitetura desktop](../architecture/desktop-runtime.md). Veja também o processo de [releases](releases.md).
+O app Electrobun, o empacotamento próprio e o roteiro de migração estão em [app Electrobun](electrobun.md). O histórico do cutover para Blood está em [cutover do backend Blood](blood-cutover.md). O mapa das fronteiras internas da aplicação, do editor, do leitor de PDF e do backend está em [arquitetura desktop](../architecture/desktop-runtime.md). Veja também o processo de [releases](releases.md).

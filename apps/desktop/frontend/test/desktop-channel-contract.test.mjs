@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { Channel, invoke } from '../src/shared/lib/desktop.ts';
 
 test('desktop channels preserve late stream events and close on exit, ordinary completion, or failure', async () => {
@@ -51,16 +51,14 @@ test('desktop channels preserve late stream events and close on exit, ordinary c
 	}
 });
 
-test('persistent stream commands are wired through consumers, Rust dispatch, and both desktop hosts', async () => {
-	const [desktop, notes, studies, dispatch, electronPreload, electronMain, tauriAdapter, tauriMain] = await Promise.all([
+test('persistent stream commands are wired through consumers, Blood backend, and Electrobun bridge', async () => {
+	const [desktop, notes, studies, mainBlood, electrobunHost, electrobunView] = await Promise.all([
 		source('../src/shared/lib/desktop.ts'),
 		source('../src/entities/note/api/desktop-notes.repository.ts'),
 		source('../src/entities/study/api/studies.repository.ts'),
-		source('../../backend/src/dispatch.rs'),
-		source('../../bridge/electron/preload.cjs'),
-		source('../../bridge/electron/main.mjs'),
-		source('../src/shared/lib/desktop-tauri.ts'),
-		source('../../bridge/tauri/src/main.rs'),
+		source('../../backend/src/main.blood'),
+		source('../../app/electrobun/src/bun/index.ts'),
+		source('../src/shared/lib/desktop-electrobun.ts'),
 	]);
 	const contracts = [
 		{ command: 'stream_note_summaries', field: 'onItem', consumer: notes },
@@ -69,17 +67,13 @@ test('persistent stream commands are wired through consumers, Rust dispatch, and
 	for (const { command, field, consumer } of contracts) {
 		assert.ok(consumer.includes(`"${command}"`), `${command} consumer`);
 		assert.ok(consumer.includes(field), `${command} channel argument`);
-		assert.match(dispatch, new RegExp(`"${command}" =>[\\s\\S]{0,700}Channel::from_argument\\(&app, &args, "${field}"\\)`));
+		assert.match(mainBlood, new RegExp(`if request\\.command == "${command}" \\{[\\s\\S]{0,1200}channel_id\\(request\\.args\\.clone\\(\\), "${field}"\\)`));
 		assert.ok(desktop.includes(`command !== '${command}'`), `${command} remains open after the RPC response`);
 	}
-	assert.match(electronPreload, /ipcRenderer\.invoke\('omega:invoke', command, args\)/);
-	assert.match(electronPreload, /ipcRenderer\.on\('omega:channel', listener\)/);
-	assert.match(electronMain, /ipcMain\.handle\('omega:invoke'/);
-	assert.match(electronMain, /send\('omega:channel', message\.channel, message\.payload\)/);
-	assert.match(tauriAdapter, /tauriInvoke<T>\('desktop_dispatch', \{ command, args \}\)/);
-	assert.match(tauriAdapter, /tauriListen<\{ id: string; payload: unknown \}>\('omega:channel'/);
-	assert.match(tauriMain, /async fn desktop_dispatch[\s\S]*backend\.invoke\(command, args\)\.await/);
-	assert.match(tauriMain, /"omega:channel"[\s\S]*json!\(\{"id":id,"payload":message\.get\("payload"\)\}\)/);
+	assert.match(electrobunHost, /else if \(typeof message\["channel"\] === "string"\) emitChannel\(message\["channel"\], message\["payload"\]\)/);
+	assert.match(electrobunHost, /omegaChannel\?\.\(\{ id, payload \}\)/);
+	assert.match(electrobunView, /omegaChannel: \(\{ id, payload \}/);
+	assert.match(electrobunView, /rpc\.request\.invoke\(\{ command, args \}\)/);
 });
 
 async function source(path) {

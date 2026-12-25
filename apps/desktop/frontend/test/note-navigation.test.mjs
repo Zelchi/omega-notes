@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import assert from 'node:assert/strict';
 import { createRoot, createSignal } from 'solid-js';
 import { useNoteNavigationController } from '../src/app/model/note-navigation.controller.ts';

@@ -1,19 +1,12 @@
-import { registerHooks } from 'node:module';
-import { existsSync, statSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { resolve as resolvePath } from 'node:path';
+import { mock } from 'bun:test';
+import { fileURLToPath } from 'node:url';
 
-const source = fileURLToPath(new URL('../src/', import.meta.url));
-registerHooks({
-    resolve(specifier, context, nextResolve) {
-        if (specifier.endsWith('?worker&url')) return { url: 'data:text/javascript,export default "test-worklet.js"', shortCircuit: true };
-        let path;
-        if (specifier.startsWith('@/')) path = resolvePath(source, specifier.slice(2));
-        else if (specifier.startsWith('.') && context.parentURL?.startsWith('file:')) path = fileURLToPath(new URL(specifier, context.parentURL));
-        if (path) {
-            const candidate = [path + '.ts', path + '.js', path + '/index.ts'].find(file => existsSync(file) && statSync(file).isFile());
-            if (candidate) return nextResolve(pathToFileURL(candidate).href, context);
-        }
-        return nextResolve(specifier, context);
-    }
-});
+const processor = fileURLToPath(new URL('../src/shared/ui/sound/processor.ts', import.meta.url)) + '?worker&url';
+mock.module(processor, () => ({ default: 'test-worklet.js' }));
+
+try {
+    const pdfWorker = Bun.resolveSync('pdfjs-dist/build/pdf.worker.mjs', fileURLToPath(new URL('../src', import.meta.url))) + '?url';
+    mock.module(pdfWorker, () => ({ default: 'pdf.worker.mjs' }));
+} catch {
+    // The PDF worker only exists when the frontend dependencies are installed.
+}

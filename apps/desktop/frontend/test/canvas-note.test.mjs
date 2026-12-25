@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { readFile } from 'node:fs/promises';
 import {
 	CANVAS_MAX_POINTS,

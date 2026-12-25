@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { getNote, listDeletedNotes, setNotesVaultId } from '../src/entities/note/api/browser-notes.repository.ts';
 
 test('browser storage preserves legacy audio and video elements in active and deleted notes', async () => {

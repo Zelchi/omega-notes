@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { getMatrixRainPosition, isBackgroundMarkVisible } from '../src/shared/ui/ascii-backdrop/rendering.ts';
 
 test('Matrix rain uses global coordinates in the Engine canvas', async () => {

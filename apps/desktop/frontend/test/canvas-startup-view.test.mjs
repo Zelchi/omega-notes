@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { getCanvasStartupView } from '../src/pages/canvas/model/startup-view.ts';
 
 test('canvas startup view centers the scaled note bounds in the viewport', () => {

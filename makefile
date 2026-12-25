@@ -1,46 +1,111 @@
-.PHONY: install dev dev\:linux dev\:blood dev\:win typecheck test test-backend test-blood test-electron build build-desktop
+SHELL := /bin/sh
+BUN ?= bun
 
-WINE ?= wine
-WINEPREFIX ?= $(HOME)/.local/share/omega-notes-wine64
+DESKTOP := apps/desktop
+WEB := apps/web
+APP := $(DESKTOP)/app
+APP_CODE := $(APP)/electrobun
 
-BLOOD_PATH = PATH="$(HOME)/.blood/bin:$$PATH"
-NODE ?= node
+.DEFAULT_GOAL := help
+.PHONY: help install install-desktop install-web install-app \
+	dev dev-frontend dev-web preview-web \
+	typecheck typecheck-desktop typecheck-app check-web \
+	test test-coverage test-backend test-app \
+	build build-desktop build-web \
+	package-linux package-windows release-prepare
 
-install:
-	corepack yarn install --frozen-lockfile
+help:
+	@printf '%s\n' \
+		'Uso: make <alvo>' \
+		'' \
+		'Instalação:' \
+		'  install              Instala desktop, web e app com Bun' \
+		'  install-desktop      Instala dependências de apps/desktop' \
+		'  install-web          Instala dependências de apps/web' \
+		'  install-app          Instala dependências do app' \
+		'' \
+		'Desenvolvimento:' \
+		'  dev                  Dev completo (Blood + Vite + app)' \
+		'  dev-frontend         Vite do frontend no navegador' \
+		'  dev-web              Site Astro em modo dev' \
+		'  preview-web          Prévia do build do site' \
+		'' \
+		'Qualidade:' \
+		'  typecheck            Tipos do frontend e do app' \
+		'  check-web            Conferência do site Astro' \
+		'  test                 Testes do frontend desktop' \
+		'  test-coverage        Testes do frontend com cobertura' \
+		'  test-backend         Testes do backend Blood' \
+		'  test-app             Testes do app' \
+		'' \
+		'Build e empacotamento:' \
+		'  build                Build do frontend (TypeScript + Vite)' \
+		'  build-desktop        Bundle desktop completo (Blood + frontend + app)' \
+		'  build-web            Build do site Astro' \
+		'  package-linux        Empacota .deb/.rpm (requer build-desktop)' \
+		'  package-windows      Empacota instalador NSIS .exe (requer build-desktop)' \
+		'  release-prepare      Sincroniza versão e configuração de updater'
+
+install-desktop:
+	cd $(DESKTOP) && $(BUN) install --frozen-lockfile
+
+install-web:
+	cd $(WEB) && $(BUN) install --frozen-lockfile
+
+install-app:
+	cd $(APP_CODE) && $(BUN) install --frozen-lockfile
+
+install: install-desktop install-web install-app
 
 dev:
-	$(BLOOD_PATH) $(NODE) scripts/desktop.mjs dev
+	$(BUN) scripts/desktop.mjs dev
 
-dev\:linux:
-	$(BLOOD_PATH) $(NODE) scripts/desktop-electron.mjs dev
+dev-frontend:
+	cd $(DESKTOP) && $(BUN) run dev
 
-dev\:blood:
-	$(BLOOD_PATH) $(NODE) scripts/desktop-electron.mjs dev
+dev-web:
+	cd $(WEB) && $(BUN) run dev
 
-dev\:win:
-	@command -v "$(WINE)" >/dev/null 2>&1 || { printf '%s\n' 'Wine não encontrado; instale-o ou defina WINE=/caminho/para/wine.'; exit 1; }
-	@command -v cargo-xwin >/dev/null 2>&1 || { printf '%s\n' 'Falta cargo-xwin. Instale com: cargo install --locked cargo-xwin'; exit 1; }
-	@rustup target list --installed | grep -Fxq 'x86_64-pc-windows-msvc' || { printf '%s\n' 'Falta o target Rust Windows. Instale com: rustup target add x86_64-pc-windows-msvc'; exit 1; }
-	@cd apps/desktop/bridge/tauri && WINEPREFIX="$(WINEPREFIX)" CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER="$(WINE)" cargo tauri dev --runner cargo-xwin --target x86_64-pc-windows-msvc
+preview-web:
+	cd $(WEB) && $(BUN) run preview
 
-typecheck:
-	$(NODE) node_modules/typescript/bin/tsc --project apps/desktop/frontend/tsconfig.json --noEmit
+typecheck-desktop:
+	cd $(DESKTOP) && $(BUN) run typecheck
+
+typecheck-app:
+	cd $(DESKTOP) && $(BUN) x tsc --project app/electrobun/tsconfig.json --noEmit
+
+typecheck: typecheck-desktop typecheck-app
+
+check-web:
+	cd $(WEB) && $(BUN) run check
 
 test:
-	cd apps/desktop && $(NODE) --conditions=browser --import ./frontend/test/register.mjs --experimental-strip-types --test frontend/test/*.test.mjs
+	cd $(DESKTOP) && $(BUN) run test
+
+test-coverage:
+	cd $(DESKTOP) && $(BUN) run test:coverage
 
 test-backend:
-	$(BLOOD_PATH) $(NODE) scripts/test-backend-blood.mjs
+	$(BUN) scripts/test-backend.mjs
 
-test-blood:
-	$(BLOOD_PATH) $(NODE) scripts/test-backend-blood.mjs
-
-test-electron:
-	$(BLOOD_PATH) $(NODE) scripts/test-electron.mjs
+test-app:
+	cd $(APP_CODE) && $(BUN) run test
 
 build:
-	$(NODE) scripts/frontend-build.mjs
+	cd $(DESKTOP) && $(BUN) run build
 
 build-desktop:
-	$(BLOOD_PATH) $(NODE) scripts/desktop.mjs build
+	$(BUN) scripts/desktop.mjs build
+
+build-web:
+	cd $(WEB) && $(BUN) run build
+
+package-linux:
+	$(BUN) scripts/package.mjs linux
+
+package-windows:
+	$(BUN) scripts/package.mjs windows
+
+release-prepare:
+	$(BUN) scripts/release.mjs prepare

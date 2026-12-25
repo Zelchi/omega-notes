@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { createPdfReaderPointerLockPan, installPdfReaderPointerLockPan } from '../src/features/manage-pdfs/model/pointer-lock-pan.ts';
 
 const setup = (overrides = {}) => {

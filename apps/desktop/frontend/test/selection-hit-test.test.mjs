@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import {
 	selectionBoxRect, selectionHitIds, selectionScreenRect, selectionWorldRect,
 } from '../src/pages/canvas/ui/graph-canvas/selection-hit-test.ts';

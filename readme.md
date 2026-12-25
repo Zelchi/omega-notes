@@ -17,7 +17,7 @@ e mantenha seus arquivos no seu computador.
 
 </div>
 
-> O desktop usa SolidJS compartilhado e está migrando para **Electrobun**, com **empacotamento próprio**; o backend atual em Rust caminha para **Blood**. Desenvolvimento e build: [guia do repositório](docs/development/repository.md). A primeira instalação é manual.
+> O desktop usa SolidJS compartilhado sobre **Electrobun** (Electron + Bun; CEF no Linux, Edge WebView2 nativo no Windows), **empacotamento próprio** (`nFPM` + `NSIS`) e backend em **Blood**. Desenvolvimento e build: [guia do repositório](docs/development/repository.md). A primeira instalação é manual.
 
 ---
 
@@ -25,10 +25,10 @@ e mantenha seus arquivos no seu computador.
 
 - **Frontend desktop:** SolidJS, TypeScript, Vite e Vanilla Extract.
 - **Canvas e mídia:** Konva, Rough.js, perfect-freehand, PrismJS, PDF.js e asciify-engine.
-- **Desktop e empacotamento:** migrando para **Electrobun (Electron + Bun)** com **empacotamento próprio**, substituindo electron-builder/NSIS e os bundles do Tauri.
-- **Backend:** migrando de Rust (Tokio, Serde, Reqwest/Rustls, html5ever) para **Blood**; o backend Blood já é usado no sidecar Tauri e no desenvolvimento Linux.
+- **Desktop e empacotamento:** **Electrobun** (Electron + Bun; CEF no Linux, Edge WebView2 nativo no Windows) com **empacotamento próprio** (`nFPM` `.deb`/`.rpm` + `NSIS` `.exe`).
+- **Backend:** **Blood** (`apps/desktop/backend`), comunicando-se via `stdin`/`stdout` JSON-lines.
 - **Site:** Astro.
-- **Testes e ferramentas:** Node.js 22+, Yarn Workspaces, `node:test`, Cargo e GitHub Actions.
+- **Testes e ferramentas:** Bun 1.4.5 (dependências, scripts e `bun test`), Blood CLI e GitHub Actions.
 
 ---
 

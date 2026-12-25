@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { createRoot } from 'solid-js';
 import { usePomodoro } from '../src/features/pomodoro/model/controller.ts';
 import { deferred, mockDesktop } from './helpers.mjs';

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { createAsyncTextReplacement } from '../src/shared/lib/async-text-replacement.ts';
 import { deferred, settle } from './helpers.mjs';
 

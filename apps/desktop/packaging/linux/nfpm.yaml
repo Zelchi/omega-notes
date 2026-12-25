@@ -1,5 +1,5 @@
 # Gerado para empacotamento declarativo do bundle Electrobun.
-# Variáveis VERSION/ARCH/STAGE_DIR são substituídas por scripts/desktop-package.mjs.
+# Variáveis VERSION/ARCH/STAGE_DIR são substituídas por scripts/package.mjs.
 name: omega-notes
 arch: ${ARCH}
 platform: linux
@@ -33,7 +33,6 @@ overrides:
       - libxtst6
       - xdg-utils
       - libasound2 | libasound2t64
-      - libcurl4 | libcurl4t64
       - pkexec
       - polkitd
   rpm:
@@ -45,6 +44,5 @@ overrides:
       - libXtst
       - xdg-utils
       - alsa-lib
-      - libcurl
       - polkit
       - dnf

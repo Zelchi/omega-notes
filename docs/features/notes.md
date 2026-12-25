@@ -6,14 +6,14 @@ Ao selecionar um vault, `useNotes` pede ao backend um fluxo de resumos: ID, tít
 
 ## Editar e salvar
 
-Edições atualizam o documento em memória e entram numa fila de autosave. Antes de navegar, trocar vault, excluir ou encerrar, o app descarrega o título e a fila. No desktop, o Rust compara o documento atual do disco com a versão esperada; conflito externo bloqueia a sobrescrita até a pessoa escolher como resolver. Gravações usam arquivo temporário/backup e atualização do índice de resumos.
+Edições atualizam o documento em memória e entram numa fila de autosave. Antes de navegar, trocar vault, excluir ou encerrar, o app descarrega o título e a fila. No desktop, o backend Blood compara o documento atual do disco com a versão esperada; conflito externo bloqueia a sobrescrita até a pessoa escolher como resolver. Gravações usam arquivo temporário/backup e atualização do índice de resumos.
 
 
 ## Áudio e vídeo
 
-O desktop importa áudio `aac`, `flac`, `m4a`, `mp3`, `oga`, `ogg`, `opus` e `wav`, além de vídeo `mp4`, `ogv` e `webm`. O backend guarda cópias com UUID nas pastas `audios/` e `videos/` da raiz do vault. A interface usa os players do Chromium e recebe os dados por streaming HTTP local com suporte a solicitações por faixa, sem mandar o arquivo inteiro pela bridge e sem transcodificação. O preview web mantém os dados como `dataUrl`.
+O desktop importa áudio `aac`, `flac`, `m4a`, `mp3`, `oga`, `ogg`, `opus` e `wav`, além de vídeo `mp4`, `ogv` e `webm`. O backend guarda cópias com UUID nas pastas `audios/` e `videos/` da raiz do vault. A interface usa os players do Chromium e recebe os dados por streaming HTTP local com suporte a solicitações por faixa, sem mandar o arquivo inteiro pelo RPC e sem transcodificação. O preview web mantém os dados como `dataUrl`.
 
-Elementos A/V antigos continuam sendo lidos e salvos com seus IDs, extensão, volume e posição. Abrir um vault não remove esses elementos nem suas pastas. A disponibilidade de reprodução depende dos codecs incluídos na versão do Electron.
+Elementos A/V antigos continuam sendo lidos e salvos com seus IDs, extensão, volume e posição. Abrir um vault não remove esses elementos nem suas pastas. A disponibilidade de reprodução depende dos codecs incluídos no WebView do Electrobun.
 
 ## Excluir, restaurar e mídia
 
@@ -27,5 +27,5 @@ Os contratos de autosave, mudanças externas e leituras concorrentes estão em [
 
 - [Estado/cache de notas](../../apps/desktop/frontend/src/entities/note/model/notes-library.ts)
 - [Interface do repositório](../../apps/desktop/frontend/src/entities/note/api/notes.repository.ts)
-- [Persistência e concorrência Rust](../../apps/desktop/backend/src/notes/repository.rs)
-- [Comandos](../../apps/desktop/backend/src/notes/commands.rs)
+- [Persistência e concorrência Blood](../../apps/desktop/backend/src/notes/repository.blood)
+- [Comandos](../../apps/desktop/backend/src/notes/commands.blood)

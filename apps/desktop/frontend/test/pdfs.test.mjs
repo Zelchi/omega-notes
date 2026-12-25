@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import {
 	handlePdfCardActionsBackgroundClick, handlePdfCardContextMenu, togglePdfCardActions,
 } from '../src/features/manage-pdfs/model/library-card-actions.ts';
@@ -275,14 +275,13 @@ test('PDF card action visibility toggles by card, ignores editing context menus,
 });
 
 test('PDF library cards render lazy first-page covers through range streaming', async () => {
-	const [app, titlebar, panel, reader, cover, vite, tauri] = await Promise.all([
+	const [app, titlebar, panel, reader, cover, vite] = await Promise.all([
 		import('node:fs/promises').then(fs => fs.readFile(new URL('../src/app/index.tsx', import.meta.url), 'utf8')),
 		import('node:fs/promises').then(fs => fs.readFile(new URL('../src/app/ui/window-titlebar/index.tsx', import.meta.url), 'utf8')),
 		import('node:fs/promises').then(fs => fs.readFile(new URL('../src/features/manage-pdfs/ui/pdf-panel/index.tsx', import.meta.url), 'utf8')),
 		import('node:fs/promises').then(fs => fs.readFile(new URL('../src/features/manage-pdfs/ui/pdf-reader.tsx', import.meta.url), 'utf8')),
 		import('node:fs/promises').then(fs => fs.readFile(new URL('../src/features/manage-pdfs/ui/pdf-cover-thumbnail.tsx', import.meta.url), 'utf8')),
 		import('node:fs/promises').then(fs => fs.readFile(new URL('../vite.config.ts', import.meta.url), 'utf8')),
-		import('node:fs/promises').then(fs => fs.readFile(new URL('../../bridge/tauri/tauri.conf.json', import.meta.url), 'utf8')),
 	]);
 	assert.match(app, /PdfPanel = lazy\(\(\) => import\("@\/features\/manage-pdfs\/ui\/pdf-panel"\)\)/);
 	assert.match(titlebar, /onClick=\{\(\) => runAppAction\(props\.onPdfs, "panel"/);
@@ -309,7 +308,6 @@ test('PDF library cards render lazy first-page covers through range streaming', 
 	assert.match(reader, /https:\/\/www\.google\.com\/search\?q=/);
 	assert.match(reader, /<Icon name="highlight" size=\{15\} \/>/);
 	assert.match(vite, /connect-src 'self' http:\/\/127\.0\.0\.1:\*/);
-	assert.match(tauri, /connect-src 'self' http:\/\/127\.0\.0\.1:\*/);
 	assert.doesNotMatch(panel, /<[a-z][\w-]*\b[^>]*\stitle=/s);
 	assert.doesNotMatch(panel, /<title\b/i);
 });

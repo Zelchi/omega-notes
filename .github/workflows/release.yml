@@ -26,10 +26,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.tag || github.ref }}
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '22'
-          cache: yarn
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.4.5'
@@ -75,17 +71,19 @@ jobs:
           choco install zstd nsis -y --no-progress
           $nsis = "${env:ProgramFiles(x86)}\NSIS"
           if (Test-Path $nsis) { Add-Content -Path $env:GITHUB_PATH -Value $nsis }
-      - run: yarn install --frozen-lockfile --non-interactive
-      - name: Install Electrobun bridge dependencies
-        working-directory: apps/desktop/bridge/electrobun
+      - name: Install desktop dependencies
+        working-directory: apps/desktop
         run: bun install --frozen-lockfile
-      - run: yarn release:prepare
+      - name: Install Electrobun app dependencies
+        working-directory: apps/desktop/app/electrobun
+        run: bun install --frozen-lockfile
+      - run: bun scripts/release.mjs prepare
       - name: Build Electrobun bundle (Blood backend)
-        run: node scripts/desktop-electrobun.mjs build
+        run: bun scripts/desktop.mjs build
       - if: runner.os == 'Linux'
-        run: node scripts/desktop-package.mjs linux
+        run: bun scripts/package.mjs linux
       - if: runner.os == 'Windows'
-        run: node scripts/desktop-package.mjs windows
+        run: bun scripts/package.mjs windows
       - if: runner.os == 'Linux'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -109,23 +107,30 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.tag || github.ref }}
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version: '22'
+          bun-version: '1.4.5'
+      - name: Install Blood 0.0.22 (Linux)
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+          sh install.sh --version 0.0.22
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: apps/desktop/backend -> target
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: release-assets
           merge-multiple: true
-      - run: yarn release:prepare
-      - run: cargo build --release --locked --manifest-path apps/desktop/backend/Cargo.toml
+      - run: bun scripts/release.mjs prepare
+      - name: Compilar verificador Blood puro
+        working-directory: apps/desktop/backend
+        run: |
+          blood pkg fetch
+          blood build -o ./omega-notes-backend
       - run: cargo install cargo-packager --version 0.11.8 --locked
       - name: Assinar, verificar e montar manifesto (deb + rpm + exe)
-        run: node scripts/desktop-release.mjs sign release-assets
+        run: bun scripts/release.mjs sign release-assets
         env:
+          OMEGA_VERIFY_BACKEND: ${{ github.workspace }}/apps/desktop/backend/omega-notes-backend
           CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
           CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATER_PRIVATE_PASSWORD }}
           UPDATER_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}

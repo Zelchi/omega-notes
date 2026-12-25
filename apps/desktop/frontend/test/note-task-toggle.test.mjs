@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { toggleMarkdownTask } from '../src/pages/notes/ui/note-text-node/task-toggle.ts';
 
 test('task toggle changes only the checkbox marker and reports the replacement range', () => {

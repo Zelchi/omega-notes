@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import ts from 'typescript';
 import { buildMusicSources, nextUnattemptedSourceIndex, parseSomaFmChannels } from '../src/features/lofi-player/model/sources.ts';
 

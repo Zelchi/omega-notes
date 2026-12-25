@@ -6,7 +6,7 @@
 ## Contexto atual
 
 - O desktop tem 20 pastas em `apps/desktop/frontend/src/features`; o inventário e os testes conhecidos estão no [índice da documentação](../readme.md).
-- `.github/workflows/quality.yml` executa typecheck, validação Astro, testes desktop e verificações Rust em pull requests e pushes para `main`; release e publicação do site permanecem em workflows próprios.
+- `.github/workflows/quality.yml` executa typecheck desktop/web, validação Astro, testes desktop, testes do app Electrobun e verificações Blood em pull requests e pushes para `main`/`blood`; release e publicação do site permanecem em workflows próprios.
 - A documentação está separada entre features, arquitetura e desenvolvimento. Cada feature tem um arquivo Markdown plano `docs/features/<slug>.md`, usando o slug de `apps/desktop/frontend/src/features/`; não criar `README.md` nem subpastas por feature.
 
 ## Princípios
@@ -14,7 +14,7 @@
 1. Registrar comportamento observável, decisões de estado, persistência, efeitos e falhas relevantes; não repetir a implementação linha a linha.
 2. Manter um memo curto para cada feature, descrevendo seu ciclo de vida atual. Não criar um documento por botão ou componente interno.
 3. Testar contratos e regressões concretas. Não perseguir uma porcentagem global de cobertura nem criar snapshots frágeis de interface.
-4. Reutilizar `node:test`, os testes Rust existentes e os comandos do projeto. Não adicionar dependências ou outro framework sem uma necessidade demonstrada.
+4. Reutilizar `bun test` (`bun:test` + `node:assert`), os testes Blood existentes e os comandos do projeto. Não adicionar dependências ou outro framework sem uma necessidade demonstrada.
 5. Priorizar risco de perda ou corrupção de dados, isolamento entre vaults, processos externos e concorrência antes de ajustes visuais de baixo impacto.
 
 ## Documentação
@@ -46,13 +46,15 @@ Os casos de regressão devem cobrir o fluxo principal e os limites que realmente
 
 Adicionar uma verificação de qualidade para pull requests e atualizações da branch principal. Ela deve instalar dependências com lockfile congelado e executar:
 
-- `yarn typecheck`;
-- `yarn test:desktop`;
-- `cargo test --locked --manifest-path apps/desktop/backend/Cargo.toml` para o backend Rust.
+- `make typecheck`;
+- `make check-web`;
+- `make test`;
+- `make test-backend`;
+- `make test-app`.
 
 O workflow que implementa essa verificação é [quality.yml](../../.github/workflows/quality.yml). Ele não empacota instaladores; isso continua no workflow de release.
 
-A CI de qualidade usa uma matriz Linux/Windows. O Linux executa o smoke do Electron e valida o site; o Windows compila o host Tauri sem empacotar instalador. Validações de instaladores e fluxos nativos completos continuam manuais; registre essa limitação no `TASK.md` quando fizer parte da correção.
+A CI de qualidade usa runners Linux e Windows. O job `frontend-and-web` valida desktop + site em Linux; `blood-linux`/`blood-windows` compilam e testam o backend Blood; `desktop-electrobun` testa o app Electrobun, o bundle e os instaladores nos dois sistemas. Validações de E2E de upgrade continuam manuais; registre essa limitação no `TASK.md` quando fizer parte da correção.
 
 Quando uma feature depender de comportamento específico de Windows ou Linux, seus testes devem ser executados num runner do sistema correspondente. O workflow de release continua responsável pelo empacotamento; não substitui a verificação rápida de pull requests.
 
@@ -68,7 +70,7 @@ Quando uma feature depender de comportamento específico de Windows ou Linux, se
 
 - O índice cobre todas as features atuais e aponta para documentos e testes existentes.
 - Cada fluxo de alto risco tem comportamento, efeitos e falhas documentados e testes que protegem as regressões conhecidas.
-- Pull requests são bloqueados quando testes, typecheck ou testes Rust falham.
+- Pull requests são bloqueados quando testes, typecheck ou verificações Blood falham.
 - Features simples podem permanecer sem página detalhada quando o índice e o código deixam seu comportamento claro e não há risco relevante sem cobertura.
 
 ## Fora de escopo

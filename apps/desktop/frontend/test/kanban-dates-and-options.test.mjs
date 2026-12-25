@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { currentDateKey, daysUntilDueDate } from '../src/features/manage-kanban/model/kanban-dates.ts';
 import { noteOptionsLayout } from '../src/features/manage-kanban/model/note-options-position.ts';
 

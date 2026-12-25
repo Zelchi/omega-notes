@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { createPdfPageJumpInputHandlers } from '../src/features/manage-pdfs/model/page-jump-input.ts';
 import {
 	getPdfZoomScrollAdjustment, getPdfZoomTarget, handlePdfReaderWheelPageNavigation, handlePdfReaderWheelZoom,

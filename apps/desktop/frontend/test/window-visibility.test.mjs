@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { shouldHideWindow } from '../src/app/model/window-visibility.ts';
 
 test('windows only hide other windows in their own category', () => {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { getPdfSuggestionAnchor, observePdfSuggestionAnchor } from '../src/features/manage-pdfs/model/pdf-suggestion-anchor.ts';
 
 const createEventTarget = () => {

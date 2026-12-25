@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { createPdfPanelResizeController, createPdfPanelResizeHandlers } from '../src/features/manage-pdfs/model/panel-resize.ts';
 
 test('panel resize starts only for a primary pointer when resizing is enabled', () => {

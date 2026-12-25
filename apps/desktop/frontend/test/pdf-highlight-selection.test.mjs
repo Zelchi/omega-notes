@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { getPdfHighlightAt, getPdfSelectionData } from '../src/features/manage-pdfs/model/highlight-selection.ts';
 import { maxPdfHighlightRects, maxPdfHighlightTextLength } from '../src/features/manage-pdfs/api/pdfs.repository.ts';
 

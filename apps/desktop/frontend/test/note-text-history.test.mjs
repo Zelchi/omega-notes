@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { createTextHistory, invalidateHistoryForExternalText } from '../src/features/undo-note-edit/model/text-history.ts';
 
 const state = (text, start = text.length, end = start) => ({ text, selection: { start, end }, scrollTop: 0 });

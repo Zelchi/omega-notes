@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import assert from 'node:assert/strict';
 import { areNoteLockTargetsLocked, noteLockTargets, toggleNoteLocks } from '../src/pages/canvas/ui/graph-canvas/controller.ts';
 import { DEFAULT_NOTE_LOCK_SHORTCUT } from '../src/features/change-preferences/model/note-lock-shortcut.ts';

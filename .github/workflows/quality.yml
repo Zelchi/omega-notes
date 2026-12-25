@@ -2,97 +2,63 @@ name: Verificações de qualidade
 on:
   pull_request:
   push:
-    branches: [main, blood, experiment/electron-rust]
+    branches: [main, blood]
 permissions:
   contents: read
 concurrency:
   group: quality-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  desktop:
-    strategy:
-      matrix:
-        os: [ubuntu-22.04, windows-2022]
-    runs-on: ${{ matrix.os }}
+  frontend-and-web:
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version: '22'
-          cache: yarn
-      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: |
-            apps/desktop/backend -> target
-            apps/desktop/bridge/tauri -> target
-      - if: runner.os == 'Windows'
-        run: cargo install tauri-cli --version 2.12.3 --locked
-      - name: Install Blood 0.0.22
-        if: runner.os == 'Linux'
-        run: |
-          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-          sh install.sh --version 0.0.22
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-      - run: yarn install --frozen-lockfile --non-interactive
-      - run: yarn typecheck
-      - if: runner.os == 'Linux'
-        run: yarn check:web
-      - run: yarn test:desktop
-      - run: cargo fmt --all --manifest-path apps/desktop/backend/Cargo.toml -- --check
-      - run: cargo fmt --manifest-path apps/desktop/bridge/tauri/Cargo.toml -- --check
-      - run: cargo clippy --locked --manifest-path apps/desktop/backend/Cargo.toml --all-targets -- -D warnings
-      - run: yarn test:backend
-      - run: yarn test:electron
-      - run: yarn build
-      - if: runner.os == 'Windows'
-        run: yarn build:desktop:tauri --ci --no-bundle
-      - name: Instalar bibliotecas para smoke Electron
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y xvfb libgtk-3-0 libnss3 libasound2 libgbm1
-      - name: Smoke Electron com biblioteca temporária
-        if: runner.os == 'Linux'
-        run: xvfb-run -a node node_modules/electron/cli.js apps/desktop/bridge/electron/smoke.mjs
-      - name: Testar sincronização do menu Tauri
-        if: runner.os == 'Windows'
-        run: cargo test --locked --manifest-path apps/desktop/bridge/tauri/Cargo.toml
-      - name: Validar protocolo do sidecar Blood no Windows
-        if: runner.os == 'Windows'
-        env:
-          OMEGA_TEST_BACKEND_BIN: ${{ github.workspace }}/apps/desktop/backend/target/debug/omega-notes-backend.exe
-        run: cargo test --locked --manifest-path apps/desktop/bridge/tauri/Cargo.toml sidecar_protocol_round_trip_and_event_forwarding
+          bun-version: '1.4.5'
+      - name: Install desktop dependencies
+        working-directory: apps/desktop
+        run: bun install --frozen-lockfile
+      - name: Install web dependencies
+        working-directory: apps/web
+        run: bun install --frozen-lockfile
+      - name: Typecheck desktop
+        working-directory: apps/desktop
+        run: bun run typecheck
+      - name: Typecheck web
+        working-directory: apps/web
+        run: bun run check
+      - name: Test desktop
+        working-directory: apps/desktop
+        run: bun run test
+      - name: Build desktop frontend
+        working-directory: apps/desktop
+        run: bun run build
 
   blood-linux:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version: '22'
-          cache: yarn
-      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
+          bun-version: '1.4.5'
       - name: Install Blood 0.0.22
         run: |
           curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
           sh install.sh --version 0.0.22
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-      - run: yarn install --frozen-lockfile --non-interactive
-      - run: node apps/desktop/backend-blood/scripts/generate-updater-config.mjs
-      - run: git diff --exit-code apps/desktop/backend-blood/src/updater_config.blood
-      - name: Build Rust reference backend for parity
-        run: cargo build --locked --manifest-path apps/desktop/backend/Cargo.toml
-      - name: Blood check, unit tests and build
-        working-directory: apps/desktop/backend-blood
+      - run: bun apps/desktop/backend/scripts/generate-updater-config.mjs
+      - run: git diff --exit-code apps/desktop/backend/src/updater_config.blood
+      - name: Blood check, lint, unit tests and build
+        working-directory: apps/desktop/backend
         run: |
           blood pkg fetch
           blood check
           blood lint
           blood test
           blood build -o ./omega-notes-backend
-      - name: Blood smoke and parity
-        working-directory: apps/desktop/backend-blood
+      - name: Blood smoke suites
+        working-directory: apps/desktop/backend
         run: |
           python3 scripts/ai_codex_smoke.py
           python3 scripts/mcp_smoke.py
@@ -102,27 +68,14 @@ jobs:
           python3 scripts/media_concurrency_smoke.py
           python3 scripts/stress_smoke.py
           python3 scripts/radio_registry_smoke.py
-          python3 scripts/parity.py
-      - name: Electron host tests against Blood
-        run: node --test apps/desktop/bridge/electron/test/*.test.mjs
-      - name: Electron smoke against Blood
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb libgtk-3-0t64 libnss3 libasound2t64 libgbm1
-          OMEGA_BACKEND="$PWD/apps/desktop/backend-blood/omega-notes-backend" xvfb-run -a node_modules/electron/dist/electron --no-sandbox apps/desktop/bridge/electron/smoke.mjs
 
   blood-windows:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version: '22'
-          cache: yarn
-      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: apps/desktop/bridge/tauri -> target
+          bun-version: '1.4.5'
       - name: Install Blood 0.0.22 (SHA-256 verified)
         shell: pwsh
         run: |
@@ -144,11 +97,10 @@ jobs:
           $binDir = if (Test-Path (Join-Path $dest "bin\blood.exe")) { Join-Path $dest "bin" } else { $dest }
           Add-Content -Path $env:GITHUB_PATH -Value $binDir
           & (Join-Path $binDir "blood.exe") --version
-      - run: yarn install --frozen-lockfile --non-interactive
-      - run: node apps/desktop/backend-blood/scripts/generate-updater-config.mjs
-      - run: git diff --exit-code apps/desktop/backend-blood/src/updater_config.blood
+      - run: bun apps/desktop/backend/scripts/generate-updater-config.mjs
+      - run: git diff --exit-code apps/desktop/backend/src/updater_config.blood
       - name: Blood check, lint, tests and Windows build
-        working-directory: apps/desktop/backend-blood
+        working-directory: apps/desktop/backend
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -157,17 +109,6 @@ jobs:
           blood lint
           blood test
           blood build -o ./omega-notes-backend.exe
-      - name: Validate Tauri sidecar protocol against real Blood Windows binary
-        shell: pwsh
-        env:
-          OMEGA_TEST_BACKEND_BIN: ${{ github.workspace }}\apps\desktop\backend-blood\omega-notes-backend.exe
-        run: cargo test --locked --manifest-path apps/desktop/bridge/tauri/Cargo.toml sidecar_protocol_round_trip_and_event_forwarding
-      - name: Build Tauri host with Blood sidecar (no bundle)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          cargo install tauri-cli --version 2.12.3 --locked
-          yarn build:desktop:tauri:blood --ci --no-bundle
 
   desktop-electrobun:
     strategy:
@@ -177,10 +118,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '22'
-          cache: yarn
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.4.5'
@@ -227,25 +164,31 @@ jobs:
           choco install zstd nsis -y --no-progress
           $nsis = "${env:ProgramFiles(x86)}\NSIS"
           if (Test-Path $nsis) { Add-Content -Path $env:GITHUB_PATH -Value $nsis }
-      - run: yarn install --frozen-lockfile --non-interactive
-      - name: Install Electrobun bridge dependencies
-        working-directory: apps/desktop/bridge/electrobun
+      - name: Install desktop dependencies
+        working-directory: apps/desktop
         run: bun install --frozen-lockfile
-      - run: yarn typecheck
-      - run: yarn test:desktop
+      - name: Install Electrobun app dependencies
+        working-directory: apps/desktop/app/electrobun
+        run: bun install --frozen-lockfile
+      - name: Typecheck desktop
+        working-directory: apps/desktop
+        run: bun run typecheck
+      - name: Test desktop
+        working-directory: apps/desktop
+        run: bun run test
       - name: Build Electrobun frontend, devkit and bundle
-        run: node scripts/desktop-electrobun.mjs build
+        run: bun scripts/desktop.mjs build
       - name: Run Electrobun bridge tests
-        working-directory: apps/desktop/bridge/electrobun
+        working-directory: apps/desktop/app/electrobun
         run: bun test test/
       - name: Package Linux (.deb and .rpm) and inspect
         if: runner.os == 'Linux'
         run: |
-          node scripts/desktop-package.mjs linux
+          bun scripts/package.mjs linux
           dpkg-deb -I apps/desktop/release/*.deb
           rpm -qp --requires apps/desktop/release/*.rpm | tee /tmp/rpm-requires.txt
           grep -qx 'pkexec' /tmp/rpm-requires.txt || grep -q 'polkit' /tmp/rpm-requires.txt
-          grep -q 'libcurl' /tmp/rpm-requires.txt
+          grep -q 'gtk3' /tmp/rpm-requires.txt
           rm -rf /tmp/omega-deb && mkdir -p /tmp/omega-deb
           dpkg-deb -x apps/desktop/release/*.deb /tmp/omega-deb
           test -x /tmp/omega-deb/opt/omega-notes/omega-notes
@@ -257,7 +200,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          node scripts/desktop-package.mjs windows
+          bun scripts/package.mjs windows
           $installer = Get-ChildItem apps/desktop/release/Omega.Notes_*_x64-setup.exe | Select-Object -First 1
           if (-not $installer) { throw 'Windows installer not produced' }
           $target = 'C:\omega-install-test'

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { arePdfPageElementsReady } from '../src/features/manage-pdfs/model/page-elements.ts';
 
 const nodes = () => ({ canvas: {}, textLayer: {} });

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { observePdfLibraryPageSize } from '../src/features/manage-pdfs/model/library-page-size-observer.ts';
 
 test('initial list height and later ResizeObserver notifications update the page size', () => {

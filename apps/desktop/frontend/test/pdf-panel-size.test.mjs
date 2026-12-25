@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { clampPdfPanelWidth, getPdfPanelWidthLimits } from '../src/features/manage-pdfs/model/panel-size.ts';
 import { getKanbanPanelWidthLimits } from '../src/features/manage-kanban/model/panel-size.ts';
 

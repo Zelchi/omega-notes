@@ -20,5 +20,5 @@ Os testes de regressão estão em [kanban.test.mjs](../../apps/desktop/frontend/
 
 - [Controlador e fila de gravação](../../apps/desktop/frontend/src/features/manage-kanban/model/controller.ts)
 - [Validação do repositório web](../../apps/desktop/frontend/src/features/manage-kanban/api/kanban.repository.ts)
-- [Persistência desktop](../../apps/desktop/backend/src/vaults/kanban.rs)
+- [Persistência desktop](../../apps/desktop/backend/src/vaults/kanban.blood)
 - [Painel e arraste](../../apps/desktop/frontend/src/features/manage-kanban/ui/kanban-panel/index.tsx)

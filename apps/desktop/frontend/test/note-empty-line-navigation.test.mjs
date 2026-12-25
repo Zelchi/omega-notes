@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { targetEmptyLineOffset } from '../src/pages/notes/ui/note-text-node/empty-line-navigation.ts';
 
 const table = (start, end, beforeTable = false) => ({

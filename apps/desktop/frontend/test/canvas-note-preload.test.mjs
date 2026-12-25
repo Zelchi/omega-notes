@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { beginCanvasNotePointerInteraction } from '../src/pages/canvas/model/preload-note.ts';
 
 const runInteraction = ({ button = 0, isOnNote = true, ignored = false } = {}) => {

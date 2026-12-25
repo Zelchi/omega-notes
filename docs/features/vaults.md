@@ -14,5 +14,5 @@ O backend resolve os diretórios a partir do registro e valida vault ativo/ID em
 
 - [Entidade e repositórios](../../apps/desktop/frontend/src/entities/vault/)
 - [Controlador da interface](../../apps/desktop/frontend/src/features/manage-vault/model/vaults.controller.ts)
-- [Registro e caminhos](../../apps/desktop/backend/src/vaults/repository.rs)
-- [Comandos](../../apps/desktop/backend/src/vaults/commands.rs)
+- [Registro e caminhos](../../apps/desktop/backend/src/vaults/repository.blood)
+- [Comandos](../../apps/desktop/backend/src/vaults/commands.blood)

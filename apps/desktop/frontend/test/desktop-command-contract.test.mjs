@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import ts from 'typescript';
 
 const source = async path => (await readFile(new URL(path, import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
@@ -18,18 +18,28 @@ const typescriptFiles = async directory => {
 	return nested.flat();
 };
 
-test('backend commands match the shared allowlist, frontend consumers and desktop bridges', async () => {
-	const [allowlistText, dispatch, electron, tauri, electrobun] = await Promise.all([
-		source('../../bridge/backend-commands.json'),
-		source('../../backend/src/dispatch.rs'),
-		source('../../bridge/electron/main.mjs'),
-		source('../src/shared/lib/desktop-tauri.ts'),
-		source('../../bridge/electrobun/src/bun/index.ts'),
+const extractBloodArgs = body => new Set([
+	...body.matchAll(/\barg(?:_str|_bool|_opt_bool|_opt)?(?:<[^()]+>)?\s*\(\s*args,\s*"([^"]+)"\)/g),
+	...body.matchAll(/\barg_(?:str|bool|opt_str)_result\s*\(\s*request\.args\.clone\(\),\s*"([^"]+)"\)/g),
+	...body.matchAll(/request\.args\.get_view\("([^"]+)"\)/g),
+	...body.matchAll(/channel_id\s*\(\s*request\.args\.clone\(\),\s*"([^"]+)"\)/g),
+].map(match => match[1]));
+
+test('backend commands match the shared allowlist, Blood dispatch, frontend consumers and Electrobun bridge', async () => {
+	const [allowlistText, dispatch, mainBlood, electrobun, electrobunApi] = await Promise.all([
+		source('../../app/backend-commands.json'),
+		source('../../backend/src/dispatch.blood'),
+		source('../../backend/src/main.blood'),
+		source('../../app/electrobun/src/bun/index.ts'),
+		source('../src/shared/lib/desktop-electrobun.ts'),
 	]);
 	const allowedCommands = JSON.parse(allowlistText);
-	const dispatchedCommands = [...dispatch.matchAll(/^\s*"([^"]+)"\s*=>/gm)].map(match => match[1]);
-	assert.equal(new Set(allowedCommands).size, allowedCommands.length, 'Electron allowlist has no duplicate commands');
-	assert.equal(new Set(dispatchedCommands).size, dispatchedCommands.length, 'Rust dispatch has no duplicate command arms');
+	const allDispatched = [...dispatch.matchAll(/^\s*if command == "([^"]+)"\s*\{/gm)].map(match => match[1]);
+	const hostInternalCommands = new Set(['resolve_note_image_path']);
+	const dispatchedCommands = allDispatched.filter(command => !hostInternalCommands.has(command));
+	assert.equal(new Set(allowedCommands).size, allowedCommands.length, 'allowlist has no duplicate commands');
+	assert.equal(new Set(allDispatched).size, allDispatched.length, 'Blood dispatch has no duplicate command branches');
+	assert.ok(allDispatched.includes('resolve_note_image_path'), 'Blood dispatch handles host-only resolve_note_image_path');
 	assert.deepEqual([...dispatchedCommands].sort(), [...allowedCommands].sort());
 
 	const frontend = (await Promise.all((await typescriptFiles(frontendRoot)).map(path => readFile(path, 'utf8')))).join('\n');
@@ -72,36 +82,38 @@ test('backend commands match the shared allowlist, frontend consumers and deskto
 		const sourceFile = program.getSourceFile(file);
 		if (sourceFile) addCallArguments(sourceFile);
 	}
-	const rustArguments = new Map();
-	for (const [index, match] of dispatchedCommands.entries()) {
-		const start = dispatch.indexOf(`"${match}" =>`);
-		const next = index + 1 < dispatchedCommands.length
-			? dispatch.indexOf(`"${dispatchedCommands[index + 1]}" =>`, start + 1)
-			: dispatch.indexOf('\n        _ =>', start);
+
+	const bloodArguments = new Map();
+	for (const [index, command] of allDispatched.entries()) {
+		const marker = `if command == "${command}" {`;
+		const start = dispatch.indexOf(marker);
+		const next = index + 1 < allDispatched.length
+			? dispatch.indexOf(`if command == "${allDispatched[index + 1]}" {`, start + marker.length)
+			: dispatch.indexOf('fail derr("Unknown backend command")', start);
 		const arm = dispatch.slice(start, next < 0 ? dispatch.length : next);
-		const keys = new Set([
-			...arm.matchAll(/argument\(&args,\s*"([^"]+)"\)/g),
-			...arm.matchAll(/Channel::from_argument\(&app,\s*&args,\s*"([^"]+)"\)/g),
-		].map(match => match[1]));
-		rustArguments.set(match, keys);
+		const keys = extractBloodArgs(arm);
+		const mainMarker = `if request.command == "${command}" {`;
+		const mainStart = mainBlood.indexOf(mainMarker);
+		if (mainStart >= 0) {
+			const nextMain = mainBlood.indexOf('\n    if request.command == "', mainStart + mainMarker.length);
+			const endMain = nextMain >= 0 ? nextMain : mainBlood.indexOf('\n    let result_val', mainStart + mainMarker.length);
+			const mainArm = mainBlood.slice(mainStart, endMain >= 0 ? endMain : mainStart + 2500);
+			for (const key of extractBloodArgs(mainArm)) keys.add(key);
+		}
+		bloodArguments.set(command, keys);
 	}
 	for (const command of allowedCommands) {
-		const expected = rustArguments.get(command) ?? new Set();
+		const expected = bloodArguments.get(command) ?? new Set();
 		const provided = frontendArguments.get(command) ?? new Set();
 		assert.deepEqual([...expected].filter(key => !provided.has(key)), [], `${command} frontend provides every dispatch argument`);
 		assert.deepEqual([...provided].filter(key => !expected.has(key)), [], `${command} frontend does not send unknown dispatch arguments`);
 	}
 
-	const tauriCommands = new Set([...tauri.matchAll(/case '([^']+)'/g)].map(match => match[1]));
-	assert.deepEqual(allowedCommands.filter(command => tauriCommands.has(command)), [], 'backend commands are not shadowed by Tauri host commands');
-	assert.match(tauri, /default:\s*return await tauriInvoke<T>\('desktop_dispatch', \{ command, args \}\)/);
-	assert.match(electron, /commands\.has\(command\)[\s\S]*?return backend\.invoke\(command, args\)/);
 	const electrobunHostCommands = new Set([...electrobun.matchAll(/case "([a-z0-9_]+)":/g)].map(match => match[1]));
 	assert.deepEqual([...electrobunHostCommands].filter(command => allowedCommands.includes(command)).sort(), ['updater_install', 'updater_ready'], 'Electrobun only overrides updater host commands');
 	assert.match(electrobun, /COMMANDS\.has\(command\)[\s\S]*?return await backend!\.invoke\(command, args\)/);
-	const electrobunApi = await source('../src/shared/lib/desktop-electrobun.ts');
 	assert.match(electrobunApi, /Electroview\.defineRPC<DesktopRPC>/);
-	assert.match(electrobunApi, /typeof message\.event === "string"|omegaEvent:/);
+	assert.match(electrobunApi, /omegaEvent:/);
 	assert.match(electrobunApi, /stageDropUrl/);
 	assert.match(electrobunApi, /get_image_base_url/);
 	assert.match(electrobunApi, /globalThis\.window\.omegaDesktop = api/);

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { readNoteClipboard, readNoteClipboardEvent } from '../src/pages/notes/ui/note-text-node/clipboard.ts';
 
 const clipboardItem = (values) => ({

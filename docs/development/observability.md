@@ -4,10 +4,11 @@ Levantamento de 05/12/2026 no commit `6a95f69` (v0.8.0), como parte do plano de 
 
 ## Cobertura de teste
 
-O comando de cobertura é report-only e roda com o mesmo harness dos testes:
+O comando de cobertura é report-only e roda com o mesmo harness Bun dos testes:
 
 ```sh
-yarn test:desktop:coverage
+make test-coverage
+# ou: cd apps/desktop && bun run test:coverage
 ```
 
 Linha de base medida em 05/12/2026 (556 testes passando):
@@ -42,10 +43,10 @@ Decisão: manter os `console.*` como telemetria e não trocar por texto novo na 
 ## Verificação
 
 ```sh
-yarn typecheck
-yarn test:desktop
-yarn test:desktop:coverage
-yarn test:backend
+make typecheck
+make test
+make test-coverage
+make test-backend
 ```
 
 Os Gates de CI em `.github/workflows/quality.yml` continuam sendo a validação de referência; cobertura e console são instrumentação local.

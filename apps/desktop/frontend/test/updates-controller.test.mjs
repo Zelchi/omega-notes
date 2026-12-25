@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { registerHooks } from 'node:module';
-import test from 'node:test';
+import { afterAll, mock } from 'bun:test';
+import { fileURLToPath } from 'node:url';
+import { test } from './bun-test.mjs';
 import { createRoot } from 'solid-js';
 
 const state = globalThis.__updatesControllerTest = {
@@ -11,28 +12,21 @@ const state = globalThis.__updatesControllerTest = {
 	installs: [],
 };
 
-registerHooks({
-	resolve(specifier, context, nextResolve) {
-		if (specifier === '../api/updates.repository' && context.parentURL?.endsWith('/features/check-for-updates/model/updates.controller.ts')) {
-			return {
-				url: `data:text/javascript,${encodeURIComponent(`
-					const state = globalThis.__updatesControllerTest;
-					export const updatesConfigured = async () => state.configured;
-					export const checkForUpdates = async () => state.candidates.shift() ?? null;
-					export const downloadUpdate = async (update, onEvent) => {
-						state.downloads.push(update.version);
-						onEvent({ event: 'Started', data: { contentLength: 10 } });
-						onEvent({ event: 'Progress', data: { chunkLength: 10 } });
-						onEvent({ event: 'Finished' });
-					};
-					export const installUpdate = async (update) => { state.installs.push(update.version); };
-				`)}`,
-				shortCircuit: true,
-			};
-		}
-		return nextResolve(specifier, context);
-	},
-});
+const repository = fileURLToPath(new URL('../src/features/check-for-updates/api/updates.repository.ts', import.meta.url));
+mock.module(repository, () => ({
+    updatesConfigured: async () => state.configured,
+    checkForUpdates: async () => state.candidates.shift() ?? null,
+    downloadUpdate: async (update, onEvent) => {
+        state.downloads.push(update.version);
+        onEvent({ event: 'Started', data: { contentLength: 10 } });
+        onEvent({ event: 'Progress', data: { chunkLength: 10 } });
+        onEvent({ event: 'Finished' });
+    },
+    installUpdate: async (update) => {
+        state.installs.push(update.version);
+    },
+}));
+afterAll(() => mock.restore());
 
 const reset = () => {
 	state.configured = true;

@@ -4,21 +4,29 @@ Aplicativo Astro do site público do Ômega Notes. Gera arquivos estáticos em `
 
 ## Executar
 
-Na raiz do repositório, com Node.js 22.12 ou superior:
+Com **Bun 1.4.5**, na raiz do repositório:
 
 ```sh
-yarn install --frozen-lockfile
-yarn dev:web
+make install-web
+make dev-web
 ```
 
 O site abre em `http://127.0.0.1:4321`.
 
-- `yarn check:web`: confere os tipos e os arquivos Astro.
-- `yarn build:web`: confere os tipos e gera o site em `apps/web/dist`.
-- `yarn preview:web`: abre uma prévia do build.
+- `make check-web`: confere os tipos e os arquivos Astro.
+- `make build-web`: confere os tipos e gera o site em `apps/web/dist`.
+- `make preview-web`: abre uma prévia do build.
 
-Também é possível executar `yarn dev`, `yarn run check`, `yarn build` e `yarn preview`
-diretamente nesta pasta.
+Também é possível executar os scripts do pacote diretamente nesta pasta:
+
+```sh
+cd apps/web
+bun install --frozen-lockfile
+bun run dev        # dev
+bun run check      # tipos e arquivos Astro
+bun run build      # check + build em dist/
+bun run preview    # prévia do build
+```
 
 ## Estrutura
 
@@ -47,7 +55,7 @@ barra customizada de 5px, com suporte a arraste e teclado.
 Use imports como `@/components/video-player.astro` e `@/styles/global.css`.
 O desktop permanece em `../desktop`, com seus próprios comandos e dependências.
 
-Ao alterar dependências, execute `yarn install` na raiz e inclua o `yarn.lock`
+Ao alterar dependências, execute `bun install` nesta pasta e inclua o `bun.lock`
 atualizado no commit. `@astrojs/check` precisa estar instalado para os comandos
 de verificação de tipos; o build estático sozinho não substitui essa verificação.
 
@@ -72,8 +80,8 @@ O Astro usa `site: "https://notes.zelchi.com"` e `base: "/"`.
 Ícone e vídeo usam `BASE_URL`. Para conferir o build de publicação localmente:
 
 ```sh
-yarn build:web
-yarn preview:web
+make build-web
+make preview-web
 ```
 
 Abra `http://127.0.0.1:4321/` nessa prévia. Ao mudar de domínio,

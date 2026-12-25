@@ -6,7 +6,7 @@ Em produção, o controlador agenda uma verificação depois que a janela fica o
 
 A ação Atualizar da bandeja executa a verificação e, se houver versão nova, continua para o download e a instalação no mesmo clique. A atualização disponível é mantida se a instalação não puder começar naquele momento.
 
-Ao instalar, o app baixa a versão, espera o salvamento das notas e dos estados registrados pelo fechamento e então verifica a assinatura Minisign e chama o instalador nativo pelo backend Rust.
+Ao instalar, o app baixa a versão, espera o salvamento das notas e dos estados registrados pelo fechamento e então verifica a assinatura Minisign e chama o instalador nativo pelo backend Blood.
 
 ## Falhas e limites
 
@@ -16,5 +16,5 @@ Sem fonte de atualização configurada, a verificação volta ao estado neutro d
 
 - [Controlador](../../apps/desktop/frontend/src/features/check-for-updates/model/updates.controller.ts)
 - [Botão](../../apps/desktop/frontend/src/features/check-for-updates/ui/check-for-updates-button.tsx)
-- [Atualizador Rust](../../apps/desktop/backend/src/updates.rs)
-- [Reinício e integração Electron](../../apps/desktop/bridge/electron/main.mjs)
+- [Atualizador Blood](../../apps/desktop/backend/src/updates.blood)
+- [Reinício e integração Electrobun](../../apps/desktop/app/electrobun/src/bun/index.ts)

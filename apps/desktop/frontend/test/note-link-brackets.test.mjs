@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import {
 	consumeBracketDeletion, decideBracketKey, detectBracketDeletion, LINK_BRACKET_INTERVAL, unwrapLinkBrackets,
 } from '../src/pages/notes/ui/note-text-node/link-brackets.ts';

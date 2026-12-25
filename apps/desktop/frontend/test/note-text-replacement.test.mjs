@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { EMPTY_CHARACTER } from '../src/pages/notes/lib/editable-text-dom.ts';
 import { prepareTextReplacement, remapSelectionForReplacement } from '../src/pages/notes/ui/note-text-node/text-replacement.ts';
 

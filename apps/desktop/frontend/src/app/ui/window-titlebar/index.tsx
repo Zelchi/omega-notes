@@ -1,4 +1,4 @@
-import "./electron.css";
+import "./drag-region.css";
 import Button from "@/shared/ui/button";
 import { Show, type Component } from "solid-js";
 import Icon from "@/shared/ui/icon";
@@ -62,8 +62,8 @@ const WindowTitlebar: Component<Props> = (props) => (
 		style={{ "background-color": props.backgroundTheme === "default" ? undefined : "transparent" }}>
 		<AsciiBackdrop theme={props.backgroundTheme} />
 		<div class={styles.left}>
-			<div class={styles.brand} data-omega-drag-region data-tauri-drag-region>
-				<img class={styles.mark} data-omega-drag-region data-tauri-drag-region src={iconUrl} alt="" />
+			<div class={styles.brand} data-omega-drag-region>
+				<img class={styles.mark} data-omega-drag-region src={iconUrl} alt="" />
 			</div>
 			<Show when={props.kanbanEnabled}>
 				<Button class={cx(styles.button, styles.kanbanButton)} type="button" disabled={!props.vaultName} aria-label={props.t("kanbanOpen")}
@@ -79,7 +79,7 @@ const WindowTitlebar: Component<Props> = (props) => (
 					<Icon name="clock" size={16} />
 				</Button>
 			</Show>
-			<div class={styles.drag} data-omega-drag-region data-tauri-drag-region />
+			<div class={styles.drag} data-omega-drag-region />
 		</div>
 		<Show when={props.vaultName}>
 			<Button class={styles.vaultName} type="button" onClick={() => props.vaultDialogOpen ? props.onVaultClick() : runAppAction(props.onVaultClick, "modal", props.vaultDialogOpen, props.vaultDialogCanHide)}>
@@ -88,7 +88,7 @@ const WindowTitlebar: Component<Props> = (props) => (
 		</Show>
 		<Show when={isDesktopRuntime()}>
 			<div class={styles.right}>
-				<div class={styles.drag} data-omega-drag-region data-tauri-drag-region />
+				<div class={styles.drag} data-omega-drag-region />
 				<div class={styles.controls} onPointerDown={(event) => event.stopPropagation()}>
 					<Show when={props.pdfEnabled}>
 						<Button class={styles.button} type="button" disabled={!props.vaultName}

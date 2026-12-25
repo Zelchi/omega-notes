@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { getZipTieStrokeOutcome, isZipTieModifierGesture } from '../src/pages/canvas/model/zip-tie-gesture.ts';
 
 test('zip-tie gesture requires unmodified Shift and distinguishes drawing from note click', () => {

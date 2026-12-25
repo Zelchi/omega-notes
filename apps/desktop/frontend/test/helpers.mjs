@@ -17,7 +17,10 @@ export const deferred = () => {
 };
 export const settle = async () => {
     for (let i = 0; i < 20; i++) await Promise.resolve();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    for (let i = 0; i < 20; i++) await Promise.resolve();
     await new Promise(resolve => setImmediate(resolve));
+    for (let i = 0; i < 20; i++) await Promise.resolve();
 };
 
 export const mockDesktop = invoke => {

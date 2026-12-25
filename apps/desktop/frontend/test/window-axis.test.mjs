@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import assert from 'node:assert/strict';
 import { occupiesWindowAxis } from '../src/app/model/window-axis.ts';
 

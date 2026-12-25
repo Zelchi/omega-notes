@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { expandDeletionRange, touchesProtectedTable } from '../src/pages/notes/ui/note-text-node/protected-table.ts';
 
 const table = (start, end) => ({ start, end, format: { block: { kind: 'table' } } });

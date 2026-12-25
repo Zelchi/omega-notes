@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { createRoot, createSignal } from 'solid-js';
 import { useKanban } from '../src/features/manage-kanban/model/controller.ts';
 import { readKanban } from '../src/features/manage-kanban/api/kanban.repository.ts';

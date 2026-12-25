@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 
 const source = async path => (await readFile(new URL(path, import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
 
-test('note text context menu uses the clipboard contract and grants Electron clipboard reads only to the trusted main frame', async () => {
-	const [node, controller, menu, editor, electron, ptBr, en] = await Promise.all([
+test('note text context menu uses the clipboard contract and keeps Electrobun navigation restricted', async () => {
+	const [node, controller, menu, editor, electrobun, ptBr, en] = await Promise.all([
 		source('../src/pages/notes/ui/note-text-node/index.tsx'),
 		source('../src/pages/notes/ui/note-text-node/controller.ts'),
 		source('../src/pages/notes/ui/note-text-node/context-menu.ts'),
 		source('../src/pages/notes/ui/note-canvas-editor/index.tsx'),
-		source('../../bridge/electron/main.mjs'),
+		source('../../app/electrobun/src/bun/index.ts'),
 		source('../lang/pt-br.json').then(JSON.parse),
 		source('../lang/en.json').then(JSON.parse),
 	]);
@@ -31,8 +31,8 @@ test('note text context menu uses the clipboard contract and grants Electron cli
 	const findController = await source('../src/features/find-in-note/model/controller.ts');
 	assert.match(findController, /const show = \(initialQuery\?: string\)/);
 	assert.match(findController, /if \(initialQuery !== undefined\) setQuery\(initialQuery\)/);
-	assert.equal((electron.match(/permission === 'clipboard-read'/g) ?? []).length, 2);
-	assert.match(electron, /permission === 'clipboard-read' && isTrustedMainAppFrame\(contents, details\.requestingUrl, details\.isMainFrame\)/);
+	assert.match(electrobun, /navigationRules = JSON\.stringify\(\["\^\*", "views:\/\/mainview\/\*", "http:\/\/127\.0\.0\.1:\*\/\*"\]\)/);
+	assert.match(electrobun, /will-navigate/);
 });
 
 test('Pomodoro and Kanban entry points and panels remain available in production', async () => {
@@ -228,10 +228,10 @@ test('PDF reader uses the shared custom scrollbar component', async () => {
 	assert.match(scrollbarStyle, /horizontalTrack: style\(\{[\s\S]*?bottom: "var\(--omega-scrollbar-bottom, 4px\)"/);
 });
 
-test('Electron grants PDF pointer lock only to the trusted main app frame', async () => {
-	const electron = await source('../../bridge/electron/main.mjs');
-	assert.equal((electron.match(/permission === 'pointerLock'/g) ?? []).length, 2);
-	assert.equal((electron.match(/permission === 'pointerLock' && isTrustedMainAppFrame\(contents, details\.requestingUrl, details\.isMainFrame\)/g) ?? []).length, 2);
+test('PDF reader pointer lock pan uses the document pointer lock lifecycle', async () => {
+	const reader = await source('../src/features/manage-pdfs/ui/pdf-reader.tsx');
+	assert.match(reader, /installPdfReaderPointerLockPan/);
+	assert.match(reader, /requestPointerLock/);
 });
 
 test('PDF highlight editor groups unmark with edit actions and centers color choices', async () => {
@@ -296,19 +296,17 @@ test('Shift-clicking Pomodoro Play starts the timer and hides the main window', 
 	assert.match(app, /<PomodoroPanel pomodoro=\{app\.pomodoro\} t=\{app\.t\} onHideWindow=\{app\.windowControls\.close\} \/>/);
 });
 
-test('Pomodoro focus completion can reveal a hidden window on both desktop hosts', async () => {
-	const [pomodoro, app, windowApi, electron, tauri] = await Promise.all([
+test('Pomodoro focus completion can reveal a hidden window in the Electrobun host', async () => {
+	const [pomodoro, app, windowApi, electrobun] = await Promise.all([
 		source('../src/features/pomodoro/model/controller.ts'),
 		source('../src/app/controller.ts'),
 		source('../src/app/api/window.repository.ts'),
-		source('../../bridge/electron/main.mjs'),
-		source('../src/shared/lib/desktop-tauri.ts'),
+		source('../../app/electrobun/src/bun/index.ts'),
 	]);
 	assert.match(pomodoro, /playPhaseChange && phase\(\) !== snapshot\.phase\) \{\s*onPhaseEnd\?\.\(\)/);
 	assert.match(app, /usePomodoro\(vaults\.activeVaultId, \(\) => \{\s*(?:if \(!preferences\.pomodoroEnabled\(\)\) return;\s*)?hideOtherWindows\("pomodoro"\);\s*pomodoro\.setOpen\(true\);\s*void showMainWindowIfHidden\(\)/);
 	assert.match(windowApi, /isDesktopRuntime\(\) && !\(await isMainWindowVisible\(\)\)\) await showMainWindow\(\)/);
-	assert.match(electron, /case 'window_is_visible': return window\.isVisible\(\)/);
-	assert.match(tauri, /case 'window_is_visible': return await webviewWindow\.isVisible\(\)/);
+	assert.match(electrobun, /case "window_is_visible": return mainWindow\?\.isVisible\(\) \?\? false;/);
 });
 
 test('Chat scroll position updates do not retrigger automatic follow-to-bottom', async () => {
@@ -317,9 +315,9 @@ test('Chat scroll position updates do not retrigger automatic follow-to-bottom',
 });
 
 test('tray Exit saves before calling the native app exit command', async () => {
-	const [controls, tauri] = await Promise.all([
+	const [controls, electrobun] = await Promise.all([
 		source('../src/app/model/window-controls.controller.ts'),
-		source('../../bridge/tauri/src/main.rs'),
+		source('../../app/electrobun/src/bun/index.ts'),
 	]);
 	const exit = controls.slice(controls.indexOf('const exit ='), controls.indexOf('\n\t};', controls.indexOf('const exit =')));
 	assert.match(exit, /await beforeClose\(\)/);
@@ -327,58 +325,27 @@ test('tray Exit saves before calling the native app exit command', async () => {
 	assert.doesNotMatch(exit, /if\s*\([^)]*beforeClose/);
 	assert.doesNotMatch(exit, /confirmClose\(/);
 	assert.doesNotMatch(exit, /showMainWindow\(\)|closeWindow\(\)/);
-	assert.match(tauri, /fn exit_app\(app: AppHandle\)\s*\{\s*app\.exit\(0\)/);
+	assert.match(electrobun, /case "exit_main_app": await quit\(\); return undefined;/);
+	assert.match(electrobun, /Promise\.race\(\[\s*backend\?\.stop\(\)\.catch\(console\.error\),\s*new Promise\(resolve => setTimeout\(resolve, 5000\)\),/);
+	assert.match(electrobun, /Utils\.quit\(\)/);
 });
 
-test('Linux and Windows tray Exit stay hidden and defer dispatch by 150ms', async () => {
-	const [electron, tauri] = await Promise.all([
-		source('../../bridge/electron/main.mjs'),
-		source('../../bridge/tauri/src/main.rs'),
-	]);
-	const exitClickStart = electron.indexOf('{ label: trayLabels.exit');
-	const exitClick = electron.slice(exitClickStart, electron.indexOf('\n    ]));', exitClickStart));
-	const quitStart = electron.indexOf('export function quit()');
-	const quit = electron.slice(quitStart, electron.indexOf('\nfunction validateSender', quitStart));
-	assert.match(exitClick, /if \(process\.platform === 'darwin'\) \{ show\(\); emit\('omega-tray-action', 'exit'\); \}\s*else setTimeout\(\(\) => emit\('omega-tray-action', 'exit'\), 150\)/);
-	assert.match(quit, /Promise\.race\([\s\S]*?backend\.stop\(\)[\s\S]*?5000/);
-	assert.match(quit, /process\.platform !== 'linux'[\s\S]*?tray\?\.destroy\(\)/);
-	assert.match(quit, /app\.exit\(0\)/);
-	const tauriExitStart = tauri.indexOf('"exit" => {');
-	const tauriExit = tauri.slice(tauriExitStart, tauri.indexOf('\n                    _ => {}', tauriExitStart));
-	assert.doesNotMatch(tauriExit, /show_window\(app\)/);
-	assert.match(tauriExit, /std::thread::spawn[\s\S]*?sleep\(std::time::Duration::from_millis\(150\)\)[\s\S]*?emit_tray_action\(&app, "exit"\)/);
+test('Electrobun tray visibility follows every app-driven window show or hide', async () => {
+	const electrobun = await source('../../app/electrobun/src/bun/index.ts');
+	assert.match(electrobun, /const showWindow = \(\): void => \{[\s\S]*?trayController\?\.setVisible\(true\);/);
+	assert.match(electrobun, /const hideWindow = \(\): void => \{[\s\S]*?trayController\?\.setVisible\(false\);/);
+	assert.match(electrobun, /case "hide_main_window": hideWindow\(\); return undefined;/);
+	assert.match(electrobun, /case "show_main_window": showWindow\(\); return undefined;/);
 });
 
-test('tray clicks open only the context menu on Windows', async () => {
-	const tauri = await source('../../bridge/tauri/src/main.rs');
-	assert.match(tauri, /\.show_menu_on_left_click\(true\)/);
-	assert.doesNotMatch(tauri, /on_tray_icon_event/);
-	assert.doesNotMatch(tauri, /MouseButton|TrayIconEvent/);
-});
-
-test('Tauri tray visibility follows every app-driven window show or hide', async () => {
-	const [desktop, tauri] = await Promise.all([
-		source('../src/shared/lib/desktop-tauri.ts'),
-		source('../../bridge/tauri/src/main.rs'),
-	]);
-	assert.match(desktop, /case 'hide_main_window': return await tauriInvoke\('hide_main_window'\)/);
-	assert.match(desktop, /case 'show_main_window': return await tauriInvoke\('show_main_window'\)/);
-	assert.match(tauri, /fn set_window_visibility\([\s\S]*?refresh_tray_menu\(app\)/);
-	assert.match(tauri, /fn hide_main_window\(app: AppHandle\) -> Result<\(\), String> \{\s*set_window_visibility\(&app, false\)/);
-	assert.match(tauri, /fn show_main_window\(app: AppHandle\) -> Result<\(\), String> \{\s*set_window_visibility\(&app, true\)/);
-	assert.match(tauri, /fn toggle_window_visibility\([\s\S]*?window\.is_visible\(\)[\s\S]*?set_window_visibility\(app, !visible\)/);
-});
-
-test('Tauri updater relaunches after installing and registers the native restart command', async () => {
-	const [updates, desktop, tauri] = await Promise.all([
+test('unified backend updater installs and relaunches across platforms through Electrobun', async () => {
+	const [updates, electrobun] = await Promise.all([
 		source('../src/features/check-for-updates/api/updates.repository.ts'),
-		source('../src/shared/lib/desktop-tauri.ts'),
-		source('../../bridge/tauri/src/main.rs'),
+		source('../../app/electrobun/src/bun/index.ts'),
 	]);
-	assert.match(updates, /await candidate\.install\(\);\s*await invoke\('relaunch_app'\)/);
-	assert.match(desktop, /case 'relaunch_app': return await tauriInvoke\('relaunch_app'\)/);
-	assert.match(tauri, /fn relaunch_app\(app: AppHandle\)\s*\{\s*app\.restart\(\)/);
-	assert.match(tauri, /generate_handler!\[[\s\S]*?relaunch_app/);
+	assert.match(updates, /invoke\('updater_install', \{ version: update\.version \}\)/);
+	assert.doesNotMatch(updates, /@tauri-apps\/plugin-updater/);
+	assert.match(electrobun, /case "updater_install":[\s\S]*?shouldRelaunchAfterInstall\(\)[\s\S]*?installAndRelaunch\(/);
 });
 
 test('startup centering is labeled as camera centering and does not move notes', async () => {
@@ -420,14 +387,13 @@ test('Pomodoro and Kanban shortcuts are configurable and Kanban is available in 
 });
 
 test('Features settings toggle Pomodoro, Kanban, PDF and AI features', async () => {
-	const [settings, aiToggle, controller, titlebar, tray, electron, tauri, pt, en] = await Promise.all([
+	const [settings, aiToggle, controller, titlebar, tray, electrobunTray, pt, en] = await Promise.all([
 		source('../src/features/change-preferences/ui/settings-dialog/index.tsx'),
 		source('../src/features/change-preferences/ui/settings-dialog/ai-features-toggle.tsx'),
 		source('../src/app/controller.ts'),
 		source('../src/app/ui/window-titlebar/index.tsx'),
 		source('../src/app/api/tray.repository.ts'),
-		source('../../bridge/electron/main.mjs'),
-		source('../../bridge/tauri/src/main.rs'),
+		source('../../app/electrobun/src/bun/tray.ts'),
 		source('../lang/pt-br.json'),
 		source('../lang/en.json'),
 	]);
@@ -451,25 +417,21 @@ test('Features settings toggle Pomodoro, Kanban, PDF and AI features', async () 
 	assert.match(pt, /"pdfFeature": "Leitor de PDF"/);
 	assert.match(en, /"pdfFeature": "PDF Reader"/);
 	assert.match(tray, /pomodoroEnabled: boolean/);
-	assert.match(electron, /enabled: trayPomodoroEnabled/);
-	assert.match(electron, /typeof args\.pomodoroEnabled !== 'boolean'/);
-	assert.match(tauri, /set_enabled\(pomodoro_enabled\)/);
+	assert.match(electrobunTray, /enabled: this\.pomodoroEnabled/);
+	assert.match(electrobunTray, /"pomodoroEnabled"/);
 	assert.equal(JSON.parse(pt).settingsCategoryFeatures, 'Features');
 	assert.equal(JSON.parse(en).settingsCategoryFeatures, 'Features');
 });
 
-test('Electron and Tauri enforce one app instance and focus the existing window', async () => {
-	const [electron, tauri, tauriCargo] = await Promise.all([
-		source('../../bridge/electron/main.mjs'),
-		source('../../bridge/tauri/src/main.rs'),
-		source('../../bridge/tauri/Cargo.toml'),
+test('Electrobun enforces one app instance and focuses the existing window', async () => {
+	const [electrobun, singleInstance] = await Promise.all([
+		source('../../app/electrobun/src/bun/index.ts'),
+		source('../../app/electrobun/src/bun/single-instance.ts'),
 	]);
-	assert.match(electron, /if \(!app\.requestSingleInstanceLock\(\)\) app\.exit\(0\)/);
-	assert.ok(electron.indexOf('if (!app.requestSingleInstanceLock())') < electron.indexOf('tray = new Tray(trayIcons.idle)'));
-	assert.match(electron, /app\.on\('second-instance', \(\) => \{ if \(window\) show\(\); \}\)/);
-	assert.match(tauriCargo, /tauri-plugin-single-instance = "2"/);
-	assert.ok(tauri.indexOf('.plugin(tauri_plugin_single_instance::init(') < tauri.indexOf('.plugin(tauri_plugin_dialog::init())'));
-	assert.match(tauri, /tauri_plugin_single_instance::init\(\|app, _args, _cwd\|\s*\{\s*show_window\(app\)\s*\}\)/);
+	assert.match(electrobun, /acquireSingleInstance\(\{[\s\S]*?onFocus: \(\) => \{ if \(mainWindow\) showWindow\(\); \}/);
+	assert.match(electrobun, /if \(!instance\.acquired\) \{\s*process\.exit\(0\);/);
+	assert.ok(electrobun.indexOf('acquireSingleInstance(') < electrobun.indexOf('new Tray('));
+	assert.match(singleInstance, /SHOW/);
 });
 
 test('Kanban card details link to notes instead of exposing a description', async () => {
@@ -500,8 +462,8 @@ test('media catalog offers confirmed global deletion from the right-click menu',
 	const [catalog, view, backend, command] = await Promise.all([
 		source('../src/pages/notes/ui/media-catalog-dialog/controller.ts'),
 		source('../src/pages/notes/ui/media-catalog-dialog/index.tsx'),
-		source('../../backend/src/images/service.rs'),
-		source('../../backend/src/dispatch.rs'),
+		source('../../backend/src/images/service.blood'),
+		source('../../backend/src/dispatch.blood'),
 	]);
 	assert.match(view, /onContextMenu=\{\(event\) => props\.catalog\.openContextMenu\(media, event/);
 	assert.match(view, /data-media-context-menu/);
@@ -514,7 +476,7 @@ test('media catalog offers confirmed global deletion from the right-click menu',
 	assert.doesNotMatch(catalog + view, /\b(?:confirm|alert)\s*\(/);
 	assert.match(backend, /remove_media_reference_from_note_file/);
 	assert.match(backend, /delete_media_from_all_vaults/);
-	assert.match(command, /"delete_note_media"\s*=>/);
+	assert.match(command, /if command == "delete_note_media"/);
 });
 
 test('vault deletion uses the shared confirmation dialog and its destructive style', async () => {
@@ -701,14 +663,11 @@ test('Lo-fi radio controls remain in Pomodoro while its player lives for the app
 });
 
 test('tray menu presents Play/Pause while starting playback or toggling mute', async () => {
-	const [tray, controller, player, electron, electronTray, tauri, tauriBridge, pt, en] = await Promise.all([
+	const [tray, controller, player, electrobunTray, pt, en] = await Promise.all([
 		source('../src/app/api/tray.repository.ts'),
 		source('../src/app/controller.ts'),
 		source('../src/features/lofi-player/model/player.tsx'),
-		source('../../bridge/electron/main.mjs'),
-		source('../../bridge/electron/tray-menu.mjs'),
-		source('../../bridge/tauri/src/main.rs'),
-		source('../src/shared/lib/desktop-tauri.ts'),
+		source('../../app/electrobun/src/bun/tray.ts'),
 		source('../lang/pt-br.json').then(JSON.parse),
 		source('../lang/en.json').then(JSON.parse),
 	]);
@@ -718,30 +677,22 @@ test('tray menu presents Play/Pause while starting playback or toggling mute', a
 	assert.match(controller, /case "music-play-pause": toggleTrayMusic\(\)/);
 	assert.match(controller, /case "music-next": lofiPlayer\.nextSource\(\)/);
 	assert.match(player, /isNoteMediaPlaying\(\) \|\| muted\(\) \|\| pomodoroMuted\(\) \? 0 : volume\(\)/);
-	assert.match(electron, /musicPlaying: trayMusicPlaying/);
-	assert.match(electronTray, /music: musicPlaying \? labels\.musicPause : labels\.musicPlay/);
-	assert.match(electron, /'music-play-pause'/);
-	assert.match(electron, /'music-next'/);
-	assert.match(tauri, /music_playing/);
-	assert.match(tauri, /set_icon\(Some\(image\)\)/);
-	assert.match(tauri, /tray_icon_variant\([\s\S]*?running,[\s\S]*?music_playing/);
-	assert.match(tauri, /labels\.music_pause[\s\S]*labels\.music_play/);
-	assert.match(tauri, /"music-play-pause" => emit_tray_action\(app, "music-play-pause"\)/);
-	assert.match(tauri, /"music-next"/);
-	assert.match(tauriBridge, /musicPlaying: args\.musicPlaying/);
+	assert.match(electrobunTray, /musicPlaying: this\.musicPlaying/);
+	assert.match(electrobunTray, /music: state\.musicPlaying \? labels\.musicPause : labels\.musicPlay/);
+	assert.match(electrobunTray, /"music-play-pause"/);
+	assert.match(electrobunTray, /"music-next"/);
 	assert.equal(pt.musicPlayerPlay, 'Reproduzir música');
 	assert.equal(pt.musicPlayerPause, 'Pausar música');
 	assert.equal(en.musicPlayerPlay, 'Play music');
 	assert.equal(en.musicPlayerPause, 'Pause music');
-	assert.doesNotMatch([tray, controller, electron, electronTray, tauri, tauriBridge].join(''), /music-toggle-mute|musicMuted|musicMute|musicUnmute/);
+	assert.doesNotMatch([tray, controller, electrobunTray].join(''), /music-toggle-mute|musicMuted|musicMute|musicUnmute/);
 	assert.equal(pt.trayPomodoroStart, 'Iniciar relógio');
 	assert.equal(pt.trayPomodoroPause, 'Pausar relógio');
 	assert.equal(pt.trayPomodoroReset, 'Reiniciar relógio');
 	assert.equal(en.trayPomodoroStart, 'Start timer');
 	assert.equal(en.trayPomodoroReset, 'Reset timer');
 	assert.doesNotMatch(tray, /pomodoro-next/);
-	assert.doesNotMatch(electron, /trayLabels\.next|pomodoro-next/);
-	assert.doesNotMatch(tauri, /"next" => emit_tray_action\(app, "pomodoro-next"\)/);
+	assert.doesNotMatch(electrobunTray, /pomodoro-next/);
 });
 
 test('Pomodoro settings overlay the timer without changing its layout', async () => {

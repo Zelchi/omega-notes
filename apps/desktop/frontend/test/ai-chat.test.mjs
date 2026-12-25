@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { createRoot, createSignal } from 'solid-js';
 import { useAiChat } from '../src/features/chat-with-ai/model/ai-chat.controller.ts';
 import { deferred, settle } from './helpers.mjs';

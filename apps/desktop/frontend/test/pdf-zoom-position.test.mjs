@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { createPdfReaderZoomController, findPdfReaderZoomAnchor } from '../src/features/manage-pdfs/model/zoom-position.ts';
 
 const findAnchor = (page, bounds, point) =>

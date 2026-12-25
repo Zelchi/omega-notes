@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import assert from 'node:assert/strict';
 import { createRoot, createSignal } from 'solid-js';
 import { useStudies } from '../src/features/study-notes/model/controller.ts';

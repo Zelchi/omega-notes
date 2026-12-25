@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import {
 	createPdfReaderNavigationController, handlePdfReaderWheelPageNavigation,
 } from '../src/features/manage-pdfs/model/reader-controls.ts';

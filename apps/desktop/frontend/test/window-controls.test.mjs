@@ -1,6 +1,7 @@
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
+import { afterAll, mock } from 'bun:test';
+import { fileURLToPath } from 'node:url';
 import { createRoot } from 'solid-js';
 import { deferred } from './helpers.mjs';
 
@@ -12,30 +13,32 @@ const state = globalThis.__windowControlsTest = {
 };
 globalThis.window = { omegaDesktop: {} };
 
-registerHooks({
-    resolve(specifier, context, nextResolve) {
-        if (specifier === '../api/window.repository' && context.parentURL?.endsWith('/app/model/window-controls.controller.ts')) {
-            return {
-                url: `data:text/javascript,${encodeURIComponent(`
-                    const state = globalThis.__windowControlsTest;
-                    export const isWindowMaximized = () => { const query = deferred(); state.queries.push(query); return query.promise; };
-                    export const getWindowAxisSizes = () => { const query = deferred(); state.sizeQueries.push(query); return query.promise; };
-                    export const onWindowResized = async (handler) => { state.resizeRegistered = true; state.resizeHandler = handler; return () => {}; };
-                    export const confirmCloseWithoutSaving = async () => false;
-                    export const exitMainApp = async () => {};
-                    export const hideMainWindow = async () => {};
-                    export const isGnomeDesktop = async () => false;
-                    export const minimizeWindow = async () => {};
-                    export const onWindowCloseRequested = async () => () => {};
-                    export const toggleWindowMaximize = async () => {};
-                    function deferred() { let resolve; const promise = new Promise(r => resolve = r); return { promise, resolve }; }
-                `)}`,
-                shortCircuit: true,
-            };
-        }
-        return nextResolve(specifier, context);
+const repository = fileURLToPath(new URL('../src/app/api/window.repository.ts', import.meta.url));
+mock.module(repository, () => ({
+    isWindowMaximized: () => {
+        const query = deferred();
+        state.queries.push(query);
+        return query.promise;
     },
-});
+    getWindowAxisSizes: () => {
+        const query = deferred();
+        state.sizeQueries.push(query);
+        return query.promise;
+    },
+    onWindowResized: async (handler) => {
+        state.resizeRegistered = true;
+        state.resizeHandler = handler;
+        return () => {};
+    },
+    confirmCloseWithoutSaving: async () => false,
+    exitMainApp: async () => {},
+    hideMainWindow: async () => {},
+    isGnomeDesktop: async () => false,
+    minimizeWindow: async () => {},
+    onWindowCloseRequested: async () => () => {},
+    toggleWindowMaximize: async () => {},
+}));
+afterAll(() => mock.restore());
 
 test('registers resize listener first and only applies the latest maximized and work-area query', async () => {
     const { useWindowControls } = await import('../src/app/model/window-controls.controller.ts');

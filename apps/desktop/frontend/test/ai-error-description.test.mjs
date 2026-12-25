@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { AiRequestError, describeAiFailure } from '../src/features/chat-with-ai/model/error-detail.ts';
 import { collectReferenceTitles } from '../src/features/chat-with-ai/model/reference-titles.ts';
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { handleVaultActionsBackgroundClick } from '../src/features/manage-vault/ui/vault-dialog/action-click.ts';
 
 test('vault action hit area toggles only when the background itself is clicked', () => {

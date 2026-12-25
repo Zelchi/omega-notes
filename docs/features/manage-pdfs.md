@@ -38,10 +38,9 @@ do conteúdo original do PDF; cada retângulo usa coordenadas normalizadas por p
 ## Leitura local
 
 O frontend usa PDF.js (`pdfjs-dist`) e carrega seu worker sob demanda. CMaps,
-fontes padrão, perfis ICC e módulos WASM são empacotados com o frontend. Electron
-serve esses assets por uma rota estática allowlistada do protocolo
-`omega-image://static`; Tauri e o Vite de desenvolvimento os carregam por URLs
-locais relativas. O PDF em si nunca é enviado por IPC ou Base64: o backend serve
+fontes padrão, perfis ICC e módulos WASM são empacotados com o frontend. O
+Electrobun e o Vite de desenvolvimento carregam esses assets por URLs locais
+relativas. O PDF em si nunca é enviado por IPC ou Base64: o backend serve
 somente um documento presente no catálogo, identificado por IDs canônicos, por
 um servidor local em `127.0.0.1` com token e suporte a `Range`.
 
@@ -51,10 +50,10 @@ confiável: o leitor renderiza páginas e não executa scripts ou ações embuti
 ## Verificações
 
 ```sh
-yarn typecheck
-yarn test:desktop
-cargo test --manifest-path apps/desktop/backend/Cargo.toml
+make typecheck
+make test
+make test-backend
 ```
 
-Os assets estáticos também são verificados nos builds de produção dos frontends
-Electron e Tauri. Builds do host Tauri/Windows devem ser executados em Windows.
+Os assets estáticos também são verificados no build do frontend (`make build`) e
+no empacotamento Electrobun. Builds do instalador Windows devem ser executados em Windows.

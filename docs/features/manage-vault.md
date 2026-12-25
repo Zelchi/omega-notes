@@ -14,4 +14,4 @@ O desktop mantém registro, diretórios e notas isolados por vault. A exclusão 
 
 - [Controlador](../../apps/desktop/frontend/src/features/manage-vault/model/vaults.controller.ts)
 - [Entidade e repositórios](../../apps/desktop/frontend/src/entities/vault/)
-- [Comandos desktop](../../apps/desktop/backend/src/vaults/commands.rs)
+- [Comandos desktop](../../apps/desktop/backend/src/vaults/commands.blood)

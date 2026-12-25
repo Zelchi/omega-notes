@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { canResolvePastedUrl, pastedUrl, resolvePastedLink } from '../src/features/paste-url-link/model/pasted-link.ts';
 
 test('pasted values are accepted only as a single external URL', () => {

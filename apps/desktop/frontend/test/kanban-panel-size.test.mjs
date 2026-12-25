@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from './bun-test.mjs';
 import { getKanbanLayoutColumnCount, getKanbanPanelSnapPoints, getKanbanPanelWidthLimits, getKanbanPanelStage, resizeKanbanPanelForViewport, snapKanbanPanelWidth } from '../src/features/manage-kanban/model/panel-size.ts';
 import { sidePanelViewportGutter, sidePanelWidth } from '../src/shared/lib/side-panel-layout.ts';
 
