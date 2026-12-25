@@ -1,5 +1,13 @@
 # Histórico de atualizações
 
+## v0.9.1
+
+### IA e OpenCode
+
+- Corrigida a integração com OpenCode CLI v2 no Linux: autenticação HTTP Basic v2 (`opencode` + senha via `OPENCODE_PASSWORD`), configuração isolada, instruções do agente, permissões apenas para ferramentas de notas e mesclagem dos provedores/modelos do usuário.
+- O streaming voltou a funcionar com os eventos SSE v2 (`session.text.delta`, `session.execution.succeeded`/`failed`), o modelo selecionado é aplicado na sessão e os erros do OpenCode são classificados para o Chat.
+- A lista de modelos agora respeita o que está habilitado no Console/workspace do OpenCode: aparecem apenas modelos ativos de provedores ativos, como os modelos habilitados do OpenCode Go, em vez do catálogo estático completo.
+
 ## v0.9.0
 
 ### Arquitetura e Desempenho

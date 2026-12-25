@@ -17,6 +17,22 @@ test "cli versions and antigravity errors map like the Rust provider" {
     assert omega_notes.cli_session.antigravity_error_code("something else") == "AI_ANTIGRAVITY_REQUEST_FAILED"
 }
 
+test "opencode v2 errors config merge and instructions match the CLI contract" {
+    assert omega_notes.cli_session.opencode_model_parts("opencode-go/deepseek-v4.1-flash") == ("opencode-go", "deepseek-v4.1-flash")
+    assert omega_notes.cli_session.opencode_error_code_response(401u64, "{\"_tag\":\"UnauthorizedError\",\"message\":\"Authentication required\"}", false) == "AI_OPENCODE_AUTH_FAILED"
+    assert omega_notes.cli_session.opencode_error_code_value(std.json.Value.parse("{\"type\":\"provider.auth\",\"message\":\"Invalid API key provided\",\"status\":401}") catch { std.json.Bad { .. } => std.json.Value.Null }, false) == "AI_OPENCODE_AUTH_FAILED"
+    assert omega_notes.cli_session.opencode_error_code_response(0u64, "{\"code\":\"subscription_required\",\"message\":\"subscription required\"}", true) == "AI_OPENCODE_GO_SUBSCRIPTION_REQUIRED"
+    assert omega_notes.cli_session.opencode_error_code_response(429u64, "{}", false) == "AI_OPENCODE_LIMIT_REACHED"
+    assert omega_notes.cli_session.opencode_error_code_response(503u64, "{}", false) == "AI_OPENCODE_SERVICE_FAILED"
+    assert omega_notes.cli_session.opencode_error_code_response(0u64, "{\"type\":\"provider.model_not_found\",\"message\":\"model not found\"}", false) == "AI_OPENCODE_MODEL_UNAVAILABLE"
+    let chat_instructions: str = omega_notes.ai.ai_instructions_for_purpose("chat")
+    assert chat_instructions.contains("note assistant") && chat_instructions.contains("link_note_mentions")
+    assert omega_notes.ai.ai_instructions_for_purpose("study-generation").contains("structured study material")
+    let debug_output: str = "[{\"type\":\"document\",\"info\":{\"providers\":{\"custom\":{\"settings\":{\"apiKey\":\"***\",\"baseURL\":\"http://127.0.0.1:9/v1\"}}},\"model\":\"custom/model\"}}]"
+    let fragments: str = omega_notes.cli_session.opencode_debug_config_fragments(debug_output)
+    assert fragments.contains("\"providers\"") && fragments.contains("http://127.0.0.1:9/v1") && fragments.contains("\"model\":\"custom/model\"") && !fragments.contains("***")
+}
+
 test "cli workspace resolution and antigravity cleanup stay isolated" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("omega-cli-ws")?

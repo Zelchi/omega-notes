@@ -122,7 +122,7 @@ pub fn antigravity_env() -> Vec<str> needs { std.sys.Env } {
 pub fn ai_cli_models(
     app: omega_notes.app.runtime.AppContext,
     provider: str,
-) -> std.json.Value needs { std.sys.Env, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
+) -> std.json.Value needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Stdio } fails { omega_notes.app.runtime.RuntimeError } {
     ai_cli_models_env(app, provider, antigravity_env())?
 }
 
@@ -130,7 +130,7 @@ pub fn ai_cli_models_env(
     app: omega_notes.app.runtime.AppContext,
     provider: str,
     agy_env: Vec<str>,
-) -> std.json.Value needs { std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
+) -> std.json.Value needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Stdio } fails { omega_notes.app.runtime.RuntimeError } {
     if app.ai.cli_connections.lookup(provider.clone()) is .None {
         fail aerr("AI_DISCONNECTED")
     }
@@ -209,40 +209,15 @@ pub fn ai_cli_models_env(
         }
         return json_value("[${std.text.join(items, ",")}]")
     }
-    let program: str = cli_program(provider) ?? ""
-    let models = run_cli(program, ["models", "--standalone"], "", 10_000)
-    if models is .None {
+    if provider != "opencode" {
         fail aerr("AI_OPENCODE_CLI_FAILED")
     }
-    let (ok, output) = models ?? (false, "")
-    if !ok {
-        fail aerr("AI_OPENCODE_CLI_FAILED")
-    }
-    let models: Vec<str> = Vec.new()
-    let seen: Set<str> = Set.new<str>()
-    let len: u64 = output.len()
-    let pos: u64 = 0u64
-    while pos <= len {
-        let nl: Option<u64> = try { .Some(output.find_from("\n", pos)?) } catch { NotFound { .. } => .None }
-        let next: u64 = match nl { .Some(v) => v, .None => len }
-        let line: str = output[pos..next].trim().clone()
-        if !line.is_empty() {
-            let slash_opt: Option<u64> = try { .Some(line.find_from("/", 0u64)?) } catch { NotFound { .. } => .None }
-            match slash_opt {
-                .Some(slash) => {
-                    let provider_part: str = line[0..slash].clone()
-                    let name: str = line[slash + 1u64..].clone()
-                    let supported: bool = !name.is_empty() && (provider_part == "opencode-go" || (provider_part == "opencode" && !name.ends_with("-free") && name != "big-pickle"))
-                    if supported && !seen.contains(line.clone()) {
-                        seen.insert(line.clone())
-                        models.push(line.clone())
-                    }
-                },
-                .None => {},
-            }
-        }
-        if nl is .None { break }
-        pos = next + 1u64
+    let program: str = cli_program(provider.clone()) ?? "opencode"
+    let workdir: str = std.path.join(app.cache.clone(), "opencode-models")
+    let available_opt: Option<Vec<str>> = omega_notes.cli_session.opencode_available_models(program, workdir)
+    let models: Vec<str> = match available_opt {
+        .Some(list) => list,
+        .None => fail aerr("AI_OPENCODE_CLI_FAILED"),
     }
     if models.len() == 0u64 { fail aerr("AI_OPENCODE_MODELS_UNAVAILABLE") }
     let items: Vec<str> = Vec.new()

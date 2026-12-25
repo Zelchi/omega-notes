@@ -117,9 +117,11 @@ balão, e permitem interpretar mensagens anteriores sem confundir com a nota atu
 
 ## Contexto separado por vault
 
-- No Codex, cada ID de vault possui uma thread própria no App Server. Claude,
-  OpenCode e Antigravity iniciam uma sessão nova em cada envio do Chat, com o histórico recente do
-  respectivo provedor e vault. Renomear o vault preserva essa associação.
+- No Codex, cada ID de vault possui uma thread própria no App Server. OpenCode
+  mantém uma sessão nativa por vault no servidor privado e reutiliza o
+  histórico; Claude e Antigravity iniciam uma sessão nova em cada envio do Chat,
+  com o histórico recente do respectivo provedor e vault. Renomear o vault preserva
+  essa associação.
 - Trocar de vault solicita a interrupção da resposta anterior. Eventos atrasados
   continuam associados ao vault, à conexão e à solicitação de origem.
 - As ferramentas recebem a pasta autorizada pelo backend Blood. A IA não pode fornecer
@@ -150,13 +152,11 @@ mensagem inclui o histórico recente do vault: até 40 mensagens e 60 mil caract
 O histórico mantém até 50 mensagens, contando mensagens do usuário e respostas
 da IA separadamente. Ao exceder esse total, as mais antigas são apagadas da
 interface e do arquivo; arquivos maiores também são reduzidos ao serem carregados.
-Claude usa `--no-session-persistence`. As sessões nativas criadas no banco do
-OpenCode são excluídas ao terminar ou interromper a resposta; o identificador
-em `opencode-workspace/session.json` permite repetir a limpeza se houver uma
-interrupção do aplicativo. Uma falha de limpeza é apresentada no Chat e pode
-impedir o próximo envio até ser resolvida. Logs e credenciais já administrados
-pelos CLIs continuam sob responsabilidade desses programas. A limpeza usa
-configuração isolada e mantém o registro até a CLI confirmar a exclusão.
+Claude usa `--no-session-persistence`. O OpenCode guarda o identificador da
+sessão nativa em `opencode-workspace/session.json` para continuar a conversa no
+banco do OpenCode e troca o modelo pela API da sessão quando necessário. Logs e
+credenciais já administrados pelos CLIs continuam sob responsabilidade desses
+programas.
 Tokens e chaves de API não são guardados pelo Ômega Notes nessa pasta.
 
 ## Criar vínculos com ajuda da IA
@@ -315,12 +315,21 @@ modelo resolvido pelo CLI. Default não força um modelo; o CLI resolve o padrã
 disponível para a conta e o ambiente.
 Falhas de conexão ao servidor de ferramentas de notas recebem um aviso
 específico e interrompem a solicitação antes de uma resposta sem acesso ao vault.
-A listagem de modelos exige OpenCode CLI v2. O catálogo vem de `opencode models --standalone`,
-filtrado para incluir IDs `opencode-go/` e os modelos pagos de `opencode/` (Zen).
-Modelos `opencode/` com sufixo `-free` e Big Pickle são ocultados. A lista não é limitada aos
-primeiros 500 modelos e não contém uma opção Default artificial.
-Os envios usam `opencode run --standalone --format json`, com um servidor
-privado, configuração v2 e o diretório do vault definido explicitamente.
+A listagem de modelos exige OpenCode CLI v2. Ela consulta um servidor OpenCode v2
+privado (`/api/model` e `/api/provider`) e respeita o que está habilitado no
+Console/workspace: mantém apenas modelos `enabled` cujo provedor esteja com
+`activation: enabled`, restritos a IDs `opencode-go/` e aos modelos pagos de
+`opencode/` (Zen). Modelos `opencode/` com sufixo `-free` e Big Pickle são
+ocultados. A lista não é limitada aos primeiros 500 modelos e não contém uma
+opção Default artificial.
+Os envios usam um servidor persistente `opencode serve` privado em `127.0.0.1`,
+com HTTP Basic (`opencode` e senha aleatória via `OPENCODE_PASSWORD` /
+`OPENCODE_SERVER_PASSWORD`), configuração v2 isolada por
+`OPENCODE_CONFIG_CONTENT`/`OPENCODE_CONFIG_DIR` e provedores/modelo do usuário
+mesclados por `opencode debug config --standalone` sem valores redigidos. O
+modelo é aplicado em `/api/session/{id}/model` e o streaming usa SSE
+(`/api/event`: `session.text.delta`, `session.execution.succeeded` e
+`session.execution.failed`); o cancelamento chama `/interrupt`.
 O agente usa `agents.omega.system`, permissões ordenadas e `mcp.servers.omega`,
 com Code Mode desativado para disponibilizar diretamente as ferramentas de consulta de notas.
 Fast fica indisponível nesses dois adaptadores. No OpenCode, os seletores de

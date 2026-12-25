@@ -202,6 +202,7 @@ priv fn handle_long_request(
     std.sys.Random,
     std.sys.Clock,
     std.sys.Stdio,
+    std.sys.Net,
     http.Client,
     std.sys.Env,
 } {
@@ -417,6 +418,7 @@ pub fn long_worker(
     std.sys.Random,
     std.sys.Clock,
     std.sys.Stdio,
+    std.sys.Net,
     http.Client,
     std.sys.Env,
 } {

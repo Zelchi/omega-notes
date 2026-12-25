@@ -1,6 +1,6 @@
 Package {
     name: "omega_notes_blood"
-    version: "0.9.0"
+    version: "0.9.1"
     src: "."
     entry: "omega_notes.main.main"
     batches: [
