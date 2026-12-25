@@ -95,8 +95,6 @@ test('release prepare synchronizes Electrobun and Blood updater configs', async 
 		encoding: 'utf8',
 	});
 	assert.equal(result.status, 0, result.stderr);
-	const endpoint = 'https://github.com/example/omega-notes/releases/latest/download/native-latest.json';
-	assert.deepEqual(JSON.parse(await readFile(join(desktop, 'app/updater.json'), 'utf8')), { endpoint, pubkey: 'fixture-public-key' });
 	assert.match(await readFile(join(desktop, 'app/electrobun/electrobun.config.ts'), 'utf8'), /version: "0.9.0"/);
 	assert.match(await readFile(join(desktop, 'backend/package.blood'), 'utf8'), /version: "0.9.0"/);
 	const blood = await readFile(join(desktop, 'backend/src/updater_config.blood'), 'utf8');
@@ -114,7 +112,6 @@ test('packaging preserves upgrade compatibility for Electron Linux and Electrobu
 	assert.match(builder, /main: app\/electron\/dist\/main\.mjs/);
 	assert.match(builder, /from: backend/);
 	assert.match(builder, /omega-notes-backend/);
-	assert.match(builder, /^\s*-\s*"!app\/updater\.json"\s*$/m);
 	assert.match(builder, /pkexec/);
 	const packageScript = await readFile(new URL('../../../../scripts/package.mjs', import.meta.url), 'utf8');
 	assert.match(packageScript, /mkdir\(release, \{ recursive: true \}\)/);

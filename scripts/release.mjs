@@ -29,7 +29,6 @@ const endpoint = `https://github.com/${repository}/releases/latest/download/nati
 
 if (command === 'prepare') {
     await Promise.all([
-        writeFile(join(desktop, 'app/updater.json'), JSON.stringify({ endpoint, pubkey: publicKey }, null, 2) + '\n'),
         writeFile(electrobunConfigPath, electrobunConfig.replace(/(version:\s*")[^"]+(")/, `$1${version}$2`)),
         writeFile(backendPackagePath, backendPackage.replace(/(version:\s*")[^"]+(")/, `$1${version}$2`)),
         writeFile(join(desktop, 'backend/src/updater_config.blood'),

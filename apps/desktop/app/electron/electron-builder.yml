@@ -14,7 +14,6 @@ files:
   - "!app/electron/dist/smoke.mjs"
   - app/icons/**
   - app/backend-commands.json
-  - "!app/updater.json"
   - package.json
   - "!node_modules/**"
 extraMetadata:

@@ -11,7 +11,6 @@ apps/desktop/
     icons/                   Ícones compartilhados (app, tray e hicolor)
     backend-commands.json    Allowlist compartilhada dos comandos de backend
     key.txt                  Chave pública Minisign do updater
-    updater.json             Endpoint e chave pública para geração de updater_config.blood
   packaging/
     windows/                 Instalador NSIS do Windows (compatível com upgrades ≤ v0.8.15)
 apps/web/                    Site Astro independente
