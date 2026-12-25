@@ -18,7 +18,7 @@ No Linux, `apps/desktop/bridge/electron/preload.cjs` implementa o contrato por I
 
 No Windows, `apps/desktop/bridge/tauri` implementa o mesmo contrato com APIs Tauri e chama `DesktopBackend` do crate compartilhado em processo. O crate contém os serviços de notas, vaults, estudos, IA, timer e updates. O host fornece diretórios e eventos; a lógica de domínio permanece no backend.
 
-Os nomes e campos de argumentos dos 90 comandos do backend são conferidos entre os consumidores frontend, `backend/src/dispatch.rs` e `bridge/electron/backend-commands.json`. O Electron aplica a lista como allowlist; o caminho padrão do Tauri encaminha comando e argumentos sem tradução a `desktop_dispatch`. `desktop-command-contract.test.mjs` cobre esse contrato, e `desktop-channel-contract.test.mjs` cobre os streams persistentes e seus transports. Comandos específicos do host continuam implementados nos respectivos adapters.
+Os nomes e campos de argumentos dos 90 comandos do backend são conferidos entre os consumidores frontend, `backend/src/dispatch.rs` e `bridge/backend-commands.json`. O Electron aplica a lista como allowlist; o caminho padrão do Tauri encaminha comando e argumentos sem tradução a `desktop_dispatch`. `desktop-command-contract.test.mjs` cobre esse contrato, e `desktop-channel-contract.test.mjs` cobre os streams persistentes e seus transports. Comandos específicos do host continuam implementados nos respectivos adapters.
 
 Os canais de `stream_note_summaries` e `read_studies` podem continuar emitindo eventos depois da resposta RPC; `shared/lib/desktop.ts` os mantém registrados até o evento `exit`. Electron e Tauri encaminham esses eventos pelo contrato `omega:channel`, e `backend/src/dispatch.rs` associa cada comando ao argumento de canal correspondente.
 
@@ -78,7 +78,7 @@ Inventário de 05/12/2026. "Contrato comum" é o teste que roda em qualquer host
 
 | Integração | Contrato comum | Electron/Linux | Windows/Tauri |
 | --- | --- | --- | --- |
-| Comandos RPC (90) | `desktop-command-contract.test.mjs` confere allowlist, `dispatch.rs`, consumidores e rota Tauri | allowlist em `bridge/electron/backend-commands.json` aplicada em `main.mjs` | `desktop-tauri.ts` encaminha sem tradução |
+| Comandos RPC (90) | `desktop-command-contract.test.mjs` confere allowlist, `dispatch.rs`, consumidores e rota Tauri | allowlist em `bridge/backend-commands.json` aplicada em `main.mjs` | `desktop-tauri.ts` encaminha sem tradução |
 | Canais e streams | `desktop-channel-contract.test.mjs` (eventos tardios, saída por exit/erro) | IPC `omega:channel` | encaminhamento Tauri |
 | Imagem de nota | `note-image-url.test.mjs` cobre os dois formatos de URL | `bridge/electron/test/image-protocol.test.mjs` | origem `omega-image.localhost` no CSP |
 | Mídia e stream | `media-import`, `media-catalog`, `note-media-playback` | backend `media/stream.rs` (testes Rust) | mesmo backend; CSP `media-src` |

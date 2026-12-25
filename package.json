@@ -27,6 +27,11 @@
         "preview:web": "yarn workspace omega-notes-web preview",
         "dev:frontend": "yarn workspace omega-notes-desktop dev",
         "test:electron": "node scripts/test-electron.mjs",
-        "test:backend": "node scripts/test-backend-blood.mjs"
+        "test:backend": "node scripts/test-backend-blood.mjs",
+        "package:desktop:linux": "node scripts/desktop-package.mjs linux",
+        "package:desktop:windows": "node scripts/desktop-package.mjs windows",
+        "test:bridge:electrobun": "bun test apps/desktop/bridge/electrobun/test/",
+        "dev:desktop:electrobun": "node scripts/desktop-electrobun.mjs dev",
+        "build:desktop:electrobun": "node scripts/desktop-electrobun.mjs build"
     }
 }

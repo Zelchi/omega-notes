@@ -24,6 +24,8 @@ struct Manifest {
     notes: String,
     #[serde(default)]
     packages: HashMap<String, HashMap<String, Package>>,
+    #[serde(default)]
+    platforms: HashMap<String, Package>,
 }
 struct Pending {
     version: String,
@@ -41,6 +43,9 @@ fn config() -> Result<Config, String> {
 }
 
 fn installed_format() -> Option<&'static str> {
+    if cfg!(windows) {
+        return Some("exe");
+    }
     let executable = std::env::current_exe().ok()?;
     let deb = std::process::Command::new("/usr/bin/dpkg-query")
         .arg("-S")
@@ -80,12 +85,22 @@ fn select(manifest: Manifest, format: &'static str) -> Result<Option<Pending>, S
         return Ok(None);
     }
     let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
-    let package = manifest
-        .packages
-        .get(&platform)
-        .and_then(|packages| packages.get(format))
-        .cloned()
-        .ok_or("Update package unavailable")?;
+    let package = if format == "exe" {
+        manifest.platforms.get(&platform).cloned().or_else(|| {
+            manifest
+                .packages
+                .get(&platform)
+                .and_then(|packages| packages.get(format))
+                .cloned()
+        })
+    } else {
+        manifest
+            .packages
+            .get(&platform)
+            .and_then(|packages| packages.get(format))
+            .cloned()
+    }
+    .ok_or("Update package unavailable")?;
     let url = reqwest::Url::parse(&package.url).map_err(|error| error.to_string())?;
     if url.scheme() != "https"
         || !url
@@ -253,6 +268,21 @@ pub(crate) async fn install(app: AppContext, version: String) -> Result<Value, S
         &config()?.pubkey,
     )?;
     crate::runtime::spawn_blocking(move || {
+        if format == "exe" {
+            let mut command = std::process::Command::new(&path);
+            command
+                .args(["/P", "/R"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                command.creation_flags(0x00000008);
+            }
+            command.spawn().map_err(|error| error.to_string())?;
+            return Ok(json!({"installed":true}));
+        }
         let manager = match format {
             "deb" => "/usr/bin/apt-get",
             "rpm" => "/usr/bin/dnf",
@@ -298,5 +328,42 @@ mod tests {
                 .is_some()
         );
         assert!(verify(b"tampered", "bad", &config().unwrap().pubkey).is_err());
+    }
+    #[test]
+    fn selects_windows_platform_exe_and_rejects_insecure_or_unsigned_exe() {
+        let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+        let manifest = |url: &str, signature: &str| {
+            let mut platforms = serde_json::Map::new();
+            platforms.insert(
+                platform.clone(),
+                json!({"url": url, "signature": signature}),
+            );
+            serde_json::from_value(json!({
+                "version": "9.0.0",
+                "platforms": platforms
+            }))
+            .unwrap()
+        };
+        assert!(select(
+            manifest("https://example.com/Omega.Notes_9.0.0_x64-setup.exe", "sig"),
+            "exe"
+        )
+        .unwrap()
+        .is_some());
+        assert!(select(
+            manifest("http://example.com/Omega.Notes_9.0.0_x64-setup.exe", "sig"),
+            "exe"
+        )
+        .is_err());
+        assert!(select(
+            manifest("https://example.com/Omega.Notes_9.0.0_x64-setup.exe", ""),
+            "exe"
+        )
+        .is_err());
+        assert!(select(
+            manifest("https://example.com/Omega.Notes_9.0.0_x64-setup.msi", "sig"),
+            "exe"
+        )
+        .is_err());
     }
 }

@@ -17,7 +17,18 @@ e mantenha seus arquivos no seu computador.
 
 </div>
 
-> O desktop usa SolidJS compartilhado com Electron no Linux, Tauri no Windows e backend Rust compartilhado. Desenvolvimento e build: [guia do repositório](docs/development/repository.md). A primeira instalação é manual.
+> O desktop usa SolidJS compartilhado e está migrando para **Electrobun**, com **empacotamento próprio**; o backend atual em Rust caminha para **Blood**. Desenvolvimento e build: [guia do repositório](docs/development/repository.md). A primeira instalação é manual.
+
+---
+
+## Stacks principais
+
+- **Frontend desktop:** SolidJS, TypeScript, Vite e Vanilla Extract.
+- **Canvas e mídia:** Konva, Rough.js, perfect-freehand, PrismJS, PDF.js e asciify-engine.
+- **Desktop e empacotamento:** migrando para **Electrobun (Electron + Bun)** com **empacotamento próprio**, substituindo electron-builder/NSIS e os bundles do Tauri.
+- **Backend:** migrando de Rust (Tokio, Serde, Reqwest/Rustls, html5ever) para **Blood**; o backend Blood já é usado no sidecar Tauri e no desenvolvimento Linux.
+- **Site:** Astro.
+- **Testes e ferramentas:** Node.js 22+, Yarn Workspaces, `node:test`, Cargo e GitHub Actions.
 
 ---
 

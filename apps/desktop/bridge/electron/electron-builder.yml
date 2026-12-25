@@ -10,6 +10,7 @@ directories:
 files:
   - frontend/dist/**
   - bridge/electron/**
+  - bridge/backend-commands.json
   - "!bridge/electron/test/**"
   - "!bridge/electron/smoke.mjs"
   - "!bridge/electron/electron-builder.yml"

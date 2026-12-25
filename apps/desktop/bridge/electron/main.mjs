@@ -21,7 +21,7 @@ const pdfjsPackageRoot = process.env.OMEGA_DEV_URL
     ? dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'))
     : undefined;
 process.env.VITE_DESKTOP_RUNTIME = 'electron';
-const commands = new Set(JSON.parse(await readFile(join(directory, 'backend-commands.json'), 'utf8')));
+const commands = new Set(JSON.parse(await readFile(join(directory, '../backend-commands.json'), 'utf8')));
 const development = !app.isPackaged;
 const devUrl = development && process.env.OMEGA_DEV_URL;
 if (development) app.setPath('userData', process.env.OMEGA_DEV_PROFILE || join(app.getPath('appData'), 'omega-notes-dev'));

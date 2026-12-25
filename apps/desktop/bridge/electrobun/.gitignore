@@ -1,0 +1,10 @@
+.hutch/
+.cottontail-tmp/
+node_modules/
+build/
+artifacts/
+.electrobun-assets/
+
+# Fixture binário real do LevelDB (root ignora *.log)
+!test/fixtures/
+!test/fixtures/**

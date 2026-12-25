@@ -18,12 +18,13 @@ const typescriptFiles = async directory => {
 	return nested.flat();
 };
 
-test('backend commands match the Electron allowlist, frontend consumers, and Tauri dispatch route', async () => {
-	const [allowlistText, dispatch, electron, tauri] = await Promise.all([
-		source('../../bridge/electron/backend-commands.json'),
+test('backend commands match the shared allowlist, frontend consumers and desktop bridges', async () => {
+	const [allowlistText, dispatch, electron, tauri, electrobun] = await Promise.all([
+		source('../../bridge/backend-commands.json'),
 		source('../../backend/src/dispatch.rs'),
 		source('../../bridge/electron/main.mjs'),
 		source('../src/shared/lib/desktop-tauri.ts'),
+		source('../../bridge/electrobun/src/bun/index.ts'),
 	]);
 	const allowedCommands = JSON.parse(allowlistText);
 	const dispatchedCommands = [...dispatch.matchAll(/^\s*"([^"]+)"\s*=>/gm)].map(match => match[1]);
@@ -95,4 +96,13 @@ test('backend commands match the Electron allowlist, frontend consumers, and Tau
 	assert.deepEqual(allowedCommands.filter(command => tauriCommands.has(command)), [], 'backend commands are not shadowed by Tauri host commands');
 	assert.match(tauri, /default:\s*return await tauriInvoke<T>\('desktop_dispatch', \{ command, args \}\)/);
 	assert.match(electron, /commands\.has\(command\)[\s\S]*?return backend\.invoke\(command, args\)/);
+	const electrobunHostCommands = new Set([...electrobun.matchAll(/case "([a-z0-9_]+)":/g)].map(match => match[1]));
+	assert.deepEqual([...electrobunHostCommands].filter(command => allowedCommands.includes(command)).sort(), ['updater_install', 'updater_ready'], 'Electrobun only overrides updater host commands');
+	assert.match(electrobun, /COMMANDS\.has\(command\)[\s\S]*?return await backend!\.invoke\(command, args\)/);
+	const electrobunApi = await source('../src/shared/lib/desktop-electrobun.ts');
+	assert.match(electrobunApi, /Electroview\.defineRPC<DesktopRPC>/);
+	assert.match(electrobunApi, /typeof message\.event === "string"|omegaEvent:/);
+	assert.match(electrobunApi, /stageDropUrl/);
+	assert.match(electrobunApi, /get_image_base_url/);
+	assert.match(electrobunApi, /globalThis\.window\.omegaDesktop = api/);
 });

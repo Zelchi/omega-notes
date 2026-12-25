@@ -27,6 +27,10 @@ O host Tauri agora contém `src/sidecar.rs` (`SidecarBackend`) com:
   (`apps/desktop/backend-blood/omega-notes-backend`). `make dev`, `make dev:linux`,
   `make dev:blood`, `make test-backend`, `make test-blood` e `make test-electron`
   usam Blood. O backend Rust permanece no repositório como referência de paridade.
+- **Electrobun:** a nova bridge unificada `apps/desktop/bridge/electrobun` fala
+  com o backend por stdin/stdout e é agnóstica ao binário (Blood ou Rust),
+  permitindo cumprir este gate sem bloquear a migração da bridge; detalhes em
+  [bridge Electrobun](electrobun.md).
 - **Tauri/Windows:** o host `apps/desktop/bridge/tauri` ainda linka o crate Rust
   `omega-notes-backend` em processo. O binário Blood para Windows é experimental
   no toolchain `0.0.22`; não há cutover automático.

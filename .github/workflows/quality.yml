@@ -110,3 +110,163 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb libgtk-3-0t64 libnss3 libasound2t64 libgbm1
           OMEGA_BACKEND="$PWD/apps/desktop/backend-blood/omega-notes-backend" xvfb-run -a node_modules/electron/dist/electron --no-sandbox apps/desktop/bridge/electron/smoke.mjs
+
+  blood-windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: yarn
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: apps/desktop/bridge/tauri -> target
+      - name: Install Blood 0.0.22 (SHA-256 verified)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = '0.0.22'
+          $archive = "blood-$ver-windows-x86_64.zip"
+          $base = "https://github.com/anomalyco/blood/releases/download/v$ver"
+          $tmp = Join-Path $env:RUNNER_TEMP "blood-install"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          Invoke-WebRequest -Uri "$base/$archive" -OutFile (Join-Path $tmp $archive)
+          Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile (Join-Path $tmp "SHA256SUMS.txt")
+          $expectedLine = Get-Content (Join-Path $tmp "SHA256SUMS.txt") | Where-Object { $_ -match "  $([regex]::Escape($archive))$" } | Select-Object -First 1
+          if (-not $expectedLine) { throw "Missing SHA-256 entry for $archive" }
+          $expected = ($expectedLine -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $tmp $archive)).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "SHA-256 mismatch for ${archive}: expected $expected, got $actual" }
+          $dest = Join-Path $env:LOCALAPPDATA "Programs\Blood"
+          Expand-Archive -Path (Join-Path $tmp $archive) -DestinationPath $dest -Force
+          $binDir = if (Test-Path (Join-Path $dest "bin\blood.exe")) { Join-Path $dest "bin" } else { $dest }
+          Add-Content -Path $env:GITHUB_PATH -Value $binDir
+          & (Join-Path $binDir "blood.exe") --version
+      - run: yarn install --frozen-lockfile --non-interactive
+      - run: node apps/desktop/backend-blood/scripts/generate-updater-config.mjs
+      - run: git diff --exit-code apps/desktop/backend-blood/src/updater_config.blood
+      - name: Blood check, lint, tests and Windows build
+        working-directory: apps/desktop/backend-blood
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          blood pkg fetch
+          blood check
+          blood lint
+          blood test
+          blood build -o ./omega-notes-backend.exe
+      - name: Validate Tauri sidecar protocol against real Blood Windows binary
+        shell: pwsh
+        env:
+          OMEGA_TEST_BACKEND_BIN: ${{ github.workspace }}\apps\desktop\backend-blood\omega-notes-backend.exe
+        run: cargo test --locked --manifest-path apps/desktop/bridge/tauri/Cargo.toml sidecar_protocol_round_trip_and_event_forwarding
+      - name: Build Tauri host with Blood sidecar (no bundle)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo install tauri-cli --version 2.12.3 --locked
+          yarn build:desktop:tauri:blood --ci --no-bundle
+
+  desktop-electrobun:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: yarn
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - name: Install Blood 0.0.22 (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+          sh install.sh --version 0.0.22
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Install Blood 0.0.22 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = '0.0.22'
+          $archive = "blood-$ver-windows-x86_64.zip"
+          $base = "https://github.com/anomalyco/blood/releases/download/v$ver"
+          $tmp = Join-Path $env:RUNNER_TEMP "blood-install"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          Invoke-WebRequest -Uri "$base/$archive" -OutFile (Join-Path $tmp $archive)
+          Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile (Join-Path $tmp "SHA256SUMS.txt")
+          $expectedLine = Get-Content (Join-Path $tmp "SHA256SUMS.txt") | Where-Object { $_ -match "  $([regex]::Escape($archive))$" } | Select-Object -First 1
+          if (-not $expectedLine) { throw "Missing SHA-256 entry for $archive" }
+          $expected = ($expectedLine -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $tmp $archive)).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "SHA-256 mismatch for ${archive}: expected $expected, got $actual" }
+          $dest = Join-Path $env:LOCALAPPDATA "Programs\Blood"
+          Expand-Archive -Path (Join-Path $tmp $archive) -DestinationPath $dest -Force
+          $binDir = if (Test-Path (Join-Path $dest "bin\blood.exe")) { Join-Path $dest "bin" } else { $dest }
+          Add-Content -Path $env:GITHUB_PATH -Value $binDir
+      - name: Install nFPM and runtime libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm zstd xvfb libgtk-3-0 libnss3 libasound2 libgbm1 libxss1 libxtst6 libayatana-appindicator3-1 xdg-utils
+          curl -fsSL -o /tmp/nfpm.tar.gz https://github.com/goreleaser/nfpm/releases/download/v2.42.0/nfpm_2.42.0_Linux_x86_64.tar.gz
+          tar -xzf /tmp/nfpm.tar.gz -C /tmp nfpm
+          sudo install -m 0755 /tmp/nfpm /usr/local/bin/nfpm
+          nfpm --version
+      - name: Install NSIS and zstd (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install zstd nsis -y --no-progress
+          $nsis = "${env:ProgramFiles(x86)}\NSIS"
+          if (Test-Path $nsis) { Add-Content -Path $env:GITHUB_PATH -Value $nsis }
+      - run: yarn install --frozen-lockfile --non-interactive
+      - name: Install Electrobun bridge dependencies
+        working-directory: apps/desktop/bridge/electrobun
+        run: bun install --frozen-lockfile
+      - run: yarn typecheck
+      - run: yarn test:desktop
+      - name: Build Electrobun frontend, devkit and bundle
+        run: node scripts/desktop-electrobun.mjs build
+      - name: Run Electrobun bridge tests
+        working-directory: apps/desktop/bridge/electrobun
+        run: bun test test/
+      - name: Package Linux (.deb and .rpm) and inspect
+        if: runner.os == 'Linux'
+        run: |
+          node scripts/desktop-package.mjs linux
+          dpkg-deb -I apps/desktop/release/*.deb
+          rpm -qp --requires apps/desktop/release/*.rpm | tee /tmp/rpm-requires.txt
+          grep -qx 'pkexec' /tmp/rpm-requires.txt || grep -q 'polkit' /tmp/rpm-requires.txt
+          grep -q 'libcurl' /tmp/rpm-requires.txt
+          rm -rf /tmp/omega-deb && mkdir -p /tmp/omega-deb
+          dpkg-deb -x apps/desktop/release/*.deb /tmp/omega-deb
+          test -x /tmp/omega-deb/opt/omega-notes/omega-notes
+          test -L /tmp/omega-deb/usr/bin/omega-notes
+          test -L '/tmp/omega-deb/opt/Ômega Notes/omega-notes'
+          timeout 15 xvfb-run -a /tmp/omega-deb/opt/omega-notes/omega-notes >/tmp/omega-electrobun.log 2>&1 || test $? -eq 124
+      - name: Package Windows NSIS and test silent install/uninstall
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node scripts/desktop-package.mjs windows
+          $installer = Get-ChildItem apps/desktop/release/Omega.Notes_*_x64-setup.exe | Select-Object -First 1
+          if (-not $installer) { throw 'Windows installer not produced' }
+          $target = 'C:\omega-install-test'
+          if (Test-Path $target) { Remove-Item -Recurse -Force $target }
+          $process = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$target" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "installer exited $($process.ExitCode)" }
+          if (-not (Test-Path (Join-Path $target 'bin\omega-notes.exe')) -and -not (Test-Path (Join-Path $target 'omega-notes.exe'))) { throw 'omega-notes.exe missing after install' }
+          if (-not (Test-Path (Join-Path $target 'Resources/app/bin/omega-notes-backend.exe'))) { throw 'backend missing after install' }
+          $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Ômega Notes' -ErrorAction Stop
+          if ($entry.DisplayName -ne 'Ômega Notes') { throw 'Uninstall entry missing or duplicated' }
+          Start-Process -FilePath (Join-Path $target 'uninstall.exe') -ArgumentList '/S' -Wait
+          if (Test-Path (Join-Path $target 'bin\omega-notes.exe')) { throw 'omega-notes.exe not removed by uninstall' }

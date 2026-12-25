@@ -1,4 +1,5 @@
 import { rename } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 export async function normalizeWindowsUpdaterAsset(path) {
@@ -6,6 +7,6 @@ export async function normalizeWindowsUpdaterAsset(path) {
 	const normalizedPath = join(dirname(path), name);
 	if (normalizedPath === path) return path;
 	await rename(path, normalizedPath);
-	await rename(`${path}.sig`, `${normalizedPath}.sig`);
+	if (existsSync(`${path}.sig`)) await rename(`${path}.sig`, `${normalizedPath}.sig`);
 	return normalizedPath;
 }

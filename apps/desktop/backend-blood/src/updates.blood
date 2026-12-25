@@ -19,6 +19,7 @@ pub struct Manifest {
     pub version: str
     pub notes: str = ""
     pub packages: Map<str, Map<str, Package>> = Map.new<str, Map<str, Package>>()
+    pub platforms: Map<str, Package> = Map.new<str, Package>()
 }
 
 @derive(std.Json)
@@ -60,11 +61,15 @@ fn config() -> Config {
     }
 }
 
-fn installed_format() -> Option<str> needs { std.sys.Process } {
-    // Windows/macOS updater ownership belongs to the host (Tauri); the Blood updater only
-    // handles Linux deb/rpm packages installed through the system package manager.
+fn installed_format() -> Option<str> needs { std.sys.Process, std.sys.Env } {
+    // Under Tauri on Windows, Tauri's plugin owns updates so this returns .None unless the host
+    // explicitly opts into backend-managed Windows NSIS updates via OMEGA_WINDOWS_UPDATER=1.
     if std.os.target() is .Windows {
-        return .None
+        let enabled: bool = match std.sys.Env.var("OMEGA_WINDOWS_UPDATER") {
+            .Some(v) => v == "1" || v == "true",
+            .None => false,
+        }
+        return if enabled { .Some("exe") } else { .None }
     }
     let executable: str = try { std.sys.Process.self_path()? } catch { std.sys.IoError { .. } => return .None }
     let deb_cmd: std.sys.Command = std.sys.Command { program: "/usr/bin/dpkg-query", args: ["-S", executable.clone()], cwd: "", env: .None, stdout: .Capture, stderr: .Capture, timeout_ns: 5_000_000_000 }
@@ -88,7 +93,7 @@ fn installed_format() -> Option<str> needs { std.sys.Process } {
     .None
 }
 
-pub fn ready(dev_mode: bool) -> bool needs { std.sys.Process } {
+pub fn ready(dev_mode: bool) -> bool needs { std.sys.Process, std.sys.Env } {
     if dev_mode {
         false
     } else {
@@ -210,18 +215,26 @@ fn platform_string() -> Option<str> {
     .Some("${os_name}-${arch}")
 }
 
-fn select_package(manifest: Manifest, format: str) -> Option<Pending> {
+pub fn select_package_for(manifest: Manifest, platform: str, format: str) -> Option<Pending> {
     let remote: Semver = match parse_semver(manifest.version.clone()) { .Some(v) => v, .None => return .None }
     let current: Semver = match parse_semver(omega_notes.updater_config.CURRENT_VERSION.clone()) { .Some(v) => v, .None => return .None }
     if !semver_gt(remote.clone(), current) {
         return .None
     }
-    let platform: str = platform_string() ?? ""
-    let by_format: Option<Map<str, Package>> = manifest.packages.lookup(platform)
-    if by_format is .None {
-        return .None
+    let pkg: Option<Package> = if format == "exe" {
+        match manifest.platforms.lookup(platform.clone()) {
+            .Some(found) => .Some(found),
+            .None => match manifest.packages.lookup(platform) {
+                .Some(by_format) => by_format.lookup(format),
+                .None => .None,
+            },
+        }
+    } else {
+        match manifest.packages.lookup(platform) {
+            .Some(by_format) => by_format.lookup(format),
+            .None => .None,
+        }
     }
-    let pkg: Option<Package> = (by_format ?? Map.new<str, Package>()).lookup(format)
     if pkg is .None {
         return .None
     }
@@ -232,6 +245,11 @@ fn select_package(manifest: Manifest, format: str) -> Option<Pending> {
     }
     let version_text: str = semver_text(remote)
     .Some(Pending { version: version_text, package, format: format.clone(), staged_path: .None })
+}
+
+fn select_package(manifest: Manifest, format: str) -> Option<Pending> {
+    let platform: str = platform_string() ?? ""
+    select_package_for(manifest, platform, format)
 }
 
 fn decode_key_or_signature(value: str) -> Option<str> {
@@ -329,6 +347,7 @@ fn verify_minisign_global(parsed: MinisignParsed) -> bool {
     std.crypto.ed25519_verify_bytes(parsed.public_key, global_message.view_of(), parsed.global_signature) is .Valid
 }
 
+/// Verifies an in-memory payload using pure Blood `std.crypto` (BLAKE2b-512 + Ed25519).
 pub fn verify_minisign(bytes: [u8], signature_b64: str, public_key_b64: str) -> bool {
     let parsed_opt: Option<MinisignParsed> = parse_minisign(signature_b64, public_key_b64)
     if parsed_opt is .None {
@@ -349,9 +368,8 @@ pub fn verify_minisign(bytes: [u8], signature_b64: str, public_key_b64: str) -> 
     verify_minisign_global(parsed)
 }
 
-/// Verifies a package on disk. Pre-hashed signatures (`ED`) stream 64 KiB chunks through an
-/// incremental BLAKE2b hasher so the package never needs to fit in memory; legacy signatures (`Ed`)
-/// verify the legacy message form only for small compatibility fixtures.
+/// Verifies a package on disk in pure Blood. Pre-hashed signatures (`ED`) stream 64 KiB chunks
+/// through an incremental `std.crypto.Blake2b` hasher so large packages never need to fit in RAM.
 pub fn verify_minisign_file(path: str, signature_b64: str, public_key_b64: str) -> bool needs { std.sys.Fs } {
     let parsed_opt: Option<MinisignParsed> = parse_minisign(signature_b64, public_key_b64)
     if parsed_opt is .None {
@@ -417,13 +435,13 @@ pub fn verify_release(path: str, signature_path: str) -> () needs { std.sys.Fs }
         std.sys.IoError { .. } => fail uerr("Não foi possível ler a assinatura da atualização."),
         std.Malformed { .. } => fail uerr("Não foi possível ler a assinatura da atualização."),
     }
-    if !verify_minisign_file(path.clone(), sig, config().pubkey) {
+    if !verify_minisign_file(path, sig, config().pubkey) {
         fail uerr("Invalid update signature")
     }
 }
 
 pub fn check(mut app: omega_notes.app.runtime.AppContext) -> Option<UpdateInfo>
-    needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.TlsRoots, http.Client, http.ClientFetchCtrl }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.TlsRoots, http.Client, http.ClientFetchCtrl }
     fails { omega_notes.app.runtime.RuntimeError }
 {
     if !ready(app.dev_mode) {
@@ -586,6 +604,24 @@ pub fn install(mut app: omega_notes.app.runtime.AppContext, version: str) -> Ins
     }
     if !verify_minisign_file(path.clone(), selected.package.signature, config().pubkey) {
         fail uerr("Invalid update signature")
+    }
+    if selected.format == "exe" {
+        if !(std.os.target() is .Windows) {
+            fail uerr("Unsupported package format")
+        }
+        let command: std.sys.Command = std.sys.Command {
+            program: "cmd.exe",
+            args: ["/C", "start", "", path, "/P", "/R"],
+            cwd: "",
+            env: .None,
+            stdout: .Null,
+            stderr: .Null,
+            timeout_ns: 15_000_000_000,
+        }
+        let _status = try { std.sys.Process.run_status(command)? } catch {
+            std.sys.IoError { .. } => fail uerr("Installation canceled or failed"),
+        }
+        return InstallResult { installed: true }
     }
     let manager: str = if selected.format == "deb" {
         "/usr/bin/apt-get"

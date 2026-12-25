@@ -2,6 +2,15 @@ import type { DesktopApi } from './desktop-contract';
 
 export const isDesktopRuntime = (): boolean => typeof window !== 'undefined' && !!window.omegaDesktop;
 export const isTauriRuntime = (): boolean => import.meta.env?.VITE_DESKTOP_RUNTIME === 'tauri';
+export const isElectrobunRuntime = (): boolean => import.meta.env?.VITE_DESKTOP_RUNTIME === 'electrobun';
+let electrobunImageBaseUrl = '';
+let electrobunStageDropUrl = '';
+export const setElectrobunMediaUrls = (imageBaseUrl: string, stageDropUrl: string): void => {
+    electrobunImageBaseUrl = imageBaseUrl;
+    electrobunStageDropUrl = stageDropUrl;
+};
+export const getElectrobunImageBaseUrl = (): string => electrobunImageBaseUrl;
+export const getElectrobunStageDropUrl = (): string => electrobunStageDropUrl;
 const desktop = (): DesktopApi => {
     if (!isDesktopRuntime()) throw Error('DESKTOP_UNAVAILABLE');
     return window.omegaDesktop!;

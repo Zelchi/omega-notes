@@ -1,0 +1,50 @@
+# Gerado para empacotamento declarativo do bundle Electrobun.
+# Variáveis VERSION/ARCH/STAGE_DIR são substituídas por scripts/desktop-package.mjs.
+name: omega-notes
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: utils
+priority: optional
+maintainer: Ômega Notes <zelchi@users.noreply.github.com>
+description: Um espaço local para guardar e organizar seus estudos
+homepage: https://github.com/Zelchi/omega-notes
+license: MIT
+contents:
+  - src: ${STAGE_DIR}/opt/omega-notes
+    dst: /opt/omega-notes
+  - src: /opt/omega-notes/omega-notes
+    dst: /usr/bin/omega-notes
+    type: symlink
+  - src: /opt/omega-notes/omega-notes
+    dst: /opt/Ômega Notes/omega-notes
+    type: symlink
+  - src: ${STAGE_DIR}/desktop/com.omegastudy.app.desktop
+    dst: /usr/share/applications/com.omegastudy.app.desktop
+  - src: ${STAGE_DIR}/icons/hicolor
+    dst: /usr/share/icons/hicolor
+overrides:
+  deb:
+    depends:
+      - libgtk-3-0 | libgtk-3-0t64
+      - libayatana-appindicator3-1 | libappindicator3-1
+      - libnss3
+      - libxss1
+      - libxtst6
+      - xdg-utils
+      - libasound2 | libasound2t64
+      - libcurl4 | libcurl4t64
+      - pkexec
+      - polkitd
+  rpm:
+    depends:
+      - gtk3
+      - libayatana-appindicator-gtk3
+      - nss
+      - libXScrnSaver
+      - libXtst
+      - xdg-utils
+      - alsa-lib
+      - libcurl
+      - polkit
+      - dnf

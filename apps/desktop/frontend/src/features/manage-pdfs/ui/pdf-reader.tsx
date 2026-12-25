@@ -208,9 +208,9 @@ const PdfReader: Component<Props> = props => {
 				try {
 					const url = await getPdfDocumentStreamUrl(vaultId, documentId);
 					if (revision !== loadRevision) return;
-					const staticAssetUrl = (directory: string) => import.meta.env.VITE_DESKTOP_RUNTIME !== "tauri"
-						? `omega-image://static/pdfjs/${directory}/`
-						: new URL(`${import.meta.env.BASE_URL}pdfjs/${directory}/`, window.location.href).href;
+					const staticAssetUrl = (directory: string) => import.meta.env.VITE_DESKTOP_RUNTIME === "tauri" || import.meta.env.VITE_DESKTOP_RUNTIME === "electrobun"
+						? new URL(`${import.meta.env.BASE_URL}pdfjs/${directory}/`, window.location.href).href
+						: `omega-image://static/pdfjs/${directory}/`;
 					loadingTask = getDocument({
 						url,
 						rangeChunkSize: 128 * 1024,

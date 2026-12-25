@@ -1,4 +1,4 @@
-import { invoke, isDesktopRuntime, isTauriRuntime, listen } from '@/shared/lib/desktop';
+import { invoke, isDesktopRuntime, isElectrobunRuntime, isTauriRuntime, listen } from '@/shared/lib/desktop';
 export type Update = { version: string; body?: string };
 type DownloadEvent =
     | { event: 'Started'; data: { contentLength?: number } }
@@ -27,7 +27,7 @@ export const downloadUpdate = async (update: Update, onEvent: (event: DownloadEv
     try { await invoke('updater_download', { version: update.version }); } finally { unlisten(); }
 };
 export const installUpdate = async (update: Update): Promise<void> => {
-    if (isTauriRuntime()) {
+    if (isTauriRuntime() && !isElectrobunRuntime()) {
         const candidate = tauriUpdates.get(update.version);
         if (!candidate) throw new Error('UPDATE_NOT_FOUND');
         await candidate.install();
