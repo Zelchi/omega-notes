@@ -17,11 +17,11 @@ e mantenha seus arquivos no seu computador.
 
 </div>
 
-> O desktop usa SolidJS compartilhado sobre **Electrobun** (Electron + Bun; CEF no Linux, Edge WebView2 nativo no Windows), **empacotamento próprio** (`nFPM` + `NSIS`) e backend em **Blood**. Desenvolvimento e build: [guia do repositório](docs/development/repository.md). A primeira instalação é manual.
+> O **Ômega Notes** é um aplicativo desktop local para escrever, estudar e conectar ideias — com canvas visual, notas ricas, mídias, PDFs, kanban, pomodoro, estudos e IA. Roda sobre **Electrobun** (Electron + Bun) no Linux e no Windows, com **empacotamento próprio** (`nFPM` + `NSIS`) e backend em **Blood**. Desenvolvimento e build: [guia do repositório](docs/development/repository.md).
 
 ---
 
-## Stacks principais
+## Tecnologias
 
 - **Frontend desktop:** SolidJS, TypeScript, Vite e Vanilla Extract.
 - **Canvas e mídia:** Konva, Rough.js, perfect-freehand, PrismJS, PDF.js e asciify-engine.
@@ -92,7 +92,7 @@ nos links. Solte a tecla para voltar à edição, mantendo o cursor e a rolagem.
 - **Alinhamento por parágrafo:** à esquerda, ao centro, à direita ou justificado. Sem seleção, a mudança vale para o parágrafo do cursor; com seleção, vale para os parágrafos selecionados.
 - **Salvamento automático** durante a edição.
 - **Mais formatos de texto:** listas numeradas (`1.`), citações (`>`), código entre crases ou blocos com três crases, riscado (`~~texto~~`) e marca-texto (`==texto==`).
-- **Criar notas por referência:** escreva `[[Nova nota]]` e clique no link na leitura ou na prévia com Alt. Se ela não existir, será criada e aberta no vault atual; `[[Nova nota|Apelido]]` também funciona.
+- **Criar notas por referência:** escreva `[[Nova nota]]` e clique no link na leitura ou na prévia com Alt. Se a nota não existir, o aplicativo cria e abre no vault atual; `[[Nova nota|Apelido]]` também funciona.
 - **Listas de tarefas** com `- []` ou `- [ ]` e `- [x]`. Clique no checkbox no modo leitura para marcar ou desmarcar a tarefa.
 - **Editar tabelas** diretamente nas células, com controles abaixo para adicionar ou remover linhas e colunas. Tab e Enter navegam entre células, e Ctrl+Z também desfaz essas alterações.
 - **Desfazer e refazer** texto, formatação e alinhamento com Ctrl+Z e Ctrl+Shift+Z ou Ctrl+Y. O histórico mantém até 100 grupos de alterações enquanto a nota está aberta e é reiniciado ao abrir outra nota.
@@ -106,7 +106,7 @@ Você também pode conectar uma nota a outra usando referências no texto:
 Para mostrar um nome diferente na referência:
 
 ```text
-[[Nome da nota|Texto que será exibido]]
+[[Nome da nota|Texto exibido]]
 ```
 
 ## Mais do que texto
