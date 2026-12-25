@@ -1,26 +1,25 @@
 # Publicação e atualização desktop
 
-O desktop compartilha SolidJS, o app Electrobun (`apps/desktop/app/electrobun`) e o backend em Blood (`apps/desktop/backend`). Linux x64 usa WebKitGTK nativo e publica `.deb`/`.rpm` via `nFPM`; Windows x64 usa Edge WebView2 nativo e publica o instalador NSIS `.exe` via `makensis`. macOS e AppImage não fazem parte do produto.
+O desktop compartilha SolidJS e o backend em Blood (`apps/desktop/backend`). Linux x64 usa **Electron** (`apps/desktop/app/electron`) e publica `.deb`/`.rpm` via `electron-builder`; Windows x64 usa **Electrobun** (`apps/desktop/app/electrobun`, Edge WebView2 nativo) e publica o instalador NSIS `.exe` via `makensis`. macOS e AppImage não fazem parte do produto.
 
 ## Desenvolvimento e builds
 
-`make dev` e `make build-desktop` compilam o backend Blood, o frontend (`VITE_DESKTOP_RUNTIME=electrobun`) e o bundle Electrobun. `make package-linux` (`nFPM`) e `make package-windows` (`NSIS`) geram os instaladores em `apps/desktop/release`.
+`make dev` e `make build-desktop` selecionam automaticamente **Electron no Linux** e **Electrobun no Windows** (`bun scripts/desktop.mjs [electron|electrobun] dev|build`). `make package-linux` gera `.deb`/`.rpm` via `electron-builder` e `make package-windows` gera o instalador NSIS `.exe` em `apps/desktop/release`.
 
 ## Atualizações
 
-Ambos os sistemas consultam o mesmo `native-latest.json` com a mesma chave Minisign (`apps/desktop/app/key.txt`), mantendo 100% de compatibilidade com usuários já instalados (`≤ v0.8.15` em Electron/Linux ou Tauri/Windows):
+Ambos os sistemas consultam o mesmo `native-latest.json` com a mesma chave Minisign (`apps/desktop/app/key.txt`), mantendo 100% de compatibilidade com usuários já instalados (`≤ v0.8.15`):
 
-- Linux: o backend baixa `.deb` ou `.rpm` (`packages.linux-x86_64`), valida a assinatura Minisign e instala via APT/DNF com Polkit. O `.deb`/`.rpm` mantém `name: omega-notes` e cria o symlink `/opt/Ômega Notes/omega-notes` para o `app.relaunch()` do Electron antigo.
-- Windows: o instalador NSIS aceita `/P /S /R /UPDATE /D=`, reutiliza a chave `Uninstall\Ômega Notes` do Tauri e é compatível tanto com o `tauri-plugin-updater` da `v0.8.15` quanto com o updater Windows do backend Blood (`platforms.windows-x86_64`).
-- Na primeira abertura do Electrobun, `storage-migration.ts` migra automaticamente as chaves `omega-*` do LevelDB legado (Electron Linux ou WebView2 Tauri Windows) sem perda de preferências.
+- Linux (Electron): o backend baixa `.deb` ou `.rpm` (`packages.linux-x86_64`), valida a assinatura Minisign e instala via APT/DNF com Polkit, reiniciando via `app.relaunch()`.
+- Windows (Electrobun): o instalador NSIS aceita `/P /S /R /UPDATE /D=`, reutiliza a chave `Uninstall\Ômega Notes` do Tauri e é compatível tanto com o `tauri-plugin-updater` da `v0.8.15` quanto com o updater Windows do backend Blood (`platforms.windows-x86_64`). Na primeira abertura no Windows, `storage-migration.ts` migra automaticamente as chaves `omega-*` do LevelDB do WebView2 Tauri sem perda de preferências.
 
 ## CI e publicação
 
-Ao enviar uma tag `vX.Y.Z`, o GitHub Actions compila os pacotes Linux e Windows com Electrobun + Blood, assina os 3 instaladores, verifica todas as assinaturas com `omega-notes-backend --verify-update`, gera `native-latest.json` e publica a release.
+Ao enviar uma tag `vX.Y.Z`, o GitHub Actions compila Electron + Blood no Linux (`.deb`/`.rpm`) e Electrobun + Blood no Windows (NSIS `.exe`), assina os 3 instaladores, verifica todas as assinaturas com `omega-notes-backend --verify-update`, gera `native-latest.json` e publica a release.
 
 Atualize a versão em `apps/desktop/package.json`; `make release-prepare` (ou `bun scripts/release.mjs prepare`) sincroniza `app/electrobun/electrobun.config.ts`, `backend/package.blood` e `backend/src/updater_config.blood`. Acrescente `## vX.Y.Z` em `changelog.md` e envie a tag. O workflow:
 
-1. Compila o bundle Electrobun + backend Blood no Linux (`nFPM` → `.deb`/`.rpm`) e no Windows (`makensis` → `Omega.Notes_<ver>_x64-setup.exe`).
+1. Compila e empacota Electron + Blood no Linux (`electron-builder` → `.deb`/`.rpm`) e Electrobun + Blood no Windows (`makensis` → `Omega.Notes_<ver>_x64-setup.exe`).
 2. Assina `.deb`, `.rpm` e `.exe` com `cargo packager signer sign` (usando `UPDATER_PRIVATE_KEY` / `UPDATER_PRIVATE_PASSWORD`) e verifica as 3 assinaturas com o binário Blood (`--verify-update`).
 3. Gera `native-latest.json` com `packages.linux-x86_64` e `platforms.windows-x86_64`, além dos aliases estáveis (`omega-notes-windows-x64.exe`, `omega-notes-ubuntu-x64.deb`, `omega-notes-fedora-x64.rpm`).
 4. Cria uma release em rascunho, envia os instaladores, assinaturas e manifesto, e publica ao final.

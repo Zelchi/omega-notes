@@ -1,6 +1,6 @@
-# App desktop Electrobun e empacotamento próprio
+# Apps desktop: Electron (Linux) e Electrobun (Windows)
 
-O desktop roda exclusivamente sobre **Electrobun + Blood**, com o app em `apps/desktop/app/electrobun/`, o backend em `apps/desktop/backend/` e empacotamento próprio em `apps/desktop/packaging/`. As bridges legadas Electron/Tauri e o backend Rust foram removidos; a compatibilidade de atualização in-place para instalações `≤ v0.8.15` é mantida pelo updater e pelos instaladores.
+O desktop usa **Electron** no Linux (`apps/desktop/app/electron`, empacotado com `electron-builder` em `.deb`/`.rpm`) e **Electrobun** no Windows (`apps/desktop/app/electrobun`, Edge WebView2 nativo + instalador NSIS em `apps/desktop/packaging/windows/installer.nsi`), ambos falando com o mesmo backend **Blood** (`apps/desktop/backend/`). A compatibilidade de atualização in-place para instalações `≤ v0.8.15` (Electron Linux e Tauri Windows) é mantida integralmente.
 
 ## Componentes
 
@@ -14,35 +14,35 @@ O desktop roda exclusivamente sobre **Electrobun + Blood**, com o app em `apps/d
 - `apps/desktop/app/backend-commands.json` — allowlist compartilhada dos comandos.
 - `apps/desktop/frontend/src/shared/lib/desktop-electrobun.ts` — adaptador `window.omegaDesktop` sobre `electrobun/view` (RPC + staging de drag-drop).
 - `apps/desktop/backend/` — backend em Blood, compilado para `omega-notes-backend`.
-- `apps/desktop/packaging/linux/nfpm.yaml` + `.desktop` — `.deb`/`.rpm` declarativos.
+- `apps/desktop/app/electron/` — host Electron (Linux) e `electron-builder.yml` (`.deb`/`.rpm`).
 - `apps/desktop/packaging/windows/installer.nsi` — NSIS compatível com `/P /S /R /UPDATE /D=`, upgrade in-place do Tauri e chave Uninstall reutilizada.
 
 ## Comandos
 
 ```sh
 make install
-make dev                                    # Blood + Vite HMR + Electrobun dev
-make build-desktop                          # Blood + frontend + bundle Electrobun
-make package-linux                          # nfpm -> release/*.deb + *.rpm
+make dev                                    # Blood + Vite HMR (Electron Linux / Electrobun Windows)
+make build-desktop                          # Electron .deb/.rpm no Linux; bundle Electrobun no Windows
+make package-linux                          # electron-builder -> release/*.deb + *.rpm
 make package-windows                        # makensis -> release/Omega.Notes_*_x64-setup.exe
-make test-app                        # testes do app Electrobun + Blood
+make test-app                               # testes das bridges Electron e Electrobun
 ```
 
-Equivalem aos scripts `bun scripts/desktop.mjs dev|build` e `bun scripts/package.mjs linux|windows`. O `OMEGA_BACKEND=/caminho/omega-notes-backend` permite usar um binário Blood já compilado.
+Equivalem aos scripts `bun scripts/desktop.mjs [electron|electrobun] dev|build` e `bun scripts/package.mjs linux|windows`. O `OMEGA_BACKEND=/caminho/omega-notes-backend` permite usar um binário Blood já compilado.
 
-`VITE_DESKTOP_RUNTIME=electrobun` usa CSP `img-src ... http://127.0.0.1:*`, assets PDF.js relativos (`./pdfjs/...`) e URLs de imagem `imageBaseUrl/token`.
+`VITE_DESKTOP_RUNTIME=electron` usa `omega-image://` para imagens e PDF.js; `VITE_DESKTOP_RUNTIME=electrobun` usa CSP `img-src ... http://127.0.0.1:*`, assets PDF.js relativos (`./pdfjs/...`) e URLs de imagem `imageBaseUrl/token`.
 
 ## Empacotamento e compatibilidade de upgrade
 
-- Linux: `nfpm` mantém `name: omega-notes`, instala o bundle extraído em `/opt/omega-notes/`, cria `/opt/omega-notes/omega-notes` (wrapper para `bin/launcher`), `/usr/bin/omega-notes` e o symlink de compatibilidade `/opt/Ômega Notes/omega-notes` para o `app.relaunch()` do Electron ≤ v0.8.15.
+- Linux: `electron-builder` mantém `packageName: omega-notes`, `executableName: omega-notes` e `com.omegastudy.app.desktop`, preservando upgrade nativo direto a partir das versões `≤ v0.8.15`.
 - Windows: o NSIS instala em `%LOCALAPPDATA%\Ômega Notes`, reutiliza a chave `Uninstall\Ômega Notes`, aguarda até 10 s pelos processos antigos, remove binários Tauri órfãos sem tocar em `Documentos`, verifica WebView2 e relança o novo launcher em `/P`/`/R`.
 - Updater: `updates.blood` aceita `platforms["windows-x86_64"]` (`.exe` Minisign + NSIS `/P /R`); no Windows o backend recebe `OMEGA_WINDOWS_UPDATER=1`, e `installed_format()` retorna `exe`. No Linux continua `deb`/`rpm` via `pkexec apt-get|dnf`.
 - `scripts/release.mjs`: `prepare` sincroniza versão/chave em Electrobun, `package.blood` e `updater_config.blood`; `sign` assina `.deb`, `.rpm` e `.exe` com `cargo packager signer sign`, verifica com o binário Blood (`omega-notes-backend --verify-update`) e gera `native-latest.json`.
 
 ## CI
 
-- `.github/workflows/quality.yml`: jobs `frontend-and-web`, `blood-linux`, `blood-windows` e `desktop-electrobun` em `[ubuntu-22.04, windows-2022]` (Bun 1.4.5, Blood 0.0.22, testes do app, build frontend/bundle, nfpm/inspeção `.deb`/`.rpm` + smoke `xvfb`, NSIS + instalação silenciosa/desinstalação).
-- `.github/workflows/release.yml`: build/empacotamento Electrobun por SO e assinatura/publicação unificada `.deb`/`.rpm`/`.exe` com aliases estáveis.
+- `.github/workflows/quality.yml`: jobs `frontend-and-web`, `blood-linux`, `blood-windows`, `desktop-linux` (Electron + Blood + smoke `xvfb` + `.deb`/`.rpm`) e `desktop-windows` (Electrobun + Blood + NSIS instalação/desinstalação silenciosa).
+- `.github/workflows/release.yml`: build/empacotamento Electron no Linux e Electrobun + NSIS no Windows, com assinatura/publicação unificada `.deb`/`.rpm`/`.exe` e aliases estáveis.
 - `.github/workflows/pages.yml`: build e publicação do site Astro com Bun.
 
 ## Pendências externas (não executáveis neste ambiente Linux)

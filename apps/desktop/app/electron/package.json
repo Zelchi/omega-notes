@@ -1,0 +1,18 @@
+{
+	"name": "omega-notes-electron",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"postinstall": "bun -e \"if (!require('node:fs').existsSync('node_modules/electron/dist')) require('./node_modules/electron/install.js')\"",
+		"build": "bun build src/main.ts --target=node --format=esm --external=electron --outfile=dist/main.mjs && bun build src/preload.ts --target=node --format=cjs --external=electron --outfile=dist/preload.cjs && bun build src/smoke.ts --target=node --format=esm --external=electron --outfile=dist/smoke.mjs",
+		"test": "bun test test/"
+	},
+	"trustedDependencies": [
+		"electron"
+	],
+	"devDependencies": {
+		"@types/node": "^24.13.4",
+		"electron": "45.0.0",
+		"electron-builder": "26.15.3"
+	}
+}

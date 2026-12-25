@@ -18,14 +18,6 @@ export default {
 			".electrobun-assets/icons/**": "icons",
 		},
 		watchIgnore: [".electrobun-assets/**", "build/**", "artifacts/**"],
-		mac: {
-			bundleCEF: false,
-		},
-		linux: {
-			bundleCEF: false,
-			defaultRenderer: "native",
-			icon: ".electrobun-assets/icons/icon.png",
-		},
 		win: {
 			bundleCEF: false,
 			defaultRenderer: "native",

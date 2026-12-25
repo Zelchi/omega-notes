@@ -17,7 +17,7 @@ e mantenha seus arquivos no seu computador.
 
 </div>
 
-> O **Ômega Notes** é um aplicativo desktop local para escrever, estudar e conectar ideias — com canvas visual, notas ricas, mídias, PDFs, kanban, pomodoro, estudos e IA. Roda sobre **Electrobun** (Electron + Bun) no Linux e no Windows, com **empacotamento próprio** (`nFPM` + `NSIS`) e backend em **Blood**. Desenvolvimento e build: [guia do repositório](docs/development/repository.md).
+> O **Ômega Notes** é um aplicativo desktop local para escrever, estudar e conectar ideias — com canvas visual, notas ricas, mídias, PDFs, kanban, pomodoro, estudos e IA. Usa **Electron** no Linux (`.deb`/`.rpm`), **Electrobun** no Windows (Edge WebView2 nativo + instalador `NSIS`) e backend unificado em **Blood**. Desenvolvimento e build: [guia do repositório](docs/development/repository.md).
 
 ---
 
@@ -25,7 +25,7 @@ e mantenha seus arquivos no seu computador.
 
 - **Frontend desktop:** SolidJS, TypeScript, Vite e Vanilla Extract.
 - **Canvas e mídia:** Konva, Rough.js, perfect-freehand, PrismJS, PDF.js e asciify-engine.
-- **Desktop e empacotamento:** **Electrobun** (Electron + Bun; WebKitGTK nativo no Linux, Edge WebView2 nativo no Windows) com **empacotamento próprio** (`nFPM` `.deb`/`.rpm` + `NSIS` `.exe`).
+- **Desktop e empacotamento:** **Electron** + `electron-builder` no Linux (`.deb`/`.rpm`) e **Electrobun** (Edge WebView2 nativo) + `NSIS` no Windows (`.exe`).
 - **Backend:** **Blood** (`apps/desktop/backend`), comunicando-se via `stdin`/`stdout` JSON-lines.
 - **Site:** Astro.
 - **Testes e ferramentas:** Bun 1.4.5 (dependências, scripts e `bun test`), Blood CLI e GitHub Actions.

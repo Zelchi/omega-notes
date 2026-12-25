@@ -105,46 +105,43 @@ test('release prepare synchronizes Electrobun and Blood updater configs', async 
 	assert.match(blood, /native-latest\.json/);
 });
 
-test('declarative packaging preserves upgrade compatibility on Linux and Windows', async () => {
-	const nfpm = await readFile(new URL('../../packaging/linux/nfpm.yaml', import.meta.url), 'utf8');
-	const desktop = await readFile(new URL('../../packaging/linux/com.omegastudy.app.desktop', import.meta.url), 'utf8');
+test('packaging preserves upgrade compatibility for Electron Linux and Electrobun Windows', async () => {
+	const builder = await readFile(new URL('../../app/electron/electron-builder.yml', import.meta.url), 'utf8');
 	const nsis = await readFile(new URL('../../packaging/windows/installer.nsi', import.meta.url), 'utf8');
-	assert.match(nfpm, /^name: omega-notes$/m);
-	assert.match(nfpm, /dst: \/opt\/omega-notes/);
-	assert.match(nfpm, /dst: \/usr\/bin\/omega-notes/);
-	assert.match(nfpm, /dst: \/opt\/Ômega Notes\/omega-notes/);
-	assert.doesNotMatch(nfpm, /libcurl/);
-	assert.match(nfpm, /pkexec/);
+	assert.match(builder, /packageName: omega-notes/);
+	assert.match(builder, /executableName: omega-notes/);
+	assert.match(builder, /desktopName: com\.omegastudy\.app\.desktop/);
+	assert.match(builder, /main: app\/electron\/dist\/main\.mjs/);
+	assert.match(builder, /from: backend/);
+	assert.match(builder, /omega-notes-backend/);
+	assert.match(builder, /^\s*-\s*"!app\/updater\.json"\s*$/m);
+	assert.match(builder, /pkexec/);
 	const packageScript = await readFile(new URL('../../../../scripts/package.mjs', import.meta.url), 'utf8');
-	assert.match(packageScript, /relativizeSymlinks\(install/);
-	assert.match(packageScript, /readlink -f/);
-	assert.match(packageScript, /cd "\$DIR\/bin"/);
 	assert.match(packageScript, /mkdir\(release, \{ recursive: true \}\)/);
 	assert.match(packageScript, /zstdDecompressSync/);
-	assert.match(packageScript, /\.electrobun-package-linux/);
+	assert.match(packageScript, /\.electrobun-package-windows/);
 	assert.match(packageScript, /LAUNCHER_REL/);
-	assert.match(desktop, /StartupWMClass=omega-notes/);
-	assert.match(desktop, /Exec=omega-notes/);
 	for (const flag of ['/P', '/R', '/UPDATE', '/D=', 'InstallDirRegKey', 'Uninstall\\Ômega Notes', 'WebView2', 'taskkill', 'ExecShell']) {
 		assert.ok(nsis.includes(flag), `NSIS missing ${flag}`);
 	}
 });
 
-test('release CI prepares stable website aliases and uses Electrobun + Blood exclusively', async () => {
+test('release CI prepares stable website aliases using Electron (Linux), Electrobun (Windows) and Blood backend', async () => {
 	const workflow = await readFile(new URL('../../../../.github/workflows/release.yml', import.meta.url), 'utf8');
 	const quality = await readFile(new URL('../../../../.github/workflows/quality.yml', import.meta.url), 'utf8');
 	const homepage = await readFile(new URL('../../../web/src/pages/index.astro', import.meta.url), 'utf8');
-	assert.match(workflow, /scripts\/desktop\.mjs build/);
-	assert.match(workflow, /scripts\/package\.mjs linux/);
+	assert.match(workflow, /scripts\/desktop\.mjs electron build/);
+	assert.match(workflow, /scripts\/desktop\.mjs electrobun build/);
 	assert.match(workflow, /scripts\/package\.mjs windows/);
 	assert.match(workflow, /OMEGA_VERIFY_BACKEND:.*backend\/omega-notes-backend/);
 	assert.match(workflow, /Omega\.Notes_\*_x64-setup\.exe/);
 	assert.doesNotMatch(workflow, /\.nsis\.zip/);
-	assert.match(quality, /desktop-electrobun:/);
-	assert.match(quality, /bun test test\//);
-	assert.match(quality, /scripts\/package\.mjs linux/);
+	assert.match(quality, /desktop-linux:/);
+	assert.match(quality, /desktop-windows:/);
+	assert.match(quality, /scripts\/desktop\.mjs electron build/);
+	assert.match(quality, /scripts\/desktop\.mjs electrobun build/);
 	assert.match(quality, /scripts\/package\.mjs windows/);
-	assert.doesNotMatch(quality, /bridge\/tauri|bridge\/electron|backend\/Cargo\.toml/);
+	assert.doesNotMatch(quality, /bridge\/tauri|backend\/Cargo\.toml/);
 	for (const [source, alias] of [
 		['*.exe', 'omega-notes-windows-x64.exe'],
 		['*.deb', 'omega-notes-ubuntu-x64.deb'],

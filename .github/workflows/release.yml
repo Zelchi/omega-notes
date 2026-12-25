@@ -60,10 +60,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y rpm zstd
-          curl -fsSL -o /tmp/nfpm.tar.gz https://github.com/goreleaser/nfpm/releases/download/v2.42.0/nfpm_2.42.0_Linux_x86_64.tar.gz
-          tar -xzf /tmp/nfpm.tar.gz -C /tmp nfpm
-          sudo install -m 0755 /tmp/nfpm /usr/local/bin/nfpm
+          sudo apt-get install -y rpm
       - name: Install NSIS and zstd (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -74,15 +71,23 @@ jobs:
       - name: Install desktop dependencies
         working-directory: apps/desktop
         run: bun install --frozen-lockfile
-      - name: Install Electrobun app dependencies
+      - name: Install Electron app dependencies (Linux)
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop/app/electron
+        run: bun install --frozen-lockfile
+      - name: Install Electrobun app dependencies (Windows)
+        if: runner.os == 'Windows'
         working-directory: apps/desktop/app/electrobun
         run: bun install --frozen-lockfile
       - run: bun scripts/release.mjs prepare
-      - name: Build Electrobun bundle (Blood backend)
-        run: bun scripts/desktop.mjs build
-      - if: runner.os == 'Linux'
-        run: bun scripts/package.mjs linux
-      - if: runner.os == 'Windows'
+      - name: Build and package Electron Linux (.deb and .rpm)
+        if: runner.os == 'Linux'
+        run: bun scripts/desktop.mjs electron build
+      - name: Build Electrobun bundle (Windows)
+        if: runner.os == 'Windows'
+        run: bun scripts/desktop.mjs electrobun build
+      - name: Package Windows NSIS (.exe)
+        if: runner.os == 'Windows'
         run: bun scripts/package.mjs windows
       - if: runner.os == 'Linux'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

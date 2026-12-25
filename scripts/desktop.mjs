@@ -6,22 +6,39 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { backendBinary, buildBloodAsync, desktop } from './blood.mjs';
 
-const mode = process.argv[2] || 'dev';
+const raw = process.argv.slice(2);
+const explicitRuntime = ['electron', 'electrobun'].includes(raw[0]);
+const runtime = explicitRuntime
+    ? raw[0]
+    : process.platform === 'win32'
+        ? 'electrobun'
+        : process.platform === 'linux'
+            ? 'electron'
+            : null;
+const mode = (explicitRuntime ? raw[1] : raw[0]) || 'dev';
+const trailingArgs = explicitRuntime ? raw.slice(2) : raw.slice(1);
+
+if (!runtime) {
+    console.error(`Runtime desktop não configurado para ${process.platform}. Use: desktop.mjs electron|electrobun dev|build`);
+    process.exit(1);
+}
 if (!['dev', 'build'].includes(mode)) {
-    console.error('Use: desktop.mjs dev|build [--prepare] [electrobun arguments]');
+    console.error('Use: desktop.mjs [electron|electrobun] dev|build [--prepare] [argumentos]');
     process.exit(1);
 }
 
-const rawArgs = process.argv.slice(3);
-const forcePrepare = process.env.OMEGA_PREPARE === '1' || rawArgs.includes('--prepare');
-const extraArgs = rawArgs.filter(arg => arg !== '--prepare');
+const forcePrepare = process.env.OMEGA_PREPARE === '1' || trailingArgs.includes('--prepare');
+const extraArgs = trailingArgs.filter(arg => arg !== '--prepare');
 
-const app = join(desktop, 'app/electrobun');
 const frontend = join(desktop, 'frontend');
-const assets = join(app, '.electrobun-assets');
-const devkitDir = join(app, '.hutch/devkit');
-const require = createRequire(join(desktop, 'package.json'));
+const electronApp = join(desktop, 'app/electron');
+const electrobunApp = join(desktop, 'app/electrobun');
+const electrobunAssets = join(electrobunApp, '.electrobun-assets');
+const devkitDir = join(electrobunApp, '.hutch/devkit');
+const desktopRequire = createRequire(join(desktop, 'package.json'));
 const bun = process.env.BUN || (typeof Bun !== 'undefined' ? process.execPath : 'bun');
+const tsc = join(dirname(desktopRequire.resolve('typescript/package.json')), 'bin', 'tsc');
+const vite = join(dirname(desktopRequire.resolve('vite/package.json')), 'bin', 'vite.js');
 
 const run = (command, args, options = {}) => new Promise((resolvePromise, reject) => {
     const child = spawn(command, args, { stdio: 'inherit', ...options });
@@ -29,26 +46,11 @@ const run = (command, args, options = {}) => new Promise((resolvePromise, reject
     child.once('close', code => code === 0 ? resolvePromise() : reject(new Error(`${command} ${args.join(' ')} exited (${code})`)));
 });
 
-const ensureBunDependencies = async () => {
-    if (!existsSync(join(app, 'node_modules', 'electrobun', 'package.json'))) {
-        const lock = join(app, 'bun.lock');
-        await run(bun, existsSync(lock) ? ['install', '--frozen-lockfile'] : ['install'], { cwd: app });
+const ensureDeps = async (dir, probe) => {
+    if (!existsSync(join(dir, 'node_modules', probe))) {
+        const lock = join(dir, 'bun.lock');
+        await run(bun, existsSync(lock) ? ['install', '--frozen-lockfile'] : ['install'], { cwd: dir });
     }
-};
-
-const devkitReady = async () => {
-    const marker = join(devkitDir, '.complete');
-    if (!existsSync(marker)) return false;
-    const lock = join(app, 'bun.lock');
-    if (!existsSync(lock)) return true;
-    const [markerStat, lockStat] = await Promise.all([stat(marker), stat(lock)]);
-    return markerStat.mtimeMs >= lockStat.mtimeMs;
-};
-
-const prepareDevkit = async () => {
-    await ensureBunDependencies();
-    if (!forcePrepare && await devkitReady()) return;
-    await run(bun, ['x', 'electrobun', 'prepare'], { cwd: app });
 };
 
 const resolveBackendExecutable = async () => {
@@ -58,50 +60,116 @@ const resolveBackendExecutable = async () => {
     return backendBinary;
 };
 
-const tsc = join(dirname(require.resolve('typescript/package.json')), 'bin', 'tsc');
-const vite = join(dirname(require.resolve('vite/package.json')), 'bin', 'vite.js');
-
-const buildFrontendAndTypecheck = async () => {
-    await Promise.all([
-        run(process.execPath, [tsc, '--project', join(frontend, 'tsconfig.json'), '--noEmit'], { cwd: desktop }),
-        run(process.execPath, [tsc, '--project', join(app, 'tsconfig.json'), '--noEmit'], { cwd: desktop }),
-        run(process.execPath, [vite, 'build', frontend, '--config', join(frontend, 'vite.config.ts')], {
-            cwd: desktop,
-            env: {
-                ...process.env,
-                VITE_DESKTOP_RUNTIME: 'electrobun',
-                OMEGA_ELECTROBUN_DEVKIT: devkitDir,
-            },
-        }),
-    ]);
+const ensureElectron = async () => {
+    await ensureDeps(electronApp, 'electron/package.json');
+    if (!existsSync(join(electronApp, 'node_modules/electron/dist'))) {
+        await run(bun, [join(electronApp, 'node_modules/electron/install.js')], { cwd: electronApp });
+    }
 };
 
-const stageAssets = async (backendPath, { allowMissingViews = false } = {}) => {
-    const views = join(assets, 'views', 'mainview');
-    const dist = join(frontend, 'dist');
-    await rm(assets, { recursive: true, force: true });
+const buildElectronMain = () => run(bun, ['run', 'build'], { cwd: electronApp });
+
+const runElectron = async () => {
+    const [backendPath] = await Promise.all([
+        resolveBackendExecutable(),
+        ensureElectron(),
+    ]);
+    const electronRequire = createRequire(join(electronApp, 'package.json'));
+
+    if (mode === 'dev') {
+        process.env.VITE_DESKTOP_RUNTIME = 'electron';
+        const [{ createServer }] = await Promise.all([
+            import(pathToFileURL(desktopRequire.resolve('vite')).href),
+            buildElectronMain(),
+        ]);
+        const server = await createServer({
+            root: frontend,
+            configFile: join(frontend, 'vite.config.ts'),
+            server: { port: 1420, strictPort: false },
+        });
+        await server.listen();
+        const devUrl = server.resolvedUrls?.local?.[0] ?? 'http://127.0.0.1:1420/';
+        const electron = electronRequire('electron');
+        const electronArgs = process.platform === 'linux' && process.env.OMEGA_ELECTRON_SANDBOX !== '1'
+            ? ['--no-sandbox', join(electronApp, 'dist/main.mjs'), ...extraArgs]
+            : [join(electronApp, 'dist/main.mjs'), ...extraArgs];
+        const child = spawn(electron, electronArgs, {
+            cwd: desktop,
+            stdio: 'inherit',
+            env: {
+                ...process.env,
+                VITE_DESKTOP_RUNTIME: 'electron',
+                OMEGA_DEV_URL: devUrl,
+                OMEGA_BACKEND: backendPath,
+            },
+        });
+        const stop = () => child.kill('SIGTERM');
+        process.once('SIGINT', stop);
+        process.once('SIGTERM', stop);
+        const code = await new Promise((resolveCode, reject) => {
+            child.once('error', reject);
+            child.once('close', resolveCode);
+        });
+        await server.close();
+        process.exitCode = code ?? 1;
+        return;
+    }
+
+    const buildEnv = { ...process.env, VITE_DESKTOP_RUNTIME: 'electron' };
     await Promise.all([
-        mkdir(join(assets, 'bin'), { recursive: true }),
+        run(process.execPath, [tsc, '--project', join(frontend, 'tsconfig.json'), '--noEmit'], { cwd: desktop, env: buildEnv }),
+        run(process.execPath, [tsc, '--project', join(electronApp, 'tsconfig.json'), '--noEmit'], { cwd: desktop, env: buildEnv }),
+        run(process.execPath, [vite, 'build', frontend, '--config', join(frontend, 'vite.config.ts')], { cwd: desktop, env: buildEnv }),
+        buildElectronMain(),
+    ]);
+    const builderCli = electronRequire.resolve('electron-builder/cli.js');
+    await run(process.execPath, [builderCli, '--config', 'app/electron/electron-builder.yml', '--projectDir', desktop, ...extraArgs], {
+        cwd: desktop,
+        env: buildEnv,
+    });
+};
+
+const devkitReady = async () => {
+    const marker = join(devkitDir, '.complete');
+    if (!existsSync(marker)) return false;
+    const lock = join(electrobunApp, 'bun.lock');
+    if (!existsSync(lock)) return true;
+    const [markerStat, lockStat] = await Promise.all([stat(marker), stat(lock)]);
+    return markerStat.mtimeMs >= lockStat.mtimeMs;
+};
+
+const prepareDevkit = async () => {
+    await ensureDeps(electrobunApp, 'electrobun/package.json');
+    if (!forcePrepare && await devkitReady()) return;
+    await run(bun, ['x', 'electrobun', 'prepare'], { cwd: electrobunApp });
+};
+
+const stageElectrobunAssets = async (backendPath, { allowMissingViews = false } = {}) => {
+    const views = join(electrobunAssets, 'views', 'mainview');
+    const dist = join(frontend, 'dist');
+    await rm(electrobunAssets, { recursive: true, force: true });
+    await Promise.all([
+        mkdir(join(electrobunAssets, 'bin'), { recursive: true }),
         mkdir(views, { recursive: true }),
-        mkdir(join(assets, 'icons'), { recursive: true }),
+        mkdir(join(electrobunAssets, 'icons'), { recursive: true }),
     ]);
     const tasks = [];
     if (existsSync(dist)) {
         tasks.push(cp(dist, views, { recursive: true }));
     } else if (!allowMissingViews) {
-        throw new Error(`Build do frontend ausente em ${dist}; execute buildFrontendAndTypecheck() antes de stageAssets().`);
+        throw new Error(`Build do frontend ausente em ${dist}; execute o build do frontend antes de stageElectrobunAssets().`);
     }
     const backendName = `omega-notes-backend${process.platform === 'win32' ? '.exe' : ''}`;
-    const backendDest = join(assets, 'bin', backendName);
+    const backendDest = join(electrobunAssets, 'bin', backendName);
     tasks.push(copyFile(backendPath, backendDest).then(() => chmod(backendDest, 0o755).catch(() => {})));
     const iconSource = join(desktop, 'app/icons');
     for (const name of await readdir(iconSource)) {
-        tasks.push(copyFile(join(iconSource, name), join(assets, 'icons', name)));
+        tasks.push(copyFile(join(iconSource, name), join(electrobunAssets, 'icons', name)));
     }
     await Promise.all(tasks);
 };
 
-try {
+const runElectrobun = async () => {
     const [backendPath] = await Promise.all([
         resolveBackendExecutable(),
         prepareDevkit(),
@@ -109,8 +177,8 @@ try {
 
     if (mode === 'dev') {
         const [{ createServer }] = await Promise.all([
-            import(pathToFileURL(require.resolve('vite')).href),
-            stageAssets(backendPath, { allowMissingViews: true }),
+            import(pathToFileURL(desktopRequire.resolve('vite')).href),
+            stageElectrobunAssets(backendPath, { allowMissingViews: true }),
         ]);
         process.env.VITE_DESKTOP_RUNTIME = 'electrobun';
         process.env.OMEGA_ELECTROBUN_DEVKIT = devkitDir;
@@ -122,7 +190,7 @@ try {
         await server.listen();
         const devUrl = server.resolvedUrls?.local?.[0] ?? 'http://127.0.0.1:1420/';
         const child = spawn(bun, ['x', 'electrobun', 'dev', ...extraArgs], {
-            cwd: app,
+            cwd: electrobunApp,
             stdio: 'inherit',
             env: {
                 ...process.env,
@@ -141,14 +209,31 @@ try {
         });
         await server.close();
         process.exitCode = code ?? 1;
-    } else {
-        await buildFrontendAndTypecheck();
-        await stageAssets(backendPath);
-        await run(bun, ['x', 'electrobun', 'build', '--env=stable', ...extraArgs], {
-            cwd: app,
-            env: { ...process.env, OMEGA_ELECTROBUN_DEVKIT: devkitDir },
-        });
+        return;
     }
+
+    await Promise.all([
+        run(process.execPath, [tsc, '--project', join(frontend, 'tsconfig.json'), '--noEmit'], { cwd: desktop }),
+        run(process.execPath, [tsc, '--project', join(electrobunApp, 'tsconfig.json'), '--noEmit'], { cwd: desktop }),
+        run(process.execPath, [vite, 'build', frontend, '--config', join(frontend, 'vite.config.ts')], {
+            cwd: desktop,
+            env: {
+                ...process.env,
+                VITE_DESKTOP_RUNTIME: 'electrobun',
+                OMEGA_ELECTROBUN_DEVKIT: devkitDir,
+            },
+        }),
+    ]);
+    await stageElectrobunAssets(backendPath);
+    await run(bun, ['x', 'electrobun', 'build', '--env=stable', ...extraArgs], {
+        cwd: electrobunApp,
+        env: { ...process.env, OMEGA_ELECTROBUN_DEVKIT: devkitDir },
+    });
+};
+
+try {
+    if (runtime === 'electron') await runElectron();
+    else await runElectrobun();
 } catch (error) {
     console.error(error);
     process.exitCode = 1;

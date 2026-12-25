@@ -25,11 +25,12 @@ const extractBloodArgs = body => new Set([
 	...body.matchAll(/channel_id\s*\(\s*request\.args\.clone\(\),\s*"([^"]+)"\)/g),
 ].map(match => match[1]));
 
-test('backend commands match the shared allowlist, Blood dispatch, frontend consumers and Electrobun bridge', async () => {
-	const [allowlistText, dispatch, mainBlood, electrobun, electrobunApi] = await Promise.all([
+test('backend commands match the shared allowlist, Blood dispatch, frontend consumers, Electron and Electrobun bridges', async () => {
+	const [allowlistText, dispatch, mainBlood, electron, electrobun, electrobunApi] = await Promise.all([
 		source('../../app/backend-commands.json'),
 		source('../../backend/src/dispatch.blood'),
 		source('../../backend/src/main.blood'),
+		source('../../app/electron/src/main.ts'),
 		source('../../app/electrobun/src/bun/index.ts'),
 		source('../src/shared/lib/desktop-electrobun.ts'),
 	]);
@@ -109,6 +110,7 @@ test('backend commands match the shared allowlist, Blood dispatch, frontend cons
 		assert.deepEqual([...provided].filter(key => !expected.has(key)), [], `${command} frontend does not send unknown dispatch arguments`);
 	}
 
+	assert.match(electron, /commands\.has\(command\)[\s\S]*?return backend!\.invoke\(command, args\)/);
 	const electrobunHostCommands = new Set([...electrobun.matchAll(/case "([a-z0-9_]+)":/g)].map(match => match[1]));
 	assert.deepEqual([...electrobunHostCommands].filter(command => allowedCommands.includes(command)).sort(), ['updater_install', 'updater_ready'], 'Electrobun only overrides updater host commands');
 	assert.match(electrobun, /COMMANDS\.has\(command\)[\s\S]*?return await backend!\.invoke\(command, args\)/);

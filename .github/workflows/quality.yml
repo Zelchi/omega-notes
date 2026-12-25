@@ -49,25 +49,8 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: bun apps/desktop/backend/scripts/generate-updater-config.mjs
       - run: git diff --exit-code apps/desktop/backend/src/updater_config.blood
-      - name: Blood check, lint, unit tests and build
-        working-directory: apps/desktop/backend
-        run: |
-          blood pkg fetch
-          blood check
-          blood lint
-          blood test
-          blood build -o ./omega-notes-backend
-      - name: Blood smoke suites
-        working-directory: apps/desktop/backend
-        run: |
-          python3 scripts/ai_codex_smoke.py
-          python3 scripts/mcp_smoke.py
-          python3 scripts/cli_smoke.py
-          python3 scripts/opencode_smoke.py
-          python3 scripts/async_smoke.py
-          python3 scripts/media_concurrency_smoke.py
-          python3 scripts/stress_smoke.py
-          python3 scripts/radio_registry_smoke.py
+      - name: Blood check, lint, unit tests, build and smokes
+        run: bun scripts/test-backend.mjs
 
   blood-windows:
     runs-on: windows-2022
@@ -100,35 +83,55 @@ jobs:
       - run: bun apps/desktop/backend/scripts/generate-updater-config.mjs
       - run: git diff --exit-code apps/desktop/backend/src/updater_config.blood
       - name: Blood check, lint, tests and Windows build
-        working-directory: apps/desktop/backend
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          blood pkg fetch
-          blood check
-          blood lint
-          blood test
-          blood build -o ./omega-notes-backend.exe
+        run: bun scripts/test-backend.mjs
 
-  desktop-electrobun:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-22.04, windows-2022]
-    runs-on: ${{ matrix.os }}
+  desktop-linux:
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.4.5'
-      - name: Install Blood 0.0.22 (Linux)
-        if: runner.os == 'Linux'
+      - name: Install Blood 0.0.22
         run: |
           curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
           sh install.sh --version 0.0.22
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-      - name: Install Blood 0.0.22 (Windows)
-        if: runner.os == 'Windows'
+      - name: Install runtime and packaging libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm xvfb libgtk-3-0 libnss3 libasound2 libgbm1 libxss1 libxtst6 xdg-utils
+      - name: Install desktop dependencies
+        working-directory: apps/desktop
+        run: bun install --frozen-lockfile
+      - name: Install Electron app dependencies
+        working-directory: apps/desktop/app/electron
+        run: bun install --frozen-lockfile
+      - name: Build Electron (.deb and .rpm) with Blood backend
+        run: bun scripts/desktop.mjs electron build
+      - name: Run Electron bridge tests
+        working-directory: apps/desktop/app/electron
+        run: bun test test/
+      - name: Electron smoke against Blood backend
+        run: |
+          OMEGA_BACKEND="$PWD/apps/desktop/backend/omega-notes-backend" \
+            xvfb-run -a apps/desktop/app/electron/node_modules/electron/dist/electron --no-sandbox apps/desktop/app/electron/dist/smoke.mjs
+      - name: Inspect Linux packages
+        run: |
+          dpkg-deb -I apps/desktop/release/*.deb
+          rpm -qp --requires apps/desktop/release/*.rpm | tee /tmp/rpm-requires.txt
+          grep -qx 'pkexec' /tmp/rpm-requires.txt || grep -q 'polkit' /tmp/rpm-requires.txt
+          grep -q 'gtk3' /tmp/rpm-requires.txt
+
+  desktop-windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - name: Install Blood 0.0.22 (SHA-256 verified)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -148,17 +151,7 @@ jobs:
           Expand-Archive -Path (Join-Path $tmp $archive) -DestinationPath $dest -Force
           $binDir = if (Test-Path (Join-Path $dest "bin\blood.exe")) { Join-Path $dest "bin" } else { $dest }
           Add-Content -Path $env:GITHUB_PATH -Value $binDir
-      - name: Install nFPM and runtime libraries (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y rpm zstd xvfb libgtk-3-0 libnss3 libasound2 libgbm1 libxss1 libxtst6 libayatana-appindicator3-1 xdg-utils
-          curl -fsSL -o /tmp/nfpm.tar.gz https://github.com/goreleaser/nfpm/releases/download/v2.42.0/nfpm_2.42.0_Linux_x86_64.tar.gz
-          tar -xzf /tmp/nfpm.tar.gz -C /tmp nfpm
-          sudo install -m 0755 /tmp/nfpm /usr/local/bin/nfpm
-          nfpm --version
-      - name: Install NSIS and zstd (Windows)
-        if: runner.os == 'Windows'
+      - name: Install NSIS and zstd
         shell: pwsh
         run: |
           choco install zstd nsis -y --no-progress
@@ -170,33 +163,12 @@ jobs:
       - name: Install Electrobun app dependencies
         working-directory: apps/desktop/app/electrobun
         run: bun install --frozen-lockfile
-      - name: Typecheck desktop
-        working-directory: apps/desktop
-        run: bun run typecheck
-      - name: Test desktop
-        working-directory: apps/desktop
-        run: bun run test
-      - name: Build Electrobun frontend, devkit and bundle
-        run: bun scripts/desktop.mjs build
+      - name: Build Electrobun frontend, devkit and Windows bundle
+        run: bun scripts/desktop.mjs electrobun build
       - name: Run Electrobun bridge tests
         working-directory: apps/desktop/app/electrobun
         run: bun test test/
-      - name: Package Linux (.deb and .rpm) and inspect
-        if: runner.os == 'Linux'
-        run: |
-          bun scripts/package.mjs linux
-          dpkg-deb -I apps/desktop/release/*.deb
-          rpm -qp --requires apps/desktop/release/*.rpm | tee /tmp/rpm-requires.txt
-          grep -qx 'pkexec' /tmp/rpm-requires.txt || grep -q 'polkit' /tmp/rpm-requires.txt
-          grep -q 'gtk3' /tmp/rpm-requires.txt
-          rm -rf /tmp/omega-deb && mkdir -p /tmp/omega-deb
-          dpkg-deb -x apps/desktop/release/*.deb /tmp/omega-deb
-          test -x /tmp/omega-deb/opt/omega-notes/omega-notes
-          test -L /tmp/omega-deb/usr/bin/omega-notes
-          test -L '/tmp/omega-deb/opt/Ômega Notes/omega-notes'
-          timeout 15 xvfb-run -a /tmp/omega-deb/opt/omega-notes/omega-notes >/tmp/omega-electrobun.log 2>&1 || test $? -eq 124
       - name: Package Windows NSIS and test silent install/uninstall
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'

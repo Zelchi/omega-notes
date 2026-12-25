@@ -4,13 +4,14 @@ BUN ?= bun
 DESKTOP := apps/desktop
 WEB := apps/web
 APP := $(DESKTOP)/app
-APP_CODE := $(APP)/electrobun
+ELECTRON := $(APP)/electron
+ELECTROBUN := $(APP)/electrobun
 
 .DEFAULT_GOAL := help
-.PHONY: help install install-desktop install-web install-app \
-	dev dev-frontend dev-web preview-web \
-	typecheck typecheck-desktop typecheck-app check-web \
-	test test-coverage test-backend test-app \
+.PHONY: help install install-desktop install-web install-electron install-electrobun \
+	dev dev-electron dev-electrobun dev-frontend dev-web preview-web \
+	typecheck typecheck-desktop typecheck-electron typecheck-electrobun check-web \
+	test test-coverage test-backend test-electron test-electrobun test-app \
 	build build-desktop build-web \
 	package-linux package-windows release-prepare
 
@@ -19,32 +20,39 @@ help:
 		'Uso: make <alvo>' \
 		'' \
 		'Instalação:' \
-		'  install              Instala desktop, web e app com Bun' \
+		'  install              Instala desktop, web e apps (Electron + Electrobun)' \
 		'  install-desktop      Instala dependências de apps/desktop' \
 		'  install-web          Instala dependências de apps/web' \
-		'  install-app          Instala dependências do app' \
+		'  install-electron     Instala dependências do app Electron (Linux)' \
+		'  install-electrobun   Instala dependências do app Electrobun (Windows)' \
 		'' \
 		'Desenvolvimento:' \
-		'  dev                  Dev completo (Blood + Vite + app)' \
+		'  dev                  Dev completo (Electron no Linux, Electrobun no Windows)' \
+		'  dev-electron         Dev com Electron (Linux)' \
+		'  dev-electrobun       Dev com Electrobun (Windows)' \
 		'  dev-frontend         Vite do frontend no navegador' \
 		'  dev-web              Site Astro em modo dev' \
 		'  preview-web          Prévia do build do site' \
 		'' \
 		'Qualidade:' \
-		'  typecheck            Tipos do frontend e do app' \
+		'  typecheck            Tipos do frontend, Electron e Electrobun' \
 		'  check-web            Conferência do site Astro' \
 		'  test                 Testes do frontend desktop' \
 		'  test-coverage        Testes do frontend com cobertura' \
-		'  test-backend         Testes do backend Blood' \
-		'  test-app             Testes do app' \
+		'  test-backend         Testes e smokes do backend Blood' \
+		'  test-electron        Testes da bridge Electron (Linux)' \
+		'  test-electrobun      Testes da bridge Electrobun (Windows)' \
+		'  test-app             Roda test-electron e test-electrobun' \
 		'' \
 		'Build e empacotamento:' \
 		'  build                Build do frontend (TypeScript + Vite)' \
-		'  build-desktop        Bundle desktop completo (Blood + frontend + app)' \
+		'  build-desktop        Build desktop (Electron .deb/.rpm no Linux; Electrobun no Windows)' \
 		'  build-web            Build do site Astro' \
-		'  package-linux        Empacota .deb/.rpm (requer build-desktop)' \
-		'  package-windows      Empacota instalador NSIS .exe (requer build-desktop)' \
+		'  package-linux        Empacota .deb/.rpm via Electron Builder' \
+		'  package-windows      Empacota instalador NSIS .exe (requer build Electrobun)' \
 		'  release-prepare      Sincroniza versão e configuração de updater'
+
+install: install-desktop install-web install-electron install-electrobun
 
 install-desktop:
 	cd $(DESKTOP) && $(BUN) install --frozen-lockfile
@@ -52,13 +60,20 @@ install-desktop:
 install-web:
 	cd $(WEB) && $(BUN) install --frozen-lockfile
 
-install-app:
-	cd $(APP_CODE) && $(BUN) install --frozen-lockfile
+install-electron:
+	cd $(ELECTRON) && $(BUN) install --frozen-lockfile
 
-install: install-desktop install-web install-app
+install-electrobun:
+	cd $(ELECTROBUN) && $(BUN) install --frozen-lockfile
 
 dev:
 	$(BUN) scripts/desktop.mjs dev
+
+dev-electron:
+	$(BUN) scripts/desktop.mjs electron dev
+
+dev-electrobun:
+	$(BUN) scripts/desktop.mjs electrobun dev
 
 dev-frontend:
 	cd $(DESKTOP) && $(BUN) run dev
@@ -72,10 +87,13 @@ preview-web:
 typecheck-desktop:
 	cd $(DESKTOP) && $(BUN) run typecheck
 
-typecheck-app:
+typecheck-electron:
+	cd $(DESKTOP) && $(BUN) x tsc --project app/electron/tsconfig.json --noEmit
+
+typecheck-electrobun:
 	cd $(DESKTOP) && $(BUN) x tsc --project app/electrobun/tsconfig.json --noEmit
 
-typecheck: typecheck-desktop typecheck-app
+typecheck: typecheck-desktop typecheck-electron typecheck-electrobun
 
 check-web:
 	cd $(WEB) && $(BUN) run check
@@ -89,8 +107,13 @@ test-coverage:
 test-backend:
 	$(BUN) scripts/test-backend.mjs
 
-test-app:
-	cd $(APP_CODE) && $(BUN) run test
+test-electron:
+	cd $(ELECTRON) && $(BUN) run test
+
+test-electrobun:
+	cd $(ELECTROBUN) && $(BUN) run test
+
+test-app: test-electron test-electrobun
 
 build:
 	cd $(DESKTOP) && $(BUN) run build

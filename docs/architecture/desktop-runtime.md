@@ -1,14 +1,15 @@
 # Arquitetura do desktop
 
-O desktop combina o frontend SolidJS (`apps/desktop/frontend`), o app **Electrobun** em Bun/TypeScript (`apps/desktop/app/electrobun`) e o backend em **Blood** (`apps/desktop/backend`). O app empacota os dois lados com **empacotamento próprio** (`nFPM` no Linux e `NSIS` no Windows).
+O desktop combina o frontend SolidJS (`apps/desktop/frontend`), duas cascas nativas sobre o mesmo contrato `window.omegaDesktop` — **Electron** no Linux (`apps/desktop/app/electron`, `.deb`/`.rpm` via `electron-builder`) e **Electrobun** no Windows (`apps/desktop/app/electrobun`, Edge WebView2 nativo + `NSIS`) — e o backend unificado em **Blood** (`apps/desktop/backend`).
 
 ## Interface e fronteiras
 
 O frontend consome uma API comum em `apps/desktop/frontend/src/shared/lib/desktop.ts`:
-- No desktop, `desktop-electrobun.ts` implementa `window.omegaDesktop` sobre `electrobun/view` (RPC + staging de drag-drop).
+- No Linux (Electron), `apps/desktop/app/electron/preload.cjs` injeta `window.omegaDesktop` por IPC e `main.mjs` serve imagens e assets PDF.js via `omega-image://`.
+- No Windows (Electrobun), `desktop-electrobun.ts` implementa `window.omegaDesktop` sobre `electrobun/view` (RPC + servidor loopback tokenizado para imagens/drag-drop e `./pdfjs/`).
 - No navegador (dev/web), as implementações `browser-*.repository.ts` mantêm fallbacks locais.
 
-O app (`apps/desktop/app/electrobun/src/bun/index.ts`) expõe comandos de host, valida comandos, argumentos e URLs e conversa com o backend Blood por `stdin`/`stdout` JSON-lines. O backend não recebe acesso Node; o WebView também não. Navegação externa, seletores de arquivo, comandos de janela e bandeja ficam no host.
+Ambos os hosts validam comandos contra a allowlist compartilhada `apps/desktop/app/backend-commands.json`, argumentos e URLs, e conversam com o backend Blood por `stdin`/`stdout` JSON-lines. O WebView não recebe acesso Node. Navegação externa, seletores de arquivo, comandos de janela e bandeja ficam no host.
 
 Os canais de `stream_note_summaries` e `read_studies` podem continuar emitindo eventos depois da resposta RPC; `shared/lib/desktop.ts` os mantém registrados até o evento `exit`.
 
