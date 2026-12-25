@@ -204,7 +204,7 @@ Function OmegaHasExplicitDirArg
   StrLen $R1 $CMDLINE
   StrCpy $R2 0
   ${DoWhile} $R2 < $R1
-    StrCpy $R3 $CMDLINE 3 $R2
+    StrCpy $R3 $CMDLINE 4 $R2
     StrCmp $R3 " /D=" omega_found_dir_arg
     IntOp $R2 $R2 + 1
   ${Loop}
@@ -340,6 +340,11 @@ Function OmegaCleanupLegacyFiles
   RMDir /r "$INSTDIR\extracted"
   RMDir /r "$INSTDIR\.staging-new"
   RMDir /r "$INSTDIR\.backup-old"
+  SetFileAttributes "$INSTDIR\uninstall.exe" NORMAL
+  SetFileAttributes "$INSTDIR\Ômega Notes.exe" NORMAL
+  SetFileAttributes "$INSTDIR\WebView2Loader.dll" NORMAL
+  SetFileAttributes "$INSTDIR\Resources\app.ico" NORMAL
+  ClearErrors
   Delete "$INSTDIR\uninstall.exe"
   Delete "$INSTDIR\Ômega Notes.exe"
   Delete "$INSTDIR\WebView2Loader.dll"
