@@ -13,11 +13,11 @@ pub struct Task {
     pub position: u64
 }
 
-fn serr() -> omega_notes.app.runtime.RuntimeError {
+pub fn serr() -> omega_notes.app.runtime.RuntimeError {
     omega_notes.app.runtime.error("POMODORO_STORAGE_FAILED")
 }
 
-fn file_path(app: omega_notes.app.runtime.AppContext, vault_id: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+pub fn file_path(app: omega_notes.app.runtime.AppContext, vault_id: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     let directory: str = omega_notes.app.runtime.app_directory(app)?
     let registry: omega_notes.vaults.VaultRegistry = try { omega_notes.vaults.read_vault_registry(directory)? } catch {
         omega_notes.vaults.VaultError { .. } => fail serr(),
@@ -45,7 +45,7 @@ fn file_path(app: omega_notes.app.runtime.AppContext, vault_id: str) -> str need
     path
 }
 
-fn validate(tasks: Vec<Task>) -> bool {
+pub fn validate(tasks: Vec<Task>) -> bool {
     if tasks.len() > MAX_TASKS {
         return false
     }

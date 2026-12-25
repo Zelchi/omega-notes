@@ -5,7 +5,7 @@ pub struct DispatchError {
     pub message: str
 }
 
-fn derr(message: str) -> DispatchError {
+pub fn derr(message: str) -> DispatchError {
     DispatchError { message: message.clone() }
 }
 
@@ -16,7 +16,7 @@ pub struct ExpectedNote {
     pub document: omega_notes.notes.NoteDocument
 }
 
-fn arg<T: std.Json>(args: std.json.Value, key: str) -> T fails { DispatchError } {
+pub fn arg<T: std.Json>(args: std.json.Value, key: str) -> T fails { DispatchError } {
     let value: std.json.Value = try {
         args.get(key)?
     } catch {
@@ -27,7 +27,7 @@ fn arg<T: std.Json>(args: std.json.Value, key: str) -> T fails { DispatchError }
     }
 }
 
-fn arg_opt<T: std.Json>(args: std.json.Value, key: str) -> Option<T> fails { DispatchError } {
+pub fn arg_opt<T: std.Json>(args: std.json.Value, key: str) -> Option<T> fails { DispatchError } {
     match args.get_view(key) {
         .Some(value) => {
             if value.is_null() {
@@ -41,7 +41,7 @@ fn arg_opt<T: std.Json>(args: std.json.Value, key: str) -> Option<T> fails { Dis
     }
 }
 
-fn arg_str(args: std.json.Value, key: str) -> str fails { DispatchError } {
+pub fn arg_str(args: std.json.Value, key: str) -> str fails { DispatchError } {
     match arg<std.json.Value>(args, key)? {
         v => match v.as_str() {
             .Some(text) => text,
@@ -50,7 +50,7 @@ fn arg_str(args: std.json.Value, key: str) -> str fails { DispatchError } {
     }
 }
 
-fn arg_bool(args: std.json.Value, key: str) -> bool fails { DispatchError } {
+pub fn arg_bool(args: std.json.Value, key: str) -> bool fails { DispatchError } {
     let v: std.json.Value = arg<std.json.Value>(args, key)?
     match v.as_bool() {
         .Some(b) => b,
@@ -58,7 +58,7 @@ fn arg_bool(args: std.json.Value, key: str) -> bool fails { DispatchError } {
     }
 }
 
-fn arg_opt_bool(args: std.json.Value, key: str) -> Option<bool> fails { DispatchError } {
+pub fn arg_opt_bool(args: std.json.Value, key: str) -> Option<bool> fails { DispatchError } {
     match args.get_view(key) {
         .Some(v) if !v.is_null() => match v.as_bool() {
             .Some(b) => .Some(b),
@@ -68,12 +68,12 @@ fn arg_opt_bool(args: std.json.Value, key: str) -> Option<bool> fails { Dispatch
     }
 }
 
-fn to_value<T: std.Json>(value: T) -> std.json.Value fails { DispatchError } {
+pub fn to_value<T: std.Json>(value: T) -> std.json.Value fails { DispatchError } {
     let text: str = std.json.encode<T>(value)
     try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => fail derr("JSON_ENCODE_FAILED") }
 }
 
-fn null_value() -> std.json.Value {
+pub fn null_value() -> std.json.Value {
     std.json.Value.Null
 }
 

@@ -116,7 +116,7 @@ priv fn http_api(
         match read_state {
             .Closed => done = true,
             .WouldBlock => std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 }),
-            .Data { .. } => {
+            .Data => {
                 let view: [u8] = data.view_of()
                 if header_end == 0u64 {
                     let scan_start: u64 = if prev_len >= 3u64 { prev_len - 3u64 } else { 0u64 }
@@ -795,7 +795,7 @@ pub fn opencode_session_loop(
             .WouldBlock => {
                 std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 })
             },
-            .Data { .. } => {
+            .Data => {
                 if !sse_headers_done {
                     let view: [u8] = sse_raw.view_of()
                     let sep: Option<u64> = .None

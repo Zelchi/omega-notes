@@ -122,7 +122,7 @@ pub fn antigravity_env() -> Vec<str> needs { std.sys.Env } {
 pub fn ai_cli_models(
     app: omega_notes.app.runtime.AppContext,
     provider: str,
-) -> std.json.Value needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Stdio } fails { omega_notes.app.runtime.RuntimeError } {
+) -> std.json.Value needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random } fails { omega_notes.app.runtime.RuntimeError } {
     ai_cli_models_env(app, provider, antigravity_env())?
 }
 
@@ -130,7 +130,7 @@ pub fn ai_cli_models_env(
     app: omega_notes.app.runtime.AppContext,
     provider: str,
     agy_env: Vec<str>,
-) -> std.json.Value needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Stdio } fails { omega_notes.app.runtime.RuntimeError } {
+) -> std.json.Value needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random } fails { omega_notes.app.runtime.RuntimeError } {
     if app.ai.cli_connections.lookup(provider.clone()) is .None {
         fail aerr("AI_DISCONNECTED")
     }

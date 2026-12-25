@@ -47,17 +47,17 @@ pub struct KanbanData {
     @std.Json(omit_empty: true) pub wip_limits: Map<str, u64> = Map.new<str, u64>()
 }
 
-fn kerr() -> omega_notes.app.runtime.RuntimeError {
+pub fn kerr() -> omega_notes.app.runtime.RuntimeError {
     omega_notes.app.runtime.error("KANBAN_STORAGE_FAILED")
 }
 
-fn char_count(value: str) -> u64 {
+pub fn char_count(value: str) -> u64 {
     let count: u64 = 0
     for _c in value.chars() { count += 1 }
     count
 }
 
-fn canonical_uuid(value: str) -> bool {
+pub fn canonical_uuid(value: str) -> bool {
     try {
         let parsed: std.Uuid = std.Uuid.parse(value)?
         parsed.text() == value
@@ -66,7 +66,7 @@ fn canonical_uuid(value: str) -> bool {
     }
 }
 
-fn valid_date(value: str) -> bool {
+pub fn valid_date(value: str) -> bool {
     if value.len() != 10 || value.byte(4) != '-' || value.byte(7) != '-' {
         return false
     }
@@ -96,7 +96,7 @@ fn valid_date(value: str) -> bool {
     day >= 1 && day <= days
 }
 
-fn validate(items: Vec<Item>) -> bool {
+pub fn validate(items: Vec<Item>) -> bool {
     if items.len() > MAX_ITEMS {
         return false
     }
@@ -136,7 +136,7 @@ fn validate(items: Vec<Item>) -> bool {
     true
 }
 
-fn validate_wip_limits(limits: Map<str, u64>) -> bool {
+pub fn validate_wip_limits(limits: Map<str, u64>) -> bool {
     for key in limits.keys_view() {
         let valid_key: bool = key == "backlog" || key == "toDo" || key == "inProgress" || key == "review" || key == "finish"
         if !valid_key {
@@ -151,7 +151,7 @@ fn validate_wip_limits(limits: Map<str, u64>) -> bool {
     true
 }
 
-fn file_path(app: omega_notes.app.runtime.AppContext, vault_id: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+pub fn file_path(app: omega_notes.app.runtime.AppContext, vault_id: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     let directory: str = omega_notes.app.runtime.app_directory(app)?
     let registry: omega_notes.vaults.VaultRegistry = try { omega_notes.vaults.read_vault_registry(directory)? } catch {
         omega_notes.vaults.VaultError { .. } => fail kerr(),

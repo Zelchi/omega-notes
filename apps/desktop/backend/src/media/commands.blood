@@ -18,7 +18,7 @@ pub fn delete_note_media(
     omega_notes.images.delete_media_from_all_vaults(app_directory, media_type, media_id)?
 }
 
-fn ensure_stream(mut app: omega_notes.app.runtime.AppContext) -> omega_notes.media.stream.MediaStream needs { std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+pub fn ensure_stream(mut app: omega_notes.app.runtime.AppContext) -> omega_notes.media.stream.MediaStream needs { std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
     if app.media_stream.token.is_empty() {
         let token: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail omega_notes.app.runtime.error("Não foi possível iniciar o servidor de mídia.") }
         app.media_stream = omega_notes.media.stream.new_media_stream(0, token)

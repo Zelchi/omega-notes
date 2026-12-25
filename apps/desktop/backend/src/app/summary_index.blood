@@ -38,11 +38,11 @@ pub struct SummaryIndex {
     pub entries: Vec<SummaryEntry>
 }
 
-fn serr(message: str) -> omega_notes.app.runtime.RuntimeError {
+pub fn serr(message: str) -> omega_notes.app.runtime.RuntimeError {
     omega_notes.app.runtime.error(message)
 }
 
-fn canonical_note_id(id: str) -> bool {
+pub fn canonical_note_id(id: str) -> bool {
     try { omega_notes.notes.validate_note_id(id)?; true } catch { omega_notes.notes.NoteError { .. } => false }
 }
 

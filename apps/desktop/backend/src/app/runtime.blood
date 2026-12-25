@@ -5,7 +5,7 @@ pub struct RuntimeError {
     pub message: str
 }
 
-fn rerr(message: str) -> RuntimeError {
+pub fn rerr(message: str) -> RuntimeError {
     RuntimeError { message: message.clone() }
 }
 
@@ -31,7 +31,7 @@ pub struct NoteReadRegistry {
     pub entries: std.SecureMap<str, NoteReadState>
 }
 
-fn fallback_read_key() -> std.crypto.SipKey {
+pub fn fallback_read_key() -> std.crypto.SipKey {
     std.crypto.SipKey.from_bytes([0x52u8, 0x65u8, 0x61u8, 0x64u8, 0x73u8, 0x53u8, 0x65u8, 0x63u8, 0x75u8, 0x72u8, 0x65u8, 0x4bu8, 0x65u8, 0x79u8, 0x21u8, 0x37u8])
 }
 
@@ -63,8 +63,8 @@ pub fn new_app_context_mode(documents: str, cache: str, dev_mode: bool) -> AppCo
     AppContext { documents: documents.clone(), cache: cache.clone(), dev_mode: dev_mode, active: .None, pomodoro: omega_notes.pomodoro.new_timer(), updates: omega_notes.updates.new_update_state(), ai: omega_notes.ai.new_ai_state(), observers: omega_notes.notes.new_external_observer_state(), media_stream: omega_notes.media.stream.new_media_stream(0, ""), note_reads: new_note_read_registry() }
 }
 
-const DATA_DIRECTORY_NAME: str = "Ômega Notes"
-const DATA_DIRECTORY_NAME_DEV: str = "Ômega Notes Dev"
+pub const DATA_DIRECTORY_NAME: str = "Ômega Notes"
+pub const DATA_DIRECTORY_NAME_DEV: str = "Ômega Notes Dev"
 
 pub fn app_directory(app: AppContext) -> str needs { std.sys.Fs } fails { RuntimeError } {
     let dir_name: str = if app.dev_mode { DATA_DIRECTORY_NAME_DEV.clone() } else { DATA_DIRECTORY_NAME.clone() }
@@ -97,7 +97,7 @@ pub fn notes_dir_for_vault(app: AppContext, vault_id: str) -> str fails { Runtim
     }
 }
 
-fn canonicalize_path(path: str, failure_message: str) -> str needs { std.sys.Fs } fails { RuntimeError } {
+pub fn canonicalize_path(path: str, failure_message: str) -> str needs { std.sys.Fs } fails { RuntimeError } {
     try { std.path.resolve(path)? } catch {
         std.sys.IoError { .. } => fail rerr(failure_message),
     }

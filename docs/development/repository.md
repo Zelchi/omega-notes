@@ -15,7 +15,7 @@ scripts/                     Desenvolvimento, build, empacotamento e releases
 docs/                        Documentação do produto e desenvolvimento
 ```
 
-O projeto usa **Bun 1.4.5** como runtime, gerenciador de pacotes e executor de testes, mais o **Blood 0.0.22** para o backend. O frontend fica em SolidJS; o host desktop usa **Electron no Linux e no Windows**, compartilhando o mesmo backend **Blood** (`apps/desktop/backend`).
+O projeto usa **Bun 1.4.5** como runtime, gerenciador de pacotes e executor de testes, mais o **Blood 0.0.23** para o backend. O frontend fica em SolidJS; o host desktop usa **Electron no Linux e no Windows**, compartilhando o mesmo backend **Blood** (`apps/desktop/backend`).
 
 Não há `package.json` nem lockfile na raiz. Cada pacote mantém o próprio `bun.lock`: `apps/desktop/bun.lock`, `apps/web/bun.lock` e `apps/desktop/app/electron/bun.lock`. Use os alvos do `makefile` na raiz:
 

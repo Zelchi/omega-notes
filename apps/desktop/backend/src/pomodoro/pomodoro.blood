@@ -76,7 +76,7 @@ pub fn new_timer() -> PomodoroTimer {
     PomodoroTimer { state: new_timer_state() }
 }
 
-fn duration(state: TimerState) -> u64 {
+pub fn duration(state: TimerState) -> u64 {
     match state.phase {
         .Focus => state.focus_seconds,
         .ShortBreak => state.short_break_seconds,
@@ -120,7 +120,7 @@ priv fn update_clock(mut state: TimerState) -> bool needs { std.sys.Clock } {
     }
 }
 
-fn snapshot(state: TimerState) -> TimerSnapshot {
+pub fn snapshot(state: TimerState) -> TimerSnapshot {
     TimerSnapshot {
         phase: state.phase,
         remaining_seconds: state.remaining_seconds,
@@ -133,7 +133,7 @@ fn snapshot(state: TimerState) -> TimerSnapshot {
     }
 }
 
-fn persisted(state: TimerState) -> PersistedTimer {
+pub fn persisted(state: TimerState) -> PersistedTimer {
     PersistedTimer {
         phase: state.phase,
         focus_minutes: (state.focus_seconds / 60).to_u32(),
@@ -146,7 +146,7 @@ fn persisted(state: TimerState) -> PersistedTimer {
     }
 }
 
-fn validate_settings(
+pub fn validate_settings(
     focus_minutes: u32,
     short_break_minutes: u32,
     long_break_minutes: u32,
@@ -158,12 +158,12 @@ fn validate_settings(
         && cycles_before_long_break >= 1 && cycles_before_long_break <= MAX_CYCLES
 }
 
-fn unix_time_ms() -> u64 needs { std.sys.Clock } {
+pub fn unix_time_ms() -> u64 needs { std.sys.Clock } {
     let ns: i64 = std.sys.Clock.wall().ns
     if ns <= 0 { 0 } else { (ns / 1_000_000).to_u64() }
 }
 
-fn from_persisted(saved: PersistedTimer) -> Option<(TimerState, bool)> needs { std.sys.Clock } {
+pub fn from_persisted(saved: PersistedTimer) -> Option<(TimerState, bool)> needs { std.sys.Clock } {
     if !validate_settings(saved.focus_minutes, saved.short_break_minutes, saved.long_break_minutes, saved.cycles_before_long_break) {
         return .None
     }
@@ -232,7 +232,7 @@ priv fn save_state(app: omega_notes.app.runtime.AppContext, state: TimerState) -
     }
 }
 
-fn fail_result(message: str) -> omega_notes.app.runtime.RuntimeError {
+pub fn fail_result(message: str) -> omega_notes.app.runtime.RuntimeError {
     omega_notes.app.runtime.RuntimeError { message: message.clone() }
 }
 

@@ -71,7 +71,7 @@ pub fn preserve_recovery_copy_path(path: str, directory: str) -> str needs { std
     preserve_recovery_copy(path, directory)?
 }
 
-fn decode_note_file(stored: str) -> OmegaNoteFile fails { NoteError } {
+pub fn decode_note_file(stored: str) -> OmegaNoteFile fails { NoteError } {
     try {
         std.json.decode<OmegaNoteFile>(stored)?
     } catch {
@@ -128,7 +128,7 @@ pub fn load_vault_note(directory: str, note_id: str) -> Option<StudyNote> needs 
     try { .Some(note_from_path_with_id(path, note_id)?) } catch { NoteError { .. } => .None }
 }
 
-fn media_extension_ok(media_type: str, extension: str) -> bool {
+pub fn media_extension_ok(media_type: str, extension: str) -> bool {
     supported_media_extension(media_type, extension)
 }
 

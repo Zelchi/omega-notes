@@ -1,6 +1,6 @@
 namespace omega_notes.vaults
 
-fn char_count(value: str) -> u64 {
+pub fn char_count(value: str) -> u64 {
     let count: u64 = 0
     for _c in value.chars() {
         count += 1

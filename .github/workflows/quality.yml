@@ -46,13 +46,13 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.4.5'
-      - name: Install Blood 0.0.22 (SHA-256 verified)
+      - name: Install Blood 0.0.23 (SHA-256 verified)
         run: |
           set -euo pipefail
-          archive="$RUNNER_TEMP/blood-0.0.22-linux-x86_64.tar.gz"
+          archive="$RUNNER_TEMP/blood-0.0.23-linux-x86_64.tar.gz"
           curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
-            https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz -o "$archive"
-          echo "f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  $archive" | sha256sum -c -
+            https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz -o "$archive"
+          echo "22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a  $archive" | sha256sum -c -
           mkdir -p "$HOME/.blood"
           tar -xzf "$archive" -C "$HOME/.blood"
           bin_dir=$(dirname "$(find "$HOME/.blood" -maxdepth 3 -type f -name blood | head -n 1)")
@@ -72,13 +72,13 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.4.5'
-      - name: Install Blood 0.0.22 (SHA-256 verified)
+      - name: Install Blood 0.0.23 (SHA-256 verified)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $ver = '0.0.22'
+          $ver = '0.0.23'
           $archive = "blood-$ver-windows-x86_64.zip"
-          $expected = '52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff'
+          $expected = '5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc'
           $tmp = Join-Path $env:RUNNER_TEMP "blood-install"
           New-Item -ItemType Directory -Force -Path $tmp | Out-Null
           Invoke-WebRequest -Uri "https://github.com/anomalyco/blood/releases/download/v$ver/$archive" -OutFile (Join-Path $tmp $archive)
@@ -104,13 +104,13 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.4.5'
-      - name: Install Blood 0.0.22 (SHA-256 verified)
+      - name: Install Blood 0.0.23 (SHA-256 verified)
         run: |
           set -euo pipefail
-          archive="$RUNNER_TEMP/blood-0.0.22-linux-x86_64.tar.gz"
+          archive="$RUNNER_TEMP/blood-0.0.23-linux-x86_64.tar.gz"
           curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
-            https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz -o "$archive"
-          echo "f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  $archive" | sha256sum -c -
+            https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz -o "$archive"
+          echo "22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a  $archive" | sha256sum -c -
           mkdir -p "$HOME/.blood"
           tar -xzf "$archive" -C "$HOME/.blood"
           bin_dir=$(dirname "$(find "$HOME/.blood" -maxdepth 3 -type f -name blood | head -n 1)")
@@ -158,13 +158,13 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.4.5'
-      - name: Install Blood 0.0.22 (SHA-256 verified)
+      - name: Install Blood 0.0.23 (SHA-256 verified)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $ver = '0.0.22'
+          $ver = '0.0.23'
           $archive = "blood-$ver-windows-x86_64.zip"
-          $expected = '52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff'
+          $expected = '5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc'
           $tmp = Join-Path $env:RUNNER_TEMP "blood-install"
           New-Item -ItemType Directory -Force -Path $tmp | Out-Null
           Invoke-WebRequest -Uri "https://github.com/anomalyco/blood/releases/download/v$ver/$archive" -OutFile (Join-Path $tmp $archive)

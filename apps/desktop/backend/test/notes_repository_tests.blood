@@ -50,7 +50,7 @@ test "write_note round-trips text and canvas notes in the Rust on-disk format" {
         let id_a: str = std.Uuid.v7()?.text()
         let saved: StudyNote = write_note(notes, backups, id_a, "Minha nota", text_note_document("Corpo"))?
         assert saved.id == id_a && saved.title == "Minha nota"
-        assert saved.document is .Text { .. }
+        assert saved.document is .Text
         let path: str = note_path(notes, id_a)
         let stored: str = std.sys.Fs.read_text(path)?
         assert stored.contains("\"format\": \"omega-document\"")
@@ -60,7 +60,7 @@ test "write_note round-trips text and canvas notes in the Rust on-disk format" {
 
         let canvas_id: str = std.Uuid.v7()?.text()
         let canvas: StudyNote = write_note(notes, backups, canvas_id, "Canvas", image_canvas_document())?
-        assert canvas.document is .Canvas { .. }
+        assert canvas.document is .Canvas
         let canvas_stored: str = std.sys.Fs.read_text(note_path(notes, canvas_id))?
         assert canvas_stored.contains("\"kind\": \"canvas\"")
         let loaded: StudyNote = note_from_path(note_path(notes, canvas_id))?

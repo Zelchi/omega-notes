@@ -1,6 +1,6 @@
 namespace omega_notes.media
 
-fn merr(message: str) -> omega_notes.app.runtime.RuntimeError {
+pub fn merr(message: str) -> omega_notes.app.runtime.RuntimeError {
     omega_notes.app.runtime.error(message)
 }
 

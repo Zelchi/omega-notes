@@ -7,7 +7,7 @@ priv fn reference_titles_path(directory: str) -> str {
     std.path.join(directory, REFERENCE_TITLES_FILE)
 }
 
-fn read_reference_titles(directory: str) -> Map<str, str> needs { std.sys.Fs } fails { NoteError } {
+pub fn read_reference_titles(directory: str) -> Map<str, str> needs { std.sys.Fs } fails { NoteError } {
     let path: str = reference_titles_path(directory)
     if !file_exists(path) {
         return Map.new<str, str>()

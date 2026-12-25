@@ -1,6 +1,6 @@
 namespace omega_notes.notes
 
-fn hex_digit(b: u8) -> i64 {
+pub fn hex_digit(b: u8) -> i64 {
     if b >= '0' && b <= '9' {
         (b - '0').to_i64()
     } else if b >= 'a' && b <= 'f' {

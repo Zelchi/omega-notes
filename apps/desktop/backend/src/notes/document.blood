@@ -320,8 +320,8 @@ pub fn validate_document(document: NoteDocument) -> () fails { NoteError } {
 
 pub fn document_kind(document: NoteDocument) -> NoteKind {
     match document {
-        .Text { .. } => NoteKind.Note,
-        .Canvas { .. } => NoteKind.Canvas,
+        .Text => NoteKind.Note,
+        .Canvas => NoteKind.Canvas,
     }
 }
 

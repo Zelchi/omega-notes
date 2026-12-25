@@ -2,11 +2,11 @@ namespace omega_notes.web
 
 priv const MAX_HTML_BYTES: u64 = 512 * 1024
 
-fn werr(message: str) -> omega_notes.app.runtime.RuntimeError {
+pub fn werr(message: str) -> omega_notes.app.runtime.RuntimeError {
     omega_notes.app.runtime.error(message)
 }
 
-fn ipv4_is_public(host: str) -> bool {
+pub fn ipv4_is_public(host: str) -> bool {
     let parts: Vec<str> = host.split(".")
     if parts.len() != 4 {
         return false

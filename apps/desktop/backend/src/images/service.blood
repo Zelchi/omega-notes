@@ -153,7 +153,7 @@ priv fn remove_media_references_from_directory(
     count
 }
 
-fn remove_media_asset(notes_directory: str, media_type: str, media_id: str) -> u64 needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+pub fn remove_media_asset(notes_directory: str, media_type: str, media_id: str) -> u64 needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     if media_type == "image" {
         remove_image(notes_directory, media_id)?
     } else if media_type == "audio" || media_type == "video" {

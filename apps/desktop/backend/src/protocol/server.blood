@@ -161,16 +161,16 @@ priv fn process_line(
         }
     }
     if request.command == "complete_ai_link_request" {
-        let valid: bool = true
-        for key in ["ticket", "connectionId", "vaultId", "requestId"] {
+        let valid: bool = for key in ["ticket", "connectionId", "vaultId", "requestId"] {
             match arg_str_result(request.args.clone(), key.clone()) {
                 .Ok(_) => {},
                 .Err(message) => {
                     omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }
-                    valid = false
-                    break
+                    break false
                 },
             }
+        } else {
+            true
         }
         if valid {
             match arg_bool_result(request.args.clone(), "approved") {

@@ -2,7 +2,7 @@ namespace omega_notes.images
 
 priv const IMAGE_EXTENSIONS: [str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"]
 
-fn ierr(message: str) -> omega_notes.app.runtime.RuntimeError {
+pub fn ierr(message: str) -> omega_notes.app.runtime.RuntimeError {
     omega_notes.app.runtime.error(message)
 }
 
@@ -34,7 +34,7 @@ pub fn verify_image_directory(folder: str) -> bool needs { std.sys.Fs } fails { 
     }
 }
 
-fn bytes_start_with(bytes: [u8], prefix: [u8]) -> bool {
+pub fn bytes_start_with(bytes: [u8], prefix: [u8]) -> bool {
     if bytes.len() < prefix.len() {
         return false
     }
@@ -46,7 +46,7 @@ fn bytes_start_with(bytes: [u8], prefix: [u8]) -> bool {
     true
 }
 
-fn bytes_slice_eq(bytes: [u8], from: u64, to: u64, expected: [u8]) -> bool {
+pub fn bytes_slice_eq(bytes: [u8], from: u64, to: u64, expected: [u8]) -> bool {
     if bytes.len() < to || to - from != expected.len() {
         return false
     }
@@ -94,7 +94,7 @@ pub fn extension_from_path(source_path: str) -> str needs { std.sys.Fs } fails {
     extension_from_bytes(bytes[0..end])?
 }
 
-fn find_identical_image(images: str, bytes: [u8]) -> Option<str> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+pub fn find_identical_image(images: str, bytes: [u8]) -> Option<str> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(images)? } catch {
         std.sys.IoError { .. } => fail ierr("Não foi possível ler a pasta de imagens."),
     }

@@ -415,7 +415,7 @@ priv fn handle_bridge_connection(
         match read_state {
             .Closed => closed = true,
             .WouldBlock => std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 }),
-            .Data { .. } => {
+            .Data => {
                 let view: [u8] = data.view_of()
                 let i: u64 = prev_len
                 while i < view.len() {

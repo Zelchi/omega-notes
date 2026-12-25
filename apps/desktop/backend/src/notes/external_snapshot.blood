@@ -30,11 +30,11 @@ pub struct ExternalObserverState {
     pub snapshots: std.SecureMap<str, ExternalSnapshot>
 }
 
-fn fallback_key() -> std.crypto.SipKey {
+pub fn fallback_key() -> std.crypto.SipKey {
     std.crypto.SipKey.from_bytes([0x4fu8, 0x6du8, 0x65u8, 0x67u8, 0x61u8, 0x4eu8, 0x6fu8, 0x74u8, 0x65u8, 0x73u8, 0x48u8, 0x61u8, 0x73u8, 0x68u8, 0x21u8, 0x37u8])
 }
 
-fn new_stamp_map() -> std.SecureMap<str, ExternalFileStamp> needs { std.sys.Random } {
+pub fn new_stamp_map() -> std.SecureMap<str, ExternalFileStamp> needs { std.sys.Random } {
     std.SecureMap.new<str, ExternalFileStamp>() catch {
         std.sys.IoError { .. } => std.SecureMap.with_key<str, ExternalFileStamp>(fallback_key()),
     }
@@ -47,7 +47,7 @@ pub fn new_external_observer_state() -> ExternalObserverState needs { std.sys.Ra
     ExternalObserverState { snapshots }
 }
 
-fn xerr(message: str) -> NoteError {
+pub fn xerr(message: str) -> NoteError {
     NoteError { message: message.clone() }
 }
 
@@ -81,7 +81,7 @@ pub fn scan_external_snapshot(directory: str) -> std.SecureMap<str, ExternalFile
     files
 }
 
-fn prune_expired(mut state: ExternalObserverState, now_ns: u64) {
+pub fn prune_expired(mut state: ExternalObserverState, now_ns: u64) {
     let ttl_ns: u64 = EXTERNAL_OBSERVER_TTL_SECONDS * 1_000_000_000
     let expired: Vec<str> = Vec.new()
     for id in state.snapshots.keys_view() {
@@ -96,7 +96,7 @@ fn prune_expired(mut state: ExternalObserverState, now_ns: u64) {
     }
 }
 
-fn evict_oldest_if_full(mut state: ExternalObserverState, observer_id: str) {
+pub fn evict_oldest_if_full(mut state: ExternalObserverState, observer_id: str) {
     if state.snapshots.len() < MAX_EXTERNAL_OBSERVERS || state.snapshots.contains(observer_id.clone()) {
         return
     }

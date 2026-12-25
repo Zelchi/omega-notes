@@ -28,11 +28,11 @@ pub struct NoteRenameJournal {
 priv const RENAME_JOURNAL_DIRECTORY: str = ".rename-in-progress"
 priv const MAX_RENAME_MANIFEST_BYTES: u64 = 16 * 1024 * 1024
 
-fn journal_err(message: str) -> NoteError {
+pub fn journal_err(message: str) -> NoteError {
     NoteError { message: message.clone() }
 }
 
-fn journal_snapshot_files(directory: str, backups_directory: str, note_ids: Vec<str>) -> Vec<RenameSnapshot> needs { std.sys.Fs } fails { NoteError } {
+pub fn journal_snapshot_files(directory: str, backups_directory: str, note_ids: Vec<str>) -> Vec<RenameSnapshot> needs { std.sys.Fs } fails { NoteError } {
     let snapshots: Vec<RenameSnapshot> = Vec.new()
     for note_id in note_ids {
         let paths: [str; 2] = [note_path(directory, note_id.clone()), note_backup_path(backups_directory, note_id)]
@@ -54,7 +54,7 @@ fn journal_snapshot_files(directory: str, backups_directory: str, note_ids: Vec<
     snapshots
 }
 
-fn restore_snapshots(snapshots: Vec<RenameSnapshot>) -> () needs { std.sys.Fs } fails { NoteError } {
+pub fn restore_snapshots(snapshots: Vec<RenameSnapshot>) -> () needs { std.sys.Fs } fails { NoteError } {
     let errors: Vec<str> = Vec.new()
     let i: i64 = snapshots.len().to_i64() - 1
     while i >= 0 {
@@ -138,7 +138,7 @@ priv fn restore_journal_file(journal_directory: str, destination: str, note_id: 
     }
 }
 
-fn cleanup_committed_rename_journals(backups_directory: str) -> () needs { std.sys.Fs } fails { NoteError } {
+pub fn cleanup_committed_rename_journals(backups_directory: str) -> () needs { std.sys.Fs } fails { NoteError } {
     let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(backups_directory)? } catch {
         std.sys.IoError { kind, .. } => {
             if kind is .NotFound { return }

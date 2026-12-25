@@ -1,14 +1,14 @@
 namespace omega_notes.vaults
 
-fn verr(message: str) -> VaultError {
+pub fn verr(message: str) -> VaultError {
     VaultError { message: message.clone() }
 }
 
-fn path_file_name(path: str) -> Option<str> {
+pub fn path_file_name(path: str) -> Option<str> {
     try { .Some(std.path.file_name(path)?) } catch { NotFound { .. } => .None }
 }
 
-fn path_parent(path: str) -> Option<str> {
+pub fn path_parent(path: str) -> Option<str> {
     try { .Some(std.path.parent(path)?) } catch { NotFound { .. } => .None }
 }
 

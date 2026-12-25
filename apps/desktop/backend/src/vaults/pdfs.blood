@@ -67,17 +67,17 @@ pub struct PdfHighlightsFile {
     pub highlights: Vec<PdfHighlight>
 }
 
-fn perr(message: str) -> omega_notes.app.runtime.RuntimeError {
+pub fn perr(message: str) -> omega_notes.app.runtime.RuntimeError {
     omega_notes.app.runtime.error(message)
 }
 
-fn char_count(value: str) -> u64 {
+pub fn char_count(value: str) -> u64 {
     let count: u64 = 0
     for _c in value.chars() { count += 1 }
     count
 }
 
-fn canonical_uuid(value: str) -> bool {
+pub fn canonical_uuid(value: str) -> bool {
     try {
         let parsed: std.Uuid = std.Uuid.parse(value)?
         parsed.text() == value
@@ -86,7 +86,7 @@ fn canonical_uuid(value: str) -> bool {
     }
 }
 
-fn vault_root(app: omega_notes.app.runtime.AppContext, vault_id: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+pub fn vault_root(app: omega_notes.app.runtime.AppContext, vault_id: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     if !canonical_uuid(vault_id) {
         fail perr("PDF_STORAGE_FAILED")
     }
@@ -108,7 +108,7 @@ fn vault_root(app: omega_notes.app.runtime.AppContext, vault_id: str) -> str nee
     root
 }
 
-fn catalog_path(root: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+pub fn catalog_path(root: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     if !omega_notes.storage.is_safe_directory(root) {
         fail perr("PDF_STORAGE_FAILED")
     }
@@ -119,7 +119,7 @@ fn catalog_path(root: str) -> str needs { std.sys.Fs } fails { omega_notes.app.r
     path
 }
 
-fn pdf_directory(root: str, create: bool) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+pub fn pdf_directory(root: str, create: bool) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     if !omega_notes.storage.is_safe_directory(root) {
         fail perr("PDF_STORAGE_FAILED")
     }
@@ -136,7 +136,7 @@ fn pdf_directory(root: str, create: bool) -> str needs { std.sys.Fs } fails { om
     directory
 }
 
-fn validate_catalog(catalog: PdfCatalog) -> bool {
+pub fn validate_catalog(catalog: PdfCatalog) -> bool {
     if catalog.version != 1 || catalog.documents.len() > MAX_DOCUMENTS {
         return false
     }
@@ -154,7 +154,7 @@ fn validate_catalog(catalog: PdfCatalog) -> bool {
     true
 }
 
-fn read_catalog(root: str) -> PdfCatalog needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+pub fn read_catalog(root: str) -> PdfCatalog needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     let path: str = catalog_path(root)?
     if !omega_notes.storage.file_exists(path) {
         return PdfCatalog {}
@@ -174,7 +174,7 @@ fn read_catalog(root: str) -> PdfCatalog needs { std.sys.Fs } fails { omega_note
     catalog
 }
 
-fn write_catalog(root: str, catalog: PdfCatalog) needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+pub fn write_catalog(root: str, catalog: PdfCatalog) needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     if !validate_catalog(catalog.clone()) {
         fail perr("PDF_STORAGE_FAILED")
     }
@@ -189,7 +189,7 @@ fn write_catalog(root: str, catalog: PdfCatalog) needs { std.sys.Fs } fails { om
     }
 }
 
-fn list_from_root(root: str) -> Vec<PdfDocument> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+pub fn list_from_root(root: str) -> Vec<PdfDocument> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     let catalog: PdfCatalog = read_catalog(root)?
     let documents: Vec<PdfDocument> = catalog.documents
     documents.sort_by { a, b =>
@@ -200,7 +200,7 @@ fn list_from_root(root: str) -> Vec<PdfDocument> needs { std.sys.Fs } fails { om
     documents
 }
 
-fn pdf_path(root: str, document_id: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+pub fn pdf_path(root: str, document_id: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     if !canonical_uuid(document_id) {
         fail perr("PDF_STORAGE_FAILED")
     }
@@ -211,7 +211,7 @@ fn pdf_path(root: str, document_id: str) -> str needs { std.sys.Fs } fails { ome
     path
 }
 
-fn normalize_title(title: str) -> str fails { omega_notes.app.runtime.RuntimeError } {
+pub fn normalize_title(title: str) -> str fails { omega_notes.app.runtime.RuntimeError } {
     let trimmed: str = title.trim()
     if trimmed.is_empty() || char_count(trimmed) > MAX_TITLE_CHARS {
         fail perr("PDF_TITLE_INVALID")
@@ -219,7 +219,7 @@ fn normalize_title(title: str) -> str fails { omega_notes.app.runtime.RuntimeErr
     trimmed.clone()
 }
 
-fn now_ms() -> u64 needs { std.sys.Clock } {
+pub fn now_ms() -> u64 needs { std.sys.Clock } {
     let ns: i64 = std.sys.Clock.wall().ns
     if ns <= 0 { 0 } else { (ns / 1_000_000).to_u64() }
 }
@@ -360,14 +360,14 @@ pub fn save_pdf_progress(app: omega_notes.app.runtime.AppContext, vault_id: str,
     write_catalog(root, PdfCatalog { version: 1, documents })?
 }
 
-fn highlights_path(root: str, document_id: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+pub fn highlights_path(root: str, document_id: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     if !canonical_uuid(document_id) {
         fail perr("PDF_STORAGE_FAILED")
     }
     std.path.join(pdf_directory(root, false)?, "${document_id}${HIGHLIGHTS_SUFFIX}")
 }
 
-fn validate_highlights(highlights: Vec<PdfHighlight>, page_count: u32) -> bool {
+pub fn validate_highlights(highlights: Vec<PdfHighlight>, page_count: u32) -> bool {
     if highlights.len() > MAX_HIGHLIGHTS {
         return false
     }
@@ -397,7 +397,7 @@ fn validate_highlights(highlights: Vec<PdfHighlight>, page_count: u32) -> bool {
     true
 }
 
-fn document_page_count(root: str, document_id: str) -> Option<u32> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+pub fn document_page_count(root: str, document_id: str) -> Option<u32> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     let catalog: PdfCatalog = read_catalog(root)?
     for doc in catalog.documents {
         if doc.id == document_id {
@@ -435,7 +435,7 @@ pub fn read_pdf_highlights(app: omega_notes.app.runtime.AppContext, vault_id: st
     file.highlights
 }
 
-fn write_highlights(root: str, document_id: str, highlights: Vec<PdfHighlight>) needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+pub fn write_highlights(root: str, document_id: str, highlights: Vec<PdfHighlight>) needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     let page_count: u32 = match document_page_count(root, document_id.clone())? {
         .Some(count) => count,
         .None => fail perr("PDF_NOT_FOUND"),

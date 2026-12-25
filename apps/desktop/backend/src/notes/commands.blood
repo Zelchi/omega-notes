@@ -1,17 +1,17 @@
 namespace omega_notes.notes.commands
 
-fn cerr(message: str) -> omega_notes.app.runtime.RuntimeError {
+pub fn cerr(message: str) -> omega_notes.app.runtime.RuntimeError {
     omega_notes.app.runtime.RuntimeError { message: message.clone() }
 }
 
-fn from_note(error: omega_notes.notes.NoteError) -> omega_notes.app.runtime.RuntimeError {
+pub fn from_note(error: omega_notes.notes.NoteError) -> omega_notes.app.runtime.RuntimeError {
     omega_notes.app.runtime.RuntimeError { message: error.message.clone() }
 }
 
-const NOTE_READ_TTL_NS: u64 = 30_000_000_000u64
-const MAX_NOTE_READ_OPERATIONS: u64 = 256u64
+pub const NOTE_READ_TTL_NS: u64 = 30_000_000_000u64
+pub const MAX_NOTE_READ_OPERATIONS: u64 = 256u64
 
-fn valid_operation_id(operation_id: str) -> bool {
+pub fn valid_operation_id(operation_id: str) -> bool {
     try {
         let parsed: std.Uuid = std.Uuid.parse(operation_id)?
         parsed.text() == operation_id
@@ -20,7 +20,7 @@ fn valid_operation_id(operation_id: str) -> bool {
     }
 }
 
-fn prune_note_reads(mut app: omega_notes.app.runtime.AppContext, now_ns: u64) {
+pub fn prune_note_reads(mut app: omega_notes.app.runtime.AppContext, now_ns: u64) {
     let expired: Vec<str> = Vec.new()
     for id in app.note_reads.entries.keys_view() {
         match app.note_reads.entries.get_view(id.clone()) {
@@ -126,7 +126,7 @@ pub fn finish_note_read(
     }
 }
 
-fn require_vault_active(
+pub fn require_vault_active(
     app: omega_notes.app.runtime.AppContext,
     vault_id: str,
     message: str,
