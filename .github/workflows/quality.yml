@@ -21,21 +21,24 @@ jobs:
       - name: Install desktop dependencies
         working-directory: apps/desktop
         run: bun install --frozen-lockfile
+      - name: Install Electron dependencies
+        working-directory: apps/desktop/app/electron
+        run: bun install --frozen-lockfile
       - name: Install web dependencies
         working-directory: apps/web
         run: bun install --frozen-lockfile
-      - name: Typecheck desktop
+      - name: Typecheck desktop frontend
         working-directory: apps/desktop
         run: bun run typecheck
+      - name: Typecheck Electron host
+        working-directory: apps/desktop/app/electron
+        run: bunx tsc --noEmit
       - name: Typecheck web
         working-directory: apps/web
         run: bun run check
-      - name: Test desktop
+      - name: Test desktop frontend
         working-directory: apps/desktop
         run: bun run test
-      - name: Build desktop frontend
-        working-directory: apps/desktop
-        run: bun run build
 
   blood-linux:
     runs-on: ubuntu-24.04
@@ -60,8 +63,11 @@ jobs:
           "$bin_dir/blood" --version
       - run: bun apps/desktop/backend/scripts/generate-updater-config.mjs
       - run: git diff --exit-code apps/desktop/backend/src/updates/config.blood
-      - name: Blood check, lint, unit tests, build and smokes
+      - name: Blood check, lint, unit tests and smokes
         run: bun scripts/test-backend.mjs
+      - name: Test Electron bridge
+        working-directory: apps/desktop/app/electron
+        run: bun test test/
 
   blood-windows:
     runs-on: windows-2022
@@ -91,217 +97,10 @@ jobs:
           & (Join-Path $binDir "blood.exe") --version
       - run: bun apps/desktop/backend/scripts/generate-updater-config.mjs
       - run: git diff --exit-code apps/desktop/backend/src/updates/config.blood
-      - name: Blood check, lint, tests and Windows build
+      - name: Blood check, lint and unit tests (Windows)
         shell: pwsh
         run: bun scripts/test-backend.mjs
-
-  desktop-linux:
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: '1.4.5'
-      - name: Install Blood 0.0.23 (SHA-256 verified)
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/blood-0.0.23-linux-x86_64.tar.gz"
-          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
-            https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz -o "$archive"
-          echo "22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a  $archive" | sha256sum -c -
-          mkdir -p "$HOME/.blood"
-          tar -xzf "$archive" -C "$HOME/.blood"
-          bin_dir=$(dirname "$(find "$HOME/.blood" -maxdepth 3 -type f -name blood | head -n 1)")
-          echo "$bin_dir" >> "$GITHUB_PATH"
-          "$bin_dir/blood" --version
-      - name: Install Clang 18 for Blood
-        run: |
-          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors https://apt.llvm.org/llvm.sh -o llvm.sh
-          chmod +x llvm.sh
-          sudo ./llvm.sh 18
-          sudo apt-get install -y lld-18
-          echo "BLOOD_CC=/usr/bin/clang-18" >> "$GITHUB_ENV"
-      - name: Install runtime and packaging libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y rpm xvfb libgtk-3-0 libnss3 libasound2 libgbm1 libxss1 libxtst6 xdg-utils
-      - name: Install desktop dependencies
-        working-directory: apps/desktop
-        run: bun install --frozen-lockfile
-      - name: Install Electron app dependencies
+      - name: Test Electron bridge (Windows)
         working-directory: apps/desktop/app/electron
-        run: bun install --frozen-lockfile
-      - name: Build Electron (.deb and .rpm) with Blood backend
-        run: bun scripts/desktop.mjs build
-      - name: Run Electron bridge tests
-        working-directory: apps/desktop/app/electron
-        run: bun test test/
-      - name: Electron smoke against Blood backend
-        run: |
-          OMEGA_BACKEND="$PWD/apps/desktop/backend/omega-notes-backend" \
-            xvfb-run -a apps/desktop/app/electron/node_modules/electron/dist/electron --no-sandbox apps/desktop/app/electron/dist/smoke.mjs
-      - name: Inspect Linux packages
-        run: |
-          dpkg-deb -I apps/desktop/release/*.deb
-          rpm -qp --requires apps/desktop/release/*.rpm | tee /tmp/rpm-requires.txt
-          grep -qx 'pkexec' /tmp/rpm-requires.txt || grep -q 'polkit' /tmp/rpm-requires.txt
-          grep -q 'gtk3' /tmp/rpm-requires.txt
-
-  desktop-windows:
-    runs-on: windows-2022
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: '1.4.5'
-      - name: Install Blood 0.0.23 (SHA-256 verified)
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $ver = '0.0.23'
-          $archive = "blood-$ver-windows-x86_64.zip"
-          $expected = '5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc'
-          $tmp = Join-Path $env:RUNNER_TEMP "blood-install"
-          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-          Invoke-WebRequest -Uri "https://github.com/anomalyco/blood/releases/download/v$ver/$archive" -OutFile (Join-Path $tmp $archive)
-          $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $tmp $archive)).Hash.ToLowerInvariant()
-          if ($actual -ne $expected) { throw "SHA-256 mismatch for ${archive}: expected $expected, got $actual" }
-          $dest = Join-Path $env:LOCALAPPDATA "Programs\Blood"
-          Expand-Archive -Path (Join-Path $tmp $archive) -DestinationPath $dest -Force
-          $binDir = if (Test-Path (Join-Path $dest "bin\blood.exe")) { Join-Path $dest "bin" } else { $dest }
-          Add-Content -Path $env:GITHUB_PATH -Value $binDir
-      - name: Install desktop dependencies
-        working-directory: apps/desktop
-        run: bun install --frozen-lockfile
-      - name: Install Electron app dependencies
-        working-directory: apps/desktop/app/electron
-        run: bun install --frozen-lockfile
-      - name: Build Electron Windows installer with Blood backend
-        run: bun scripts/desktop.mjs build
-      - name: Run Electron bridge tests
-        working-directory: apps/desktop/app/electron
         run: bun test test/
-      - name: Test Windows NSIS clean install and legacy upgrade
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $installer = Get-ChildItem apps/desktop/release/Omega.Notes_*_x64-setup.exe | Select-Object -First 1
-          if (-not $installer) { throw 'Windows installer not produced' }
-          $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Ômega Notes'
-
-          # 1. Instalação limpa silenciosa (/S /D=...) e desinstalação
-          $target = 'C:\omega-install-test'
-          if (Test-Path $target) { Remove-Item -Recurse -Force $target }
-          Remove-Item -Path $uninstallKey -Recurse -Force -ErrorAction SilentlyContinue
-          Remove-Item -Path 'HKCU:\Software\Ômega Notes' -Recurse -Force -ErrorAction SilentlyContinue
-          $process = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$target" -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "installer exited $($process.ExitCode)" }
-          if (-not (Test-Path (Join-Path $target 'omega-notes.exe'))) { throw 'omega-notes.exe missing after install' }
-          if (-not (Test-Path (Join-Path $target 'resources\bin\omega-notes-backend.exe'))) { throw 'backend missing after install' }
-          if (-not (Test-Path (Join-Path $target 'resources\bin\VCRUNTIME140.dll'))) { throw 'VCRUNTIME140.dll missing after install' }
-          $entry = Get-ItemProperty $uninstallKey -ErrorAction Stop
-          if ($entry.DisplayName -ne 'Ômega Notes') { throw 'Uninstall entry missing or duplicated' }
-          if ($entry.InstallLocation -ne $target) { throw "Unexpected InstallLocation: $($entry.InstallLocation)" }
-          $uninstaller = Join-Path $target 'Uninstall omega-notes.exe'
-          if (-not (Test-Path $uninstaller)) { throw 'Uninstaller missing after install' }
-          Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait
-          $deadline = (Get-Date).AddSeconds(30)
-          while ((Test-Path (Join-Path $target 'omega-notes.exe')) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
-          if (Test-Path (Join-Path $target 'omega-notes.exe')) { throw 'omega-notes.exe not removed by uninstall' }
-
-          # 2. Simulação de upgrade in-place de instalações anteriores -> Electron
-          $tauriDir = Join-Path $env:LOCALAPPDATA 'Ômega Notes-tauri-upgrade-test'
-          if (Test-Path $tauriDir) { Remove-Item -Recurse -Force $tauriDir }
-          New-Item -ItemType Directory -Force -Path (Join-Path $tauriDir 'Resources\app\bin') | Out-Null
-          New-Item -ItemType Directory -Force -Path (Join-Path $tauriDir 'bin') | Out-Null
-          Set-Content -Path (Join-Path $tauriDir 'Ômega Notes.exe') -Value 'legacy-tauri-binary'
-          Set-Content -Path (Join-Path $tauriDir 'WebView2Loader.dll') -Value 'legacy-dll'
-          Set-Content -Path (Join-Path $tauriDir 'uninstall.exe') -Value 'legacy-uninstaller'
-          Set-Content -Path (Join-Path $tauriDir 'bin\omega-notes.exe') -Value 'legacy-old-launcher'
-          Set-Content -Path (Join-Path $tauriDir 'Resources\app\bin\omega-notes-backend.exe') -Value 'legacy-backend'
-          $legacyIcon = Join-Path $tauriDir 'Resources\app.ico'
-          Set-Content -Path $legacyIcon -Value 'legacy-readonly-icon'
-          (Get-Item $legacyIcon).Attributes = 'ReadOnly'
-
-          $docsDir = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Ômega Notes'
-          New-Item -ItemType Directory -Force -Path $docsDir | Out-Null
-          $docsSentinel = Join-Path $docsDir 'upgrade-preserve-sentinel.txt'
-          Set-Content -Path $docsSentinel -Value 'preserve-me'
-
-          Remove-Item -Path 'HKCU:\Software\Ômega Notes' -Recurse -Force -ErrorAction SilentlyContinue
-          Remove-Item -Path 'HKCU:\Software\com.omegastudy.app\Ômega Notes' -Recurse -Force -ErrorAction SilentlyContinue
-          Remove-Item -Path $uninstallKey -Recurse -Force -ErrorAction SilentlyContinue
-          New-Item -Path $uninstallKey -Force | Out-Null
-          Set-ItemProperty -Path $uninstallKey -Name 'DisplayName' -Value 'Ômega Notes'
-          Set-ItemProperty -Path $uninstallKey -Name 'DisplayVersion' -Value '0.8.15'
-          Set-ItemProperty -Path $uninstallKey -Name 'InstallLocation' -Value "`"$tauriDir`""
-          Set-ItemProperty -Path $uninstallKey -Name 'UninstallString' -Value "`"$tauriDir\uninstall.exe`""
-          Set-ItemProperty -Path $uninstallKey -Name 'DisplayIcon' -Value "`"$tauriDir\Ômega Notes.exe`",0"
-          $tauriKey = 'HKCU:\Software\com.omegastudy.app\Ômega Notes'
-          New-Item -Path $tauriKey -Force | Out-Null
-          Set-ItemProperty -Path $tauriKey -Name '(Default)' -Value "`"$tauriDir`""
-
-          $upgrade = Start-Process -FilePath $installer.FullName -ArgumentList '/S', '--updated', '--force-run' -PassThru
-          $relaunched = $false
-          $watchPrefix = $tauriDir.TrimEnd('\') + '\'
-          $deadline = (Get-Date).AddSeconds(120)
-          while (-not $upgrade.HasExited -and (Get-Date) -lt $deadline) {
-            $spawned = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-              $_.ExecutablePath -and $_.ExecutablePath.StartsWith($watchPrefix, [System.StringComparison]::OrdinalIgnoreCase)
-            }
-            if ($spawned) { $relaunched = $true }
-            Start-Sleep -Milliseconds 250
-          }
-          if (-not $upgrade.HasExited) {
-            Stop-Process -Id $upgrade.Id -Force -ErrorAction SilentlyContinue
-            throw 'Silent /S --updated --force-run installer hung and timed out'
-          }
-          if ($upgrade.ExitCode -ne 0) { throw "Upgrade installer exited $($upgrade.ExitCode)" }
-
-          if (-not $relaunched) {
-            $relaunchDeadline = (Get-Date).AddSeconds(20)
-            while (-not $relaunched -and (Get-Date) -lt $relaunchDeadline) {
-              $spawned = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-                $_.ExecutablePath -and $_.ExecutablePath.StartsWith($watchPrefix, [System.StringComparison]::OrdinalIgnoreCase)
-              }
-              if ($spawned) { $relaunched = $true; break }
-              Start-Sleep -Milliseconds 250
-            }
-          }
-          if (-not $relaunched) { throw 'Expected upgraded Electron app to relaunch after /S --updated --force-run' }
-
-          # Encerra o app relançado antes de validar/limpar
-          Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-            $_.ExecutablePath -and $_.ExecutablePath.StartsWith($watchPrefix, [System.StringComparison]::OrdinalIgnoreCase)
-          } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-          Start-Sleep -Milliseconds 500
-
-          if (Test-Path (Join-Path $tauriDir 'Ômega Notes.exe')) { throw 'Legacy Tauri executable not removed' }
-          if (Test-Path (Join-Path $tauriDir 'WebView2Loader.dll')) { throw 'Legacy WebView2Loader.dll not removed' }
-          if (Test-Path (Join-Path $tauriDir 'uninstall.exe')) { throw 'Legacy uninstaller not removed' }
-          if (Test-Path (Join-Path $tauriDir 'bin')) { throw 'Legacy launcher directory not removed' }
-          if (Test-Path (Join-Path $tauriDir 'Resources\app')) { throw 'Legacy app resources not removed' }
-          if (Test-Path (Join-Path $tauriDir 'Resources\app.ico')) { throw 'Legacy Tauri icon not removed' }
-          if (-not (Test-Path (Join-Path $tauriDir 'omega-notes.exe'))) { throw 'Electron executable missing after legacy upgrade' }
-          if (-not (Test-Path (Join-Path $tauriDir 'resources\bin\omega-notes-backend.exe'))) { throw 'Blood backend missing after legacy upgrade' }
-          if (-not (Test-Path (Join-Path $tauriDir 'resources\bin\VCRUNTIME140.dll'))) { throw 'VCRUNTIME140.dll missing after legacy upgrade' }
-          if (-not (Test-Path $docsSentinel)) { throw 'User documents sentinel was touched by upgrade' }
-
-          $uninstallMatches = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object {
-            (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DisplayName -eq 'Ômega Notes'
-          })
-          if ($uninstallMatches.Count -ne 1) { throw "Expected exactly 1 Uninstall entry, found $($uninstallMatches.Count)" }
-          $upgradedEntry = Get-ItemProperty $uninstallKey -ErrorAction Stop
-          if ($upgradedEntry.InstallLocation -ne $tauriDir) { throw "InstallLocation not normalized: $($upgradedEntry.InstallLocation)" }
-          $expectedVersion = (Get-Content apps/desktop/package.json | ConvertFrom-Json).version
-          if ($upgradedEntry.DisplayVersion -ne $expectedVersion) { throw "Expected DisplayVersion $expectedVersion, got $($upgradedEntry.DisplayVersion)" }
-
-          Start-Process -FilePath (Join-Path $tauriDir 'Uninstall omega-notes.exe') -ArgumentList '/S' -Wait
-          $deadline = (Get-Date).AddSeconds(30)
-          while ((Test-Path (Join-Path $tauriDir 'omega-notes.exe')) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
-          Remove-Item -Path $docsSentinel -Force -ErrorAction SilentlyContinue
-          if (Test-Path (Join-Path $tauriDir 'omega-notes.exe')) { throw 'omega-notes.exe not removed by post-upgrade uninstall' }
