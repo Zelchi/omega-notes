@@ -1,6 +1,7 @@
-import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 import { normalizeWindowsUpdaterAsset } from './release-assets.mjs';
 
@@ -55,34 +56,44 @@ if (command === 'prepare') {
     const normalizedWindows = await normalizeWindowsUpdaterAsset(join(directory, windowsExe));
     windowsExe = relative(directory, normalizedWindows);
     packages.push(windowsExe);
-    const signingKey = process.env.CARGO_PACKAGER_SIGN_PRIVATE_KEY || process.env.UPDATER_PRIVATE_KEY;
-    if (!signingKey) throw new Error('Configure CARGO_PACKAGER_SIGN_PRIVATE_KEY ou UPDATER_PRIVATE_KEY.');
-    const signingPassword = process.env.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD
-        || process.env.UPDATER_PRIVATE_PASSWORD
-        || '';
-    const signEnv = {
-        ...process.env,
-        CARGO_PACKAGER_SIGN_PRIVATE_KEY: signingKey,
-        CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: signingPassword,
-    };
+    const signingKey = process.env.UPDATER_PRIVATE_KEY;
+    if (!signingKey) throw new Error('Configure UPDATER_PRIVATE_KEY.');
+    const signingPassword = process.env.UPDATER_PRIVATE_PASSWORD || '';
     const verifier = process.env.OMEGA_VERIFY_BACKEND || join(desktop, 'backend/omega-notes-backend');
     const signatures = {};
-    for (const relPath of packages) {
-        const file = join(directory, relPath);
-        if ((await stat(file)).size === 0) throw new Error(`Pacote vazio: ${relPath}`);
-        const result = spawnSync('cargo', ['packager', 'signer', 'sign', file], { env: signEnv, stdio: ['ignore', 'pipe', 'pipe'] });
-        if (result.status !== 0) {
-            let details = [result.error?.message, result.stderr, result.stdout].filter(Boolean).join('\n').trim();
-            for (const secret of [signingKey, signingPassword].filter(Boolean)) {
-                details = details.replaceAll(secret, '[REDACTED]');
+    const keyDirectory = await mkdtemp(join(tmpdir(), 'omega-updater-'));
+    try {
+        const keyPath = join(keyDirectory, 'updater.key');
+        await writeFile(keyPath, Buffer.from(signingKey, 'base64'), { mode: 0o600 });
+        for (const relPath of packages) {
+            const file = join(directory, relPath);
+            if ((await stat(file)).size === 0) throw new Error(`Pacote vazio: ${relPath}`);
+            const miniSigPath = join(keyDirectory, `${basename(file)}.minisig`);
+            const result = spawnSync('minisign', [
+                '-S',
+                '-s', keyPath,
+                '-m', file,
+                '-x', miniSigPath,
+                '-c', 'signature from Omega Notes updater secret key',
+                '-t', `timestamp:${Math.floor(Date.now() / 1000)}\tfile:${basename(file)}`,
+            ], { input: `${signingPassword}\n`, encoding: 'utf8' });
+            if (result.error || result.status !== 0) {
+                let details = [result.error?.message, result.stderr, result.stdout].filter(Boolean).join('\n').trim();
+                for (const secret of [signingKey, signingPassword].filter(Boolean)) {
+                    details = details.replaceAll(secret, '[REDACTED]');
+                }
+                throw new Error(`Não foi possível assinar ${relPath}. Confira UPDATER_PRIVATE_KEY/UPDATER_PRIVATE_PASSWORD.` + (details ? `\n${details.slice(0, 8000)}` : ' Sem detalhes capturados.'));
             }
-            throw new Error(`Não foi possível assinar ${relPath}. Confira a configuração do signer.` + (details ? `\n${details.slice(0, 8000)}` : ' Sem detalhes capturados.'));
+            const signatureBox = await readFile(miniSigPath, 'utf8');
+            if (!signatureBox.trim()) throw new Error(`Assinatura ausente: ${relPath}`);
+            const signature = Buffer.from(signatureBox, 'utf8').toString('base64');
+            await writeFile(`${file}.sig`, signature);
+            const verify = spawnSync(verifier, ['--verify-update', file, `${file}.sig`], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' });
+            if (verify.status !== 0) throw new Error(`A assinatura de ${relPath} não corresponde à chave pública do app.`);
+            signatures[basename(relPath).split('.').at(-1)] = { url: `https://github.com/${repository}/releases/download/${tag}/${encodeURIComponent(basename(file))}`, signature };
         }
-        const signature = (await readFile(`${file}.sig`, 'utf8')).trim();
-        if (!signature) throw new Error(`Assinatura ausente: ${relPath}.sig`);
-        const verify = spawnSync(verifier, ['--verify-update', file, `${file}.sig`], { stdio: ['ignore', 'pipe', 'pipe'] });
-        if (verify.status !== 0) throw new Error(`A assinatura de ${relPath} não corresponde à chave pública do app.`);
-        signatures[basename(relPath).split('.').at(-1)] = { url: `https://github.com/${repository}/releases/download/${tag}/${encodeURIComponent(basename(file))}`, signature };
+    } finally {
+        await rm(keyDirectory, { recursive: true, force: true });
     }
     const exeSignature = (await readFile(join(directory, `${windowsExe}.sig`), 'utf8')).trim();
     const changelog = await readFile(new URL('../changelog.md', import.meta.url), 'utf8');

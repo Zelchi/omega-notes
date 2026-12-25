@@ -20,7 +20,7 @@ Ao enviar uma tag `vX.Y.Z`, o GitHub Actions compila Electron + Blood no Linux (
 Atualize a versão em `apps/desktop/package.json`; `make release-prepare` (ou `bun scripts/release.mjs prepare`) sincroniza `app/electrobun/electrobun.config.ts`, `backend/package.blood` e `backend/src/updates/config.blood`. Acrescente `## vX.Y.Z` em `changelog.md` e envie a tag. O workflow:
 
 1. Compila e empacota Electron + Blood no Linux (`electron-builder` → `.deb`/`.rpm`) e Electrobun + Blood no Windows (`makensis` → `Omega.Notes_<ver>_x64-setup.exe`).
-2. Assina `.deb`, `.rpm` e `.exe` com `cargo packager signer sign` (usando `UPDATER_PRIVATE_KEY` / `UPDATER_PRIVATE_PASSWORD`) e verifica as 3 assinaturas com o binário Blood (`--verify-update`).
+2. Instala o `minisign` 0.12 verificado por SHA-256, assina `.deb`, `.rpm` e `.exe` decodificando `UPDATER_PRIVATE_KEY` para uma chave Minisign temporária (`0600`) e passando `UPDATER_PRIVATE_PASSWORD` por stdin; a assinatura é gravada em base64 em `.sig` e verificada com o binário Blood (`--verify-update`).
 3. Gera `native-latest.json` com `packages.linux-x86_64` e `platforms.windows-x86_64` (já contendo as assinaturas Minisign).
 4. Cria uma release em rascunho, envia os 3 instaladores (`.deb`, `.rpm`, `.exe`) e `native-latest.json`, e publica ao final.
 

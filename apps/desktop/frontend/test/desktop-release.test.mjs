@@ -43,34 +43,44 @@ test('release signing builds a Windows manifest from the EXE and its own signatu
 import { mock } from 'bun:test';
 import childProcess from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
-const spawnSync = (command, args) => {
-  if (command === 'cargo' && args.slice(0, 3).join(' ') === 'packager signer sign') {
-    writeFileSync(args[3] + '.sig', readFileSync(args[3], 'utf8') + ' signature');
-    return { status: 0 };
+const spawnSync = (command, args, options = {}) => {
+  if (command === 'minisign') {
+    const fileIndex = args.indexOf('-m');
+    const sigIndex = args.indexOf('-x');
+    if (fileIndex < 0 || sigIndex < 0 || options.input !== 'fixture-password\\n') {
+      throw Error('Unexpected minisign arguments: ' + JSON.stringify({ args, input: options.input }));
+    }
+    const file = args[fileIndex + 1];
+    const sig = args[sigIndex + 1];
+    writeFileSync(sig, 'minisign-box:' + readFileSync(file, 'utf8'));
+    return { status: 0, stdout: '', stderr: '' };
   }
   if (command.endsWith('omega-notes-backend') && args[0] === '--verify-update') {
     if (process.env.FAIL_WINDOWS_VERIFY === '1' && args[1].endsWith('.exe')) return { status: 1 };
-    return { status: readFileSync(args[2], 'utf8') === readFileSync(args[1], 'utf8') + ' signature' ? 0 : 1 };
+    const box = Buffer.from(readFileSync(args[2], 'utf8'), 'base64').toString('utf8');
+    return { status: box === 'minisign-box:' + readFileSync(args[1], 'utf8') ? 0 : 1 };
   }
-  throw Error('Unexpected fixture command');
+  throw Error('Unexpected fixture command: ' + command);
 };
 mock.module('node:child_process', () => ({ ...childProcess, default: { ...childProcess, spawnSync }, spawnSync }));
 `);
 	const shimUrl = pathToFileURL(shim).href;
-	const result = spawnSync(process.execPath, ['--import', shimUrl, join(scripts, 'release.mjs'), 'sign', `${assets}/`], {
-		cwd: directory,
-		env: { GITHUB_REPOSITORY: 'example/omega-notes', RELEASE_TAG: 'v0.5.7', CARGO_PACKAGER_SIGN_PRIVATE_KEY: 'fixture-private-key' },
-		encoding: 'utf8',
-	});
+	const env = {
+		GITHUB_REPOSITORY: 'example/omega-notes',
+		RELEASE_TAG: 'v0.5.7',
+		UPDATER_PRIVATE_KEY: Buffer.from('fixture-private-key').toString('base64'),
+		UPDATER_PRIVATE_PASSWORD: 'fixture-password',
+	};
+	const result = spawnSync(process.execPath, ['--import', shimUrl, join(scripts, 'release.mjs'), 'sign', `${assets}/`], { cwd: directory, env, encoding: 'utf8' });
 	assert.equal(result.status, 0, result.stderr);
 	const manifest = JSON.parse(await readFile(join(assets, 'native-latest.json'), 'utf8'));
 	assert.equal(manifest.platforms['windows-x86_64'].url, 'https://github.com/example/omega-notes/releases/download/v0.5.7/Omega.Notes_0.5.7_x64-setup.exe');
 	assert.equal(manifest.platforms['windows-x86_64'].signature, (await readFile(join(assets, 'Omega.Notes_0.5.7_x64-setup.exe.sig'), 'utf8')).trim());
-	assert.equal(manifest.packages['linux-x86_64'].deb.signature, 'omega.deb signature');
-	assert.equal(manifest.packages['linux-x86_64'].rpm.signature, 'omega.rpm signature');
+	assert.equal(manifest.packages['linux-x86_64'].deb.signature, Buffer.from('minisign-box:omega.deb', 'utf8').toString('base64'));
+	assert.equal(manifest.packages['linux-x86_64'].rpm.signature, Buffer.from('minisign-box:omega.rpm', 'utf8').toString('base64'));
 	const rejected = spawnSync(process.execPath, ['--import', shimUrl, join(scripts, 'release.mjs'), 'sign', assets], {
 		cwd: directory,
-		env: { GITHUB_REPOSITORY: 'example/omega-notes', RELEASE_TAG: 'v0.5.7', CARGO_PACKAGER_SIGN_PRIVATE_KEY: 'fixture-private-key', FAIL_WINDOWS_VERIFY: '1' },
+		env: { ...env, FAIL_WINDOWS_VERIFY: '1' },
 		encoding: 'utf8',
 	});
 	assert.notEqual(rejected.status, 0);
@@ -133,6 +143,11 @@ test('release CI publishes installers and native-latest.json using Electron (Lin
 	assert.match(workflow, /scripts\/desktop\.mjs electrobun build/);
 	assert.match(workflow, /scripts\/package\.mjs windows/);
 	assert.match(workflow, /OMEGA_VERIFY_BACKEND:.*backend\/omega-notes-backend/);
+	assert.match(workflow, /minisign-0\.12-linux\.tar\.gz/);
+	assert.match(workflow, /sha256sum -c/);
+	assert.match(workflow, /UPDATER_PRIVATE_KEY: \$\{\{ secrets\.UPDATER_PRIVATE_KEY \}\}/);
+	assert.match(workflow, /UPDATER_PRIVATE_PASSWORD: \$\{\{ secrets\.UPDATER_PRIVATE_PASSWORD \}\}/);
+	assert.doesNotMatch(workflow, /cargo-packager|rust-toolchain|cargo install|cargo packager/);
 	assert.match(workflow, /Omega\.Notes_\*_x64-setup\.exe/);
 	assert.doesNotMatch(workflow, /\.nsis\.zip/);
 	assert.doesNotMatch(workflow, /omega-notes-(?:windows|ubuntu|fedora)-x64/);

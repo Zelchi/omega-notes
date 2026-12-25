@@ -135,24 +135,31 @@ jobs:
           sudo ./llvm.sh 18
           sudo apt-get install -y lld-18
           echo "BLOOD_CC=/usr/bin/clang-18" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: release-assets
           merge-multiple: true
+      - name: Install minisign 0.12 (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/minisign-0.12-linux.tar.gz"
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
+            https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-linux.tar.gz -o "$archive"
+          echo "9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          arch="$(uname -m)"
+          sudo install -m 0755 "$RUNNER_TEMP/minisign-linux/$arch/minisign" /usr/local/bin/minisign
+          minisign -v
       - run: bun scripts/release.mjs prepare
       - name: Compilar verificador Blood puro
         working-directory: apps/desktop/backend
         run: |
           blood pkg fetch
           blood build -o ./omega-notes-backend
-      - run: cargo install cargo-packager --version 0.11.8 --locked
       - name: Assinar, verificar e montar manifesto (deb + rpm + exe)
         run: bun scripts/release.mjs sign release-assets
         env:
           OMEGA_VERIFY_BACKEND: ${{ github.workspace }}/apps/desktop/backend/omega-notes-backend
-          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
-          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATER_PRIVATE_PASSWORD }}
           UPDATER_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
           UPDATER_PRIVATE_PASSWORD: ${{ secrets.UPDATER_PRIVATE_PASSWORD }}
       - name: Publicar release completa
