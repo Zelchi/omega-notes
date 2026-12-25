@@ -237,9 +237,14 @@ const decodeElement = (value: unknown): CanvasElement => {
 		const imageId = decodeMediaId(raw.imageId);
 		const audioId = decodeMediaId(raw.audioId);
 		const videoId = decodeMediaId(raw.videoId);
+		const safeDataUrlPattern = type === "image"
+			? /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp|avif);base64,/i
+			: type === "audio"
+				? /^data:audio\/(?:mpeg|mp3|wav|ogg|webm|mp4|aac|flac|x-m4a);base64,/i
+				: /^data:video\/(?:mp4|webm|ogg|quicktime|x-matroska);base64,/i;
 		const dataUrl = raw.dataUrl === undefined || raw.dataUrl === null
 			? undefined
-			: typeof raw.dataUrl === "string" && raw.dataUrl.startsWith("data:") && raw.dataUrl.length <= MAX_DATA_URL_LENGTH
+			: typeof raw.dataUrl === "string" && safeDataUrlPattern.test(raw.dataUrl) && raw.dataUrl.length <= MAX_DATA_URL_LENGTH
 				? raw.dataUrl
 				: fail();
 		if (imageId !== undefined) element.imageId = imageId;

@@ -7,7 +7,7 @@ const blockTags = new Set([
 	"footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol",
 	"p", "pre", "section", "table", "ul",
 ]);
-const ignoredTags = new Set(["head", "meta", "link", "script", "style", "template", "title"]);
+const ignoredTags = new Set(["head", "meta", "link", "noscript", "script", "style", "template", "title"]);
 const emptyFormat: InlineFormat = { bold: false, italic: false, strike: false, highlight: false, code: false };
 
 const tagOf = (node: Node): string => node.nodeType === 1 ? (node as Element).tagName.toLowerCase() : "";
@@ -16,17 +16,18 @@ const childrenOf = (node: ParentNode): Node[] => Array.from(node.childNodes);
 const hasVisibleBackground = (color: string): boolean => Boolean(color.trim()) &&
 	!/^(?:transparent|rgba?\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\)|#(?:fff|ffffff))$/i.test(color.trim());
 
-const formatFor = (element: HTMLElement, inherited: InlineFormat): InlineFormat => {
+const formatFor = (element: Element, inherited: InlineFormat): InlineFormat => {
 	const tag = element.tagName.toLowerCase();
-	const style = element.style;
-	const weight = style.fontWeight.toLowerCase();
-	const decoration = `${style.textDecorationLine} ${style.textDecoration}`.toLowerCase();
+	const candidate = (element as Partial<HTMLElement>).style;
+	const style = candidate && typeof candidate === "object" ? candidate : undefined;
+	const weight = style?.fontWeight?.toLowerCase() ?? "";
+	const decoration = `${style?.textDecorationLine ?? ""} ${style?.textDecoration ?? ""}`.toLowerCase();
 	return {
 		bold: inherited.bold || ["b", "strong"].includes(tag) || weight === "bold" || (Number(weight) >= 600),
-		italic: inherited.italic || ["i", "em"].includes(tag) || style.fontStyle.toLowerCase() === "italic",
+		italic: inherited.italic || ["i", "em"].includes(tag) || (style?.fontStyle?.toLowerCase() ?? "") === "italic",
 		strike: inherited.strike || ["s", "del", "strike"].includes(tag) || decoration.includes("line-through"),
-		highlight: inherited.highlight || tag === "mark" || hasVisibleBackground(style.backgroundColor),
-		code: inherited.code || ["code", "kbd", "samp", "tt"].includes(tag) || /\b(?:monospace|monaco|consolas|courier)\b/i.test(style.fontFamily),
+		highlight: inherited.highlight || tag === "mark" || hasVisibleBackground(style?.backgroundColor ?? ""),
+		code: inherited.code || ["code", "kbd", "samp", "tt"].includes(tag) || /\b(?:monospace|monaco|consolas|courier)\b/i.test(style?.fontFamily ?? ""),
 	};
 };
 
@@ -66,7 +67,8 @@ const renderInline = (node: Node, inherited: InlineFormat = emptyFormat): string
 	if (tag === "a") {
 		const label = (element.textContent ?? "").replaceAll("\u00a0", " ");
 		const href = externalLinkUrl(element.getAttribute("href")?.trim() ?? "");
-		const linked = href && label && !/[\[\]\r\n]/.test(label) ? `[${label}](${href})` : label;
+		const safeHref = href?.replaceAll("(", "%28").replaceAll(")", "%29");
+		const linked = safeHref && label && !/[\[\]\r\n]/.test(label) ? `[${label}](${safeHref})` : label;
 		return wrapInlineText(linked, introduced);
 	}
 	const children = childrenOf(element).map((child) => renderInline(child, format)).join("");

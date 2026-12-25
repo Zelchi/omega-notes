@@ -1,10 +1,15 @@
+import { randomUUID } from 'node:crypto';
 import { readFile, readdir, stat, mkdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, posix, win32 } from 'node:path';
 
 export const STORAGE_MARKER = 'migrated-storage-v1.json';
 export const MAX_SETTINGS_BYTES = 16 * 1024 * 1024;
+export const MAX_LEVELDB_FILE_BYTES = 64 * 1024 * 1024;
 export const DEFAULT_LEGACY_ORIGINS = ['file://', 'http://tauri.localhost', 'https://tauri.localhost'];
+const LEVELDB_TABLE_MAGIC = 0xdb4775248b80fb57n;
+const utf8Decoder = new TextDecoder('utf-8');
+const utf16LeDecoder = new TextDecoder('utf-16le');
 
 export function validateStorageSnapshot(value: unknown): Record<string, string> {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -24,10 +29,18 @@ export function validateStorageSnapshot(value: unknown): Record<string, string> 
 }
 
 export async function readSettingsImport(argv: string[]): Promise<Record<string, string> | null> {
+	let path: string | undefined;
 	const index = argv.indexOf('--import-settings');
-	if (index < 0) return null;
-	const path = argv[index + 1];
-	if (!path || (await stat(path)).size > MAX_SETTINGS_BYTES) {
+	if (index >= 0) {
+		path = argv[index + 1];
+	} else {
+		const inline = argv.find(arg => arg.startsWith('--import-settings='));
+		if (!inline) return null;
+		path = inline.slice('--import-settings='.length);
+	}
+	if (!path) throw new Error('Invalid settings import file');
+	const info = await stat(path);
+	if (!info.isFile() || info.size > MAX_SETTINGS_BYTES) {
 		throw new Error('Invalid settings import file');
 	}
 	return validateStorageSnapshot(JSON.parse(await readFile(path, 'utf8')));
@@ -62,6 +75,7 @@ const readVarint64 = (bytes: Uint8Array, cursor: { at: number }): number => {
 const snappyDecompress = (input: Uint8Array): Uint8Array => {
 	const cursor = { at: 0 };
 	const expected = readVarint(input, cursor);
+	if (expected > MAX_SETTINGS_BYTES) throw new Error('Snappy block exceeds size limit');
 	const output = new Uint8Array(expected);
 	let out = 0;
 	while (cursor.at < input.length) {
@@ -73,11 +87,12 @@ const snappyDecompress = (input: Uint8Array): Uint8Array => {
 				length += 1;
 			} else {
 				const extra = length - 59;
+				if (cursor.at + extra > input.length) throw new Error('Truncated snappy literal length');
 				length = 0;
 				for (let i = 0; i < extra; i++) length |= input[cursor.at++]! << (8 * i);
-				length += 1;
+				length = (length >>> 0) + 1;
 			}
-			if (cursor.at + length > input.length || out + length > output.length) throw new Error('Invalid snappy literal');
+			if (length <= 0 || cursor.at + length > input.length || out + length > output.length) throw new Error('Invalid snappy literal');
 			output.set(input.subarray(cursor.at, cursor.at + length), out);
 			cursor.at += length;
 			out += length;
@@ -86,13 +101,16 @@ const snappyDecompress = (input: Uint8Array): Uint8Array => {
 		let length = 0;
 		let offset = 0;
 		if (kind === 1) {
+			if (cursor.at + 1 > input.length) throw new Error('Truncated snappy copy');
 			length = 4 + ((tag >> 2) & 0x07);
 			offset = ((tag & 0xe0) << 3) | input[cursor.at++]!;
 		} else if (kind === 2) {
+			if (cursor.at + 2 > input.length) throw new Error('Truncated snappy copy');
 			length = 1 + (tag >> 2);
 			offset = input[cursor.at]! | (input[cursor.at + 1]! << 8);
 			cursor.at += 2;
 		} else {
+			if (cursor.at + 4 > input.length) throw new Error('Truncated snappy copy');
 			length = 1 + (tag >> 2);
 			offset = (input[cursor.at]! | (input[cursor.at + 1]! << 8) | (input[cursor.at + 2]! << 16) | (input[cursor.at + 3]! << 24)) >>> 0;
 			cursor.at += 4;
@@ -150,6 +168,8 @@ const parseDataBlock = (block: Uint8Array): LevelEntry[] => {
 const parseTableFile = (file: Uint8Array): LevelEntry[] => {
 	if (file.length < 48) return [];
 	const footer = file.subarray(file.length - 48);
+	const magic = new DataView(footer.buffer, footer.byteOffset + 40, 8).getBigUint64(0, true);
+	if (magic !== LEVELDB_TABLE_MAGIC) return [];
 	const cursor = { at: 0 };
 	try {
 		readVarint64(footer, cursor); // metaindex offset
@@ -176,7 +196,13 @@ const parseLogFile = (file: Uint8Array): LevelEntry[] => {
 	const entries: LevelEntry[] = [];
 	const blockSize = 32768;
 	let record = new Uint8Array(0);
+	let inRecord = false;
 	const append = (fragment: Uint8Array) => {
+		if (record.length + fragment.length > MAX_SETTINGS_BYTES) {
+			record = new Uint8Array(0);
+			inRecord = false;
+			return;
+		}
 		const next = new Uint8Array(record.length + fragment.length);
 		next.set(record, 0);
 		next.set(fragment, record.length);
@@ -185,6 +211,7 @@ const parseLogFile = (file: Uint8Array): LevelEntry[] => {
 	const flushRecord = () => {
 		const bytes = record;
 		record = new Uint8Array(0);
+		inRecord = false;
 		if (bytes.length < 12) return;
 		const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 		const baseSeq = Number(view.getBigUint64(0, true));
@@ -192,14 +219,17 @@ const parseLogFile = (file: Uint8Array): LevelEntry[] => {
 		const cursor = { at: 12 };
 		for (let i = 0; i < count && cursor.at < bytes.length; i++) {
 			const tag = bytes[cursor.at++]!;
+			if (tag !== 0 && tag !== 1) break;
 			let key: Uint8Array;
 			let value: Uint8Array | undefined;
 			try {
 				const keyLength = readVarint(bytes, cursor);
+				if (cursor.at + keyLength > bytes.length) break;
 				key = bytes.slice(cursor.at, cursor.at + keyLength);
 				cursor.at += keyLength;
 				if (tag === 1) {
 					const valueLength = readVarint(bytes, cursor);
+					if (cursor.at + valueLength > bytes.length) break;
 					value = bytes.slice(cursor.at, cursor.at + valueLength);
 					cursor.at += valueLength;
 				}
@@ -221,16 +251,20 @@ const parseLogFile = (file: Uint8Array): LevelEntry[] => {
 			at += length;
 			if (type === 1) {
 				record = new Uint8Array(0);
+				inRecord = true;
 				append(fragment);
-				flushRecord();
+				if (inRecord) flushRecord();
 			} else if (type === 2) {
 				record = new Uint8Array(0);
+				inRecord = true;
 				append(fragment);
 			} else if (type === 3) {
-				append(fragment);
+				if (inRecord) append(fragment);
 			} else if (type === 4) {
-				append(fragment);
-				flushRecord();
+				if (inRecord) {
+					append(fragment);
+					if (inRecord) flushRecord();
+				}
 			}
 		}
 	}
@@ -240,7 +274,7 @@ const parseLogFile = (file: Uint8Array): LevelEntry[] => {
 const decodeUtf16Le = (bytes: Uint8Array): string => {
 	const view = new Uint8Array(bytes.length - (bytes.length % 2));
 	view.set(bytes.subarray(0, view.length));
-	return new TextDecoder('utf-16le').decode(view);
+	return utf16LeDecoder.decode(view);
 };
 
 const decodeLocalStorageValue = (raw: Uint8Array): string | null => {
@@ -248,13 +282,7 @@ const decodeLocalStorageValue = (raw: Uint8Array): string | null => {
 	const variant = raw[0];
 	const body = raw.subarray(1);
 	if (variant === 0) return decodeUtf16Le(body);
-	if (variant === 1) {
-		try {
-			return new TextDecoder('utf-8', { fatal: true }).decode(body);
-		} catch {
-			return new TextDecoder('latin1').decode(body);
-		}
-	}
+	if (variant === 1) return Buffer.from(body).toString('latin1');
 	return null;
 };
 
@@ -262,10 +290,14 @@ const decodeLocalStorageKey = (raw: Uint8Array, origins: string[]): string | nul
 	if (raw.length < 3 || raw[0] !== 0x5f) return null;
 	const originEnd = raw.indexOf(0, 1);
 	if (originEnd < 0 || originEnd + 2 >= raw.length) return null;
-	const origin = new TextDecoder().decode(raw.subarray(1, originEnd));
+	const origin = utf8Decoder.decode(raw.subarray(1, originEnd));
 	if (!origins.includes(origin)) return null;
-	if (raw[originEnd + 1] !== 0x01) return null;
-	const name = new TextDecoder().decode(raw.subarray(originEnd + 2));
+	const encoding = raw[originEnd + 1];
+	const keyBytes = raw.subarray(originEnd + 2);
+	let name: string;
+	if (encoding === 0x01) name = Buffer.from(keyBytes).toString('latin1');
+	else if (encoding === 0x00) name = decodeUtf16Le(keyBytes);
+	else return null;
 	return name.startsWith('omega-') ? name : null;
 };
 
@@ -296,15 +328,25 @@ export const extractLegacyStorage = async (
 	} catch {
 		return null;
 	}
-	const files: Array<{ name: string; bytes: Uint8Array }> = [];
+	const latest = new Map<string, LevelEntry>();
+	const decodedName = (key: Uint8Array) => Buffer.from(key).toString('base64');
 	for (const name of names.sort()) {
 		if (!name.endsWith('.log') && !name.endsWith('.ldb') && !name.endsWith('.sst')) continue;
+		const fullPath = join(profileDir, name);
 		try {
-			files.push({ name, bytes: new Uint8Array(await readFile(join(profileDir, name))) });
+			const info = await stat(fullPath);
+			if (!info.isFile() || info.size > MAX_LEVELDB_FILE_BYTES) continue;
+			const bytes = new Uint8Array(await readFile(fullPath));
+			const entries = name.endsWith('.ldb') || name.endsWith('.sst') ? parseTableFile(bytes) : parseLogFile(bytes);
+			for (const entry of entries) {
+				const id = decodedName(entry.key);
+				const present = latest.get(id);
+				if (!present || entry.seq >= present.seq) latest.set(id, entry);
+			}
 		} catch {}
 	}
 	const snapshot: Record<string, string> = {};
-	for (const entry of extractLevelDbEntries(files)) {
+	for (const entry of latest.values()) {
 		if (entry.deleted || !entry.value) continue;
 		const key = decodeLocalStorageKey(entry.key, origins);
 		if (!key) continue;
@@ -351,6 +393,7 @@ export class StorageMigration {
 	#markerPath: string;
 	#snapshot: Record<string, string> | null = null;
 	#explicit = false;
+	#backedUp = false;
 
 	constructor(options: StorageMigrationOptions) {
 		this.#argv = options.argv ?? [];
@@ -373,7 +416,12 @@ export class StorageMigration {
 		}
 		if (!this.#autoMigrate || existsSync(this.#markerPath)) return;
 		const profile = this.#profileDir ?? legacyProfileDirectory({ platform: this.#platform, home: this.#home, env: this.#env });
-		this.#snapshot = await extractLegacyStorage(profile, this.#origins);
+		try {
+			this.#snapshot = await extractLegacyStorage(profile, this.#origins);
+		} catch (error) {
+			console.error('Automatic legacy storage migration skipped:', error);
+			this.#snapshot = null;
+		}
 	}
 
 	snapshot(): Record<string, string> | null {
@@ -382,10 +430,12 @@ export class StorageMigration {
 
 	async backup(value: unknown): Promise<string> {
 		if (!this.#snapshot) throw new Error('No settings import requested');
+		if (this.#backedUp) throw new Error('Settings backup already created');
 		const snapshot = validateStorageSnapshot(value);
 		await mkdir(this.#dataDir, { recursive: true });
-		const path = join(this.#dataDir, `settings-backup-${Date.now()}.json`);
+		const path = join(this.#dataDir, `settings-backup-${Date.now()}-${randomUUID()}.json`);
 		await writeFile(path, JSON.stringify(snapshot), { mode: 0o600, flag: 'wx' });
+		this.#backedUp = true;
 		return path;
 	}
 

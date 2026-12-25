@@ -37,6 +37,9 @@ pub fn atomic_write_checked(
         }
     }
     if backup is .Some(backup_path) {
+        if lstat_is_symlink(backup_path) {
+            fail NoteError { message: "Não foi possível gravar o arquivo com segurança: backup inválido" }
+        }
         if file_exists(path) {
             try { std.sys.Fs.copy_file(path, backup_path)? } catch {
                 std.sys.IoError { .. } => fail NoteError { message: "Não foi possível gravar o arquivo com segurança: backup falhou" },
@@ -53,7 +56,7 @@ pub fn atomic_write_checked(
             fail NoteError { message: "NOTE_EXTERNAL_CONFLICT" }
         }
     }
-    try { std.sys.Fs.write_atomic(path, bytes)? } catch {
+    try { std.sys.Fs.write_durable(path, bytes, std.os.SyncMode.Stable)? } catch {
         std.sys.IoError { .. } => fail NoteError { message: "Não foi possível gravar o arquivo com segurança." },
     }
 }

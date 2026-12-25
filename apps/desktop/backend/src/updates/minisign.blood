@@ -124,53 +124,59 @@ pub fn verify_minisign_file(path: str, signature_b64: str, public_key_b64: str) 
         return false
     }
     let parsed: MinisignParsed = parsed_opt ?? MinisignParsed { public_key: [0u8; 32], signature: [0u8; 64], global_signature: [0u8; 64], trusted_body: "", prehashed: false, legacy: false }
-    let message_ok: bool = if parsed.prehashed {
-        let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path.clone())?) } catch { std.sys.IoError { .. } => .None }
-        if st_opt is .None {
-            return false
-        }
-        let st: std.sys.Stat = st_opt ?? std.sys.Stat { kind: .Other, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 }
-        if !(st.kind is .File) {
-            return false
-        }
-        let fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(path.clone(), std.sys.OpenHow.Read)?) } catch { std.sys.IoError { .. } => .None }
-        match fd_opt {
-            .None => false,
-            .Some(fd) => {
-                let hasher: std.crypto.Blake2b = std.crypto.Blake2b.new()
-                let offset: u64 = 0u64
-                let failed: bool = false
-                while offset < st.len && !failed {
-                    let remaining: u64 = st.len - offset
-                    let want: u64 = if remaining > 65_536u64 { 65_536u64 } else { remaining }
-                    let chunk_opt: Option<Vec<u8>> = try { .Some(std.sys.Fs.read_exact_at(fd, offset, want)?) } catch { std.sys.IoError { .. } => .None }
-                    match chunk_opt {
-                        .None => failed = true,
-                        .Some(chunk) => if chunk.len() == 0u64 {
-                            failed = true
+    let fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(path, std.sys.OpenHow.ReadNonBlockNoFollow)?) } catch { std.sys.IoError { .. } => .None }
+    let message_ok: bool = match fd_opt {
+        .None => false,
+        .Some(fd) => {
+            let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat_fd(fd)?) } catch { std.sys.IoError { .. } => .None }
+            let ok: bool = match st_opt {
+                .None => false,
+                .Some(st) => {
+                    if !(st.kind is .File) || st.len > 536_870_912u64 {
+                        false
+                    } else if parsed.prehashed {
+                        let hasher: std.crypto.Blake2b = std.crypto.Blake2b.new()
+                        let offset: u64 = 0u64
+                        let failed: bool = false
+                        while offset < st.len && !failed {
+                            let remaining: u64 = st.len - offset
+                            let want: u64 = if remaining > 65_536u64 { 65_536u64 } else { remaining }
+                            let chunk_opt: Option<Vec<u8>> = try { .Some(std.sys.Fs.read_exact_at(fd, offset, want)?) } catch { std.sys.IoError { .. } => .None }
+                            match chunk_opt {
+                                .None => failed = true,
+                                .Some(chunk) => if chunk.len() == 0u64 {
+                                    failed = true
+                                } else {
+                                    hasher.update(chunk.view_of())
+                                    offset += chunk.len()
+                                },
+                            }
+                        }
+                        // Confirm no extra bytes were appended after stat_fd.
+                        let extra: bool = try {
+                            let st_after: std.sys.Stat = std.sys.Fs.stat_fd(fd)?
+                            st_after.len != st.len
+                        } catch { std.sys.IoError { .. } => true }
+                        if failed || extra {
+                            false
                         } else {
-                            hasher.update(chunk.view_of())
-                            offset += chunk.len()
-                        },
+                            let digest: [u8; 64] = hasher.finish()
+                            std.crypto.ed25519_verify_bytes(parsed.public_key, digest, parsed.signature) is .Valid
+                        }
+                    } else if parsed.legacy {
+                        let data: Option<Vec<u8>> = try { .Some(std.sys.Fs.read_exact_at(fd, 0u64, st.len)?) } catch { std.sys.IoError { .. } => .None }
+                        match data {
+                            .Some(bytes) => std.crypto.ed25519_verify_bytes(parsed.public_key, bytes.view_of(), parsed.signature) is .Valid,
+                            .None => false,
+                        }
+                    } else {
+                        false
                     }
-                }
-                let closed: bool = try { std.sys.Fs.close(fd)?; true } catch { std.sys.IoError { .. } => false }
-                if failed || !closed {
-                    false
-                } else {
-                    let digest: [u8; 64] = hasher.finish()
-                    std.crypto.ed25519_verify_bytes(parsed.public_key, digest, parsed.signature) is .Valid
-                }
-            },
-        }
-    } else if parsed.legacy {
-        let bytes: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .None }
-        match bytes {
-            .Some(data) => std.crypto.ed25519_verify_bytes(parsed.public_key, data.view_of(), parsed.signature) is .Valid,
-            .None => false,
-        }
-    } else {
-        false
+                },
+            }
+            let closed: bool = try { std.sys.Fs.close(fd)?; true } catch { std.sys.IoError { .. } => false }
+            ok && closed
+        },
     }
     if !message_ok {
         return false

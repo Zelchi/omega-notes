@@ -153,12 +153,19 @@ priv fn send_rpc(mut proc: std.sys.PipeChild, id: u64, method: str, params_json:
     write_proc_line(mut proc, line)
 }
 
+priv enum CodexRead {
+    Data { len: u64 },
+    Timeout,
+    Closed,
+}
+
 priv fn thread_start_params(model: Option<str>, cwd: str, config_json: str, purpose: str) -> str {
     let model_json: str = match model {
         .Some(m) => std.json.encode<str>(m),
         .None => "null",
     }
-    "{\"model\":${model_json},\"ephemeral\":true,\"environments\":[],\"selectedCapabilityRoots\":[],\"approvalPolicy\":\"never\",\"sandbox\":\"read-only\",\"config\":${config_json},\"cwd\":${std.json.encode<str>(cwd)},\"developerInstructions\":${std.json.encode<str>(omega_notes.ai.CODEX_DEVELOPER_INSTRUCTIONS)},\"dynamicTools\":${omega_notes.ai.ai_tool_definitions_for_purpose(purpose)}}"
+    let instructions: str = omega_notes.ai.ai_instructions_for_purpose(purpose.clone())
+    "{\"model\":${model_json},\"ephemeral\":true,\"environments\":[],\"selectedCapabilityRoots\":[],\"approvalPolicy\":\"never\",\"sandbox\":\"read-only\",\"config\":${config_json},\"cwd\":${std.json.encode<str>(cwd)},\"developerInstructions\":${std.json.encode<str>(instructions)},\"dynamicTools\":${omega_notes.ai.ai_tool_definitions_for_purpose(purpose)}}"
 }
 
 priv fn build_codex_config(effective: std.json.Value) -> Result<str, str> {
@@ -297,6 +304,8 @@ pub fn codex_event_loop(
     let active_thread: str = ""
     let active_turn: str = ""
     let last_thread_vault: str = ""
+    let last_thread_purpose: str = ""
+    let active_purpose: str = "chat"
     let last_thread_id: str = ""
     let connected: bool = true
 
@@ -401,7 +410,7 @@ pub fn codex_event_loop(
                             pending_vault = vault_id.clone()
                             pending_request = request_id.clone()
                             pending_purpose = purpose.clone()
-                            let reuse_thread: bool = !last_thread_id.is_empty() && last_thread_vault == vault_id
+                            let reuse_thread: bool = !is_study && !last_thread_id.is_empty() && last_thread_vault == vault_id && last_thread_purpose == purpose
                             let trimmed_text: str = text.trim().clone()
                             let effective_text: str = if !reuse_thread && !is_study {
                                 match previous_transcript(app.clone(), vault_id.clone(), request_id.clone()) {
@@ -522,11 +531,26 @@ pub fn codex_event_loop(
         }
 
         // Read one chunk of app-server stdout.
-        let got: u64 = try {
-            proc.read_within(mut pending, 5_000_000)?
+        let read_state: CodexRead = try {
+            let n: u64 = proc.read_within(mut pending, 5_000_000)?
+            if n == 0u64 { CodexRead.Closed } else { CodexRead.Data { len: n } }
         } catch {
             std.sys.IoError { kind, .. } => {
-                if kind is .TimedOut { 0u64 } else { 1u64 }
+                if kind is .TimedOut || kind is .WouldBlock { CodexRead.Timeout } else { CodexRead.Closed }
+            },
+        }
+        let got: u64 = match read_state {
+            .Data { len } => len,
+            .Timeout => 0u64,
+            .Closed => {
+                if active_busy && !active_request.is_empty() {
+                    emit_codex_event(connection_id.clone(), active_vault.clone(), active_request.clone(), "completed", ",\"status\":\"failed\",\"failed\":true,\"errorCode\":\"AI_DISCONNECTED\"")
+                }
+                if pending_rpc_id != 0u64 {
+                    queue_push(responses, error_line(pending_cmd_id, "AI_DISCONNECTED"))
+                }
+                connected = false
+                break
             },
         }
         if got > 0 {
@@ -551,17 +575,24 @@ pub fn codex_event_loop(
                                         if method == "item/tool/call" {
                                             let tool_name: str = omega_notes.ai.field_str(params_val.clone(), "tool")
                                             let tool_args: std.json.Value = omega_notes.ai.field_value(params_val.clone(), "arguments")
+                                            let is_study_turn: bool = active_purpose != "chat" && !active_purpose.is_empty()
                                             let tool_result: str = if tool_name == "link_note_mentions" {
-                                                let link_res = link_tool_approval(app.clone(), active_vault.clone(), active_request.clone(), connection_id.clone(), ApprovalGate { active: active_busy, cancelled: active_cancelled }, tool_args, link_answers)
-                                                match link_res {
-                                                    .Ok(data) => {
-                                                        let text_json: str = std.json.encode<str>(std.json.Value.encode(data))
-                                                        "{\"success\":true,\"contentItems\":[{\"type\":\"inputText\",\"text\":${text_json}}]}"
-                                                    },
-                                                    .Err(error) => "{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":${std.json.encode<str>(error)}}]}",
+                                                if is_study_turn {
+                                                    "{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":\"AI_UNKNOWN_TOOL\"}]}"
+                                                } else {
+                                                    let link_res = link_tool_approval(app.clone(), active_vault.clone(), active_request.clone(), connection_id.clone(), ApprovalGate { active: active_busy, cancelled: active_cancelled }, tool_args, link_answers)
+                                                    match link_res {
+                                                        .Ok(data) => {
+                                                            let text_json: str = std.json.encode<str>(std.json.Value.encode(data))
+                                                            "{\"success\":true,\"contentItems\":[{\"type\":\"inputText\",\"text\":${text_json}}]}"
+                                                        },
+                                                        .Err(error) => "{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":${std.json.encode<str>(error)}}]}",
+                                                    }
                                                 }
                                             } else if tool_name == "read_study_context" {
-                                                if !active_busy || active_cancelled {
+                                                if !is_study_turn {
+                                                    "{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":\"AI_UNKNOWN_TOOL\"}]}"
+                                                } else if !active_busy || active_cancelled {
                                                     "{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":\"AI_CANCELLED\"}]}"
                                                 } else {
                                                     let study_res = omega_notes.ai.read_study_context_tool(app.clone(), active_vault.clone(), active_request.clone(), tool_args)
@@ -573,6 +604,8 @@ pub fn codex_event_loop(
                                                         .Err(error) => "{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":${std.json.encode<str>(error)}}]}",
                                                     }
                                                 }
+                                            } else if is_study_turn {
+                                                "{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":\"AI_UNKNOWN_TOOL\"}]}"
                                             } else {
                                                 tool_call_response(app.clone(), active_busy, active_cancelled, active_vault.clone(), tool_name, tool_args)
                                             }
@@ -776,9 +809,13 @@ pub fn codex_event_loop(
                                                     pending_kind = ""
                                                 } else {
                                                     active_thread = tid.clone()
-                                                    last_thread_vault = pending_vault.clone()
-                                                    last_thread_id = tid.clone()
+                                                    if pending_purpose == "chat" || pending_purpose.is_empty() {
+                                                        last_thread_vault = pending_vault.clone()
+                                                        last_thread_purpose = pending_purpose.clone()
+                                                        last_thread_id = tid.clone()
+                                                    }
                                                     active_vault = pending_vault.clone()
+                                                    active_purpose = pending_purpose.clone()
                                                     active_request = pending_request.clone()
                                                     active_cancelled = false
                                                     next_rpc += 1u64
@@ -953,10 +990,19 @@ pub fn codex_worker(
                                     let failure_opt: Option<str> = .None
                                     while account_opt is .None && failure_opt is .None && attempts < 2000 {
                                         attempts += 1
-                                        let got: u64 = try {
-                                            proc.read_within(mut pending, 20_000_000)?
+                                        let handshake_read: CodexRead = try {
+                                            let n: u64 = proc.read_within(mut pending, 20_000_000)?
+                                            if n == 0u64 { CodexRead.Closed } else { CodexRead.Data { len: n } }
                                         } catch {
-                                            std.sys.IoError { kind, .. } => if kind is .TimedOut { 0u64 } else { 1u64 },
+                                            std.sys.IoError { kind, .. } => if kind is .TimedOut || kind is .WouldBlock { CodexRead.Timeout } else { CodexRead.Closed },
+                                        }
+                                        let got: u64 = match handshake_read {
+                                            .Data { len } => len,
+                                            .Timeout => 0u64,
+                                            .Closed => {
+                                                failure_opt = .Some("AI_START_FAILED")
+                                                0u64
+                                            },
                                         }
                                         if got > 0 {
                                             let done: bool = false

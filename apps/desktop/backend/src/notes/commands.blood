@@ -41,7 +41,7 @@ pub fn cancel_note_read(
         fail cerr("NOTE_READ_FAILED")
     }
     let now_ns: u64 = std.sys.Clock.now()
-    prune_note_reads(mut app.clone(), now_ns)
+    prune_note_reads(mut app, now_ns)
     match app.note_reads.entries.get_cloned(operation_id.clone()) {
         .Some(state) => {
             let read_key: str = operation_id.clone()
@@ -317,8 +317,7 @@ pub fn save_note(
         omega_notes.app.library.save_note_checked(directory, backups, note_id, note_title, document, .Some(expected_bytes))?
     } catch {
         omega_notes.notes.NoteError { message } => {
-            let _ = message
-            fail cerr("NOTE_EXTERNAL_CONFLICT")
+            fail cerr(message)
         },
     }
     result

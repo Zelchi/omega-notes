@@ -1,9 +1,8 @@
 import { vaultErrorKey } from "@/shared/lib/vault-errors";
 import type { TranslationKey } from "@/shared/lib/i18n";
 import type { AiProvider } from "../ai-provider";
-import { invoke } from "@/shared/lib/desktop";
-import { listen } from "@/shared/lib/desktop";
-import { openUrl } from "@/shared/lib/desktop";
+import { invoke, listen, openUrl } from "@/shared/lib/desktop";
+import { externalLinkUrl } from "@/shared/lib/external-links";
 import type { AiEvent, AiModel, AiStatus, AiTaskPurpose } from "@/entities/ai";
 
 const connectCodex = (): Promise<AiStatus> => invoke("ai_connect");
@@ -11,8 +10,10 @@ const readCodexStatus = (): Promise<AiStatus> => invoke("ai_status");
 const disconnectCodex = (): Promise<void> => invoke("ai_disconnect");
 const listCodexModels = (): Promise<AiModel[]> => invoke("ai_models");
 const signInCodex = async (): Promise<void> => {
-    const url = await invoke<string>("ai_login");
-    await openUrl(url);
+    const raw = await invoke<string>("ai_login");
+    const safe = externalLinkUrl(raw);
+    if (!safe || !safe.startsWith("https://")) throw new Error("AI_PROTOCOL_ERROR");
+    await openUrl(safe);
 };
 const sendCodexMessage = (vaultId: string, requestId: string, text: string, model?: string, effort?: string, fast = false, purpose: AiTaskPurpose = "chat"): Promise<{ threadId: string }> =>
     invoke("ai_send", { vaultId, requestId, text, model: model || null, effort: effort || null, fast, purpose });

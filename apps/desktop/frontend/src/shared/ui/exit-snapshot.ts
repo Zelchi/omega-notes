@@ -45,6 +45,7 @@ const animateExitSnapshot = (
 	}
 	const width = element.offsetWidth;
 	const height = element.offsetHeight;
+	if (!width || !height) return () => {};
 	const scale = bounds.width / width;
 	Object.assign(snapshot.style, {
 		position: "fixed", left: `${bounds.left}px`, top: `${bounds.top}px`,

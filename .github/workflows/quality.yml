@@ -12,8 +12,10 @@ jobs:
   frontend-and-web:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.4.5'
       - name: Install desktop dependencies
@@ -38,15 +40,24 @@ jobs:
   blood-linux:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.4.5'
-      - name: Install Blood 0.0.22
+      - name: Install Blood 0.0.22 (SHA-256 verified)
         run: |
-          curl -fsSLO --retry 5 --retry-delay 5 --retry-all-errors https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-          sh install.sh --version 0.0.22
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          archive="$RUNNER_TEMP/blood-0.0.22-linux-x86_64.tar.gz"
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
+            https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz -o "$archive"
+          echo "f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  $archive" | sha256sum -c -
+          mkdir -p "$HOME/.blood"
+          tar -xzf "$archive" -C "$HOME/.blood"
+          bin_dir=$(dirname "$(find "$HOME/.blood" -maxdepth 3 -type f -name blood | head -n 1)")
+          echo "$bin_dir" >> "$GITHUB_PATH"
+          "$bin_dir/blood" --version
       - run: bun apps/desktop/backend/scripts/generate-updater-config.mjs
       - run: git diff --exit-code apps/desktop/backend/src/updates/config.blood
       - name: Blood check, lint, unit tests, build and smokes
@@ -55,8 +66,10 @@ jobs:
   blood-windows:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.4.5'
       - name: Install Blood 0.0.22 (SHA-256 verified)
@@ -65,14 +78,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $ver = '0.0.22'
           $archive = "blood-$ver-windows-x86_64.zip"
-          $base = "https://github.com/anomalyco/blood/releases/download/v$ver"
+          $expected = '52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff'
           $tmp = Join-Path $env:RUNNER_TEMP "blood-install"
           New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-          Invoke-WebRequest -Uri "$base/$archive" -OutFile (Join-Path $tmp $archive)
-          Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile (Join-Path $tmp "SHA256SUMS.txt")
-          $expectedLine = Get-Content (Join-Path $tmp "SHA256SUMS.txt") | Where-Object { $_ -match "  $([regex]::Escape($archive))$" } | Select-Object -First 1
-          if (-not $expectedLine) { throw "Missing SHA-256 entry for $archive" }
-          $expected = ($expectedLine -split '\s+')[0].ToLowerInvariant()
+          Invoke-WebRequest -Uri "https://github.com/anomalyco/blood/releases/download/v$ver/$archive" -OutFile (Join-Path $tmp $archive)
           $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $tmp $archive)).Hash.ToLowerInvariant()
           if ($actual -ne $expected) { throw "SHA-256 mismatch for ${archive}: expected $expected, got $actual" }
           $dest = Join-Path $env:LOCALAPPDATA "Programs\Blood"
@@ -89,15 +98,24 @@ jobs:
   desktop-linux:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.4.5'
-      - name: Install Blood 0.0.22
+      - name: Install Blood 0.0.22 (SHA-256 verified)
         run: |
-          curl -fsSLO --retry 5 --retry-delay 5 --retry-all-errors https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-          sh install.sh --version 0.0.22
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          archive="$RUNNER_TEMP/blood-0.0.22-linux-x86_64.tar.gz"
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
+            https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz -o "$archive"
+          echo "f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  $archive" | sha256sum -c -
+          mkdir -p "$HOME/.blood"
+          tar -xzf "$archive" -C "$HOME/.blood"
+          bin_dir=$(dirname "$(find "$HOME/.blood" -maxdepth 3 -type f -name blood | head -n 1)")
+          echo "$bin_dir" >> "$GITHUB_PATH"
+          "$bin_dir/blood" --version
       - name: Install Clang 18 for Blood
         run: |
           curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors https://apt.llvm.org/llvm.sh -o llvm.sh
@@ -134,8 +152,10 @@ jobs:
   desktop-windows:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.4.5'
       - name: Install Blood 0.0.22 (SHA-256 verified)
@@ -144,14 +164,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $ver = '0.0.22'
           $archive = "blood-$ver-windows-x86_64.zip"
-          $base = "https://github.com/anomalyco/blood/releases/download/v$ver"
+          $expected = '52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff'
           $tmp = Join-Path $env:RUNNER_TEMP "blood-install"
           New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-          Invoke-WebRequest -Uri "$base/$archive" -OutFile (Join-Path $tmp $archive)
-          Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile (Join-Path $tmp "SHA256SUMS.txt")
-          $expectedLine = Get-Content (Join-Path $tmp "SHA256SUMS.txt") | Where-Object { $_ -match "  $([regex]::Escape($archive))$" } | Select-Object -First 1
-          if (-not $expectedLine) { throw "Missing SHA-256 entry for $archive" }
-          $expected = ($expectedLine -split '\s+')[0].ToLowerInvariant()
+          Invoke-WebRequest -Uri "https://github.com/anomalyco/blood/releases/download/v$ver/$archive" -OutFile (Join-Path $tmp $archive)
           $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $tmp $archive)).Hash.ToLowerInvariant()
           if ($actual -ne $expected) { throw "SHA-256 mismatch for ${archive}: expected $expected, got $actual" }
           $dest = Join-Path $env:LOCALAPPDATA "Programs\Blood"

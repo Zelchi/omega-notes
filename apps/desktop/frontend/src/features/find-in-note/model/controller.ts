@@ -1,4 +1,3 @@
-import { isTerminalTarget } from "@/shared/lib/terminal-focus";
 import { createEffect, createSignal, onCleanup, onMount, type Accessor } from "solid-js";
 
 type Segment = { node: Text; start: number; end: number };
@@ -142,7 +141,7 @@ export const useFindInNote = (noteId: Accessor<string>) => {
     };
     onMount(() => {
         const keyDown = (event: KeyboardEvent) => {
-            if (isTerminalTarget(event.target) || event.defaultPrevented || event.isComposing || !root?.isConnected || root.closest("[inert]") || document.querySelector("[aria-modal='true']:not([inert])")) return;
+            if (event.defaultPrevented || event.isComposing || !root?.isConnected || root.closest("[inert]") || document.querySelector("[aria-modal='true']:not([inert])")) return;
             if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "f") {
                 event.preventDefault(); event.stopImmediatePropagation();
                 if (event.repeat) return;

@@ -38,10 +38,7 @@ pub fn field_str(value: std.json.Value, key: str) -> str {
 }
 
 pub fn field_value(value: std.json.Value, key: str) -> std.json.Value {
-    match value.get_view(key) {
-        .Some(v) => try { std.json.decode<std.json.Value>(std.json.Value.encode(v.clone()))? } catch { std.json.Bad { .. } => std.json.Value.Null },
-        .None => std.json.Value.Null,
-    }
+    try { value.get(key)? } catch { NotFound { .. } => std.json.Value.Null }
 }
 
 pub fn codex_call(

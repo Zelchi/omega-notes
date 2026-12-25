@@ -14,7 +14,7 @@ import {
 	type NativeImage,
 	type WebContents,
 } from 'electron';
-import { readFile, unlink } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
@@ -27,18 +27,19 @@ import { serveNoteImage } from './image-protocol';
 if (process.platform === 'linux') app.commandLine.appendSwitch('disable-features', 'WaylandWpColorManagerV1');
 protocol.registerSchemesAsPrivileged([{
 	scheme: 'omega-image',
-	privileges: { standard: true, secure: true, stream: true },
+	privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true },
 }]);
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(directory, '../..');
 const desktop = resolve(directory, '../../..');
-const pdfjsPackageRoot = process.env['OMEGA_DEV_URL']
-	? dirname(createRequire(join(desktop, 'package.json')).resolve('pdfjs-dist/package.json'))
-	: undefined;
-const commands = new Set<string>(JSON.parse(await readFile(join(appRoot, 'commands.json'), 'utf8')) as string[]);
 const development = !app.isPackaged;
 const devUrl = development ? process.env['OMEGA_DEV_URL'] : undefined;
+const pdfjsPackageRoot = devUrl
+	? dirname(createRequire(join(desktop, 'package.json')).resolve('pdfjs-dist/package.json'))
+	: undefined;
+const expectedAppUrl = new URL(devUrl || pathToFileURL(join(desktop, 'frontend/dist/index.html')).href);
+let commands = new Set<string>();
 if (development) app.setPath('userData', process.env['OMEGA_DEV_PROFILE'] || join(app.getPath('appData'), 'omega-notes-dev'));
 app.setName('Ômega Notes');
 app.setAppUserModelId('com.omegastudy.app');
@@ -124,15 +125,45 @@ function refreshTray(): void {
 	]));
 }
 
+let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+
+const scheduleResizeEmit = (): void => {
+	if (resizeTimer) return;
+	resizeTimer = setTimeout(() => {
+		resizeTimer = undefined;
+		emit('window-resized', null);
+	}, 20);
+};
+
+const stripImportSettingsArgs = (argv: string[]): string[] => {
+	const cleaned: string[] = [];
+	for (let i = 0; i < argv.length; i++) {
+		const arg = argv[i]!;
+		if (arg === '--import-settings') {
+			i++;
+			continue;
+		}
+		if (arg.startsWith('--import-settings=')) continue;
+		cleaned.push(arg);
+	}
+	return cleaned;
+};
+
 export function quit(): Promise<void> {
 	if (shutdown) return shutdown;
 	quitting = true;
+	if (resizeTimer) {
+		clearTimeout(resizeTimer);
+		resizeTimer = undefined;
+	}
 	shutdown = (async () => {
 		if (backend) {
+			let stopped = false;
 			await Promise.race([
-				backend.stop().catch(console.error),
+				backend.stop().catch(console.error).then(() => { stopped = true; }),
 				new Promise<void>(resolve => setTimeout(resolve, 5000)),
 			]);
+			if (!stopped) backend.forceKill();
 		}
 		if (process.platform !== 'linux') {
 			try { tray?.destroy(); } catch (error) { console.error(error); }
@@ -142,26 +173,30 @@ export function quit(): Promise<void> {
 	return shutdown;
 }
 
+const matchesExpectedAppUrl = (rawUrl: string): boolean => {
+	try {
+		const current = new URL(rawUrl);
+		return current.protocol === expectedAppUrl.protocol
+			&& current.origin === expectedAppUrl.origin
+			&& current.host === expectedAppUrl.host
+			&& current.pathname === expectedAppUrl.pathname;
+	} catch {
+		return false;
+	}
+};
+
 function validateSender(event: IpcMainInvokeEvent): void {
-	if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) {
+	if (!window || !event.senderFrame || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) {
 		throw new Error('Untrusted IPC sender');
 	}
-	const current = new URL(event.senderFrame.url);
-	const expected = new URL(devUrl || pathToFileURL(join(desktop, 'frontend/dist/index.html')).href);
-	if (current.origin !== expected.origin || current.pathname !== expected.pathname) {
+	if (!matchesExpectedAppUrl(event.senderFrame.url)) {
 		throw new Error('Untrusted IPC origin');
 	}
 }
 
 function isTrustedMainFrame(contents: WebContents, requestingUrl: string | undefined, isMainFrame: boolean): boolean {
 	if (!window || contents !== window.webContents || !isMainFrame || typeof requestingUrl !== 'string') return false;
-	try {
-		const current = new URL(requestingUrl);
-		const expected = new URL(devUrl || pathToFileURL(join(desktop, 'frontend/dist/index.html')).href);
-		return current.origin === expected.origin && current.pathname === expected.pathname;
-	} catch {
-		return false;
-	}
+	return matchesExpectedAppUrl(requestingUrl);
 }
 
 function isTrustedMainAppFrame(contents: WebContents, requestingUrl: string | undefined, isMainFrame: boolean): boolean {
@@ -213,7 +248,18 @@ async function invoke(command: string, args: Record<string, unknown>): Promise<u
 			) {
 				throw new Error('Invalid tray configuration');
 			}
-			trayLabels = rawLabels as unknown as TrayLabels;
+			trayLabels = {
+				show: rawLabels['show'] as string,
+				hide: rawLabels['hide'] as string,
+				start: rawLabels['start'] as string,
+				pause: rawLabels['pause'] as string,
+				reset: rawLabels['reset'] as string,
+				musicPlay: rawLabels['musicPlay'] as string,
+				musicPause: rawLabels['musicPause'] as string,
+				musicNext: rawLabels['musicNext'] as string,
+				update: rawLabels['update'] as string,
+				exit: rawLabels['exit'] as string,
+			};
 			trayRunning = args['pomodoroRunning'];
 			trayMusicPlaying = args['musicPlaying'];
 			trayPomodoroEnabled = args['pomodoroEnabled'];
@@ -225,11 +271,14 @@ async function invoke(command: string, args: Record<string, unknown>): Promise<u
 			if (!window) return false;
 			const options = isRecord(args['options']) ? args['options'] : {};
 			const kind = options['kind'] === 'error' ? 'error' : options['kind'] === 'warning' ? 'warning' : 'question';
+			const title = typeof options['title'] === 'string' && options['title'].trim() && options['title'].length <= 256 ? options['title'] : 'Ômega Notes';
+			const okLabel = typeof options['okLabel'] === 'string' && options['okLabel'].trim() && options['okLabel'].length <= 128 ? options['okLabel'] : 'OK';
+			const cancelLabel = typeof options['cancelLabel'] === 'string' && options['cancelLabel'].trim() && options['cancelLabel'].length <= 128 ? options['cancelLabel'] : 'Cancel';
 			const result = await dialog.showMessageBox(window, {
 				type: kind,
-				title: String(options['title'] || 'Ômega Notes'),
+				title,
 				message: args['message'],
-				buttons: [String(options['okLabel'] || 'OK'), String(options['cancelLabel'] || 'Cancel')],
+				buttons: [okLabel, cancelLabel],
 				defaultId: 0,
 				cancelId: 1,
 				noLink: true,
@@ -239,23 +288,30 @@ async function invoke(command: string, args: Record<string, unknown>): Promise<u
 		case 'dialog_open': {
 			if (!window) return null;
 			const options = isRecord(args['options']) ? args['options'] : {};
+			const directoryOnly = options['directory'] === true;
+			const multiple = options['multiple'] === true;
 			const rawFilters = options['filters'];
 			const filters: FileFilter[] | undefined = Array.isArray(rawFilters)
-				? rawFilters.filter((filter): filter is FileFilter =>
+				? rawFilters.slice(0, 32).filter((filter): filter is FileFilter =>
 					isRecord(filter)
 					&& typeof filter['name'] === 'string'
+					&& filter['name'].length > 0
+					&& filter['name'].length <= 128
 					&& Array.isArray(filter['extensions'])
-					&& filter['extensions'].every((extension): extension is string => typeof extension === 'string' && /^\w+$/.test(extension)))
+					&& filter['extensions'].length > 0
+					&& filter['extensions'].length <= 32
+					&& filter['extensions'].every((extension): extension is string => typeof extension === 'string' && /^[A-Za-z0-9]{1,16}$/.test(extension)))
 				: undefined;
+			const title = typeof options['title'] === 'string' && options['title'].length <= 256 ? options['title'] : undefined;
 			const result = await dialog.showOpenDialog(window, {
-				title: typeof options['title'] === 'string' ? options['title'] : undefined,
-				properties: [options['directory'] ? 'openDirectory' : 'openFile', ...(options['multiple'] ? ['multiSelections' as const] : [])],
+				title,
+				properties: [directoryOnly ? 'openDirectory' : 'openFile', ...(multiple ? ['multiSelections' as const] : [])],
 				filters,
 			});
-			return result.canceled ? null : options['multiple'] ? result.filePaths : result.filePaths[0];
+			return result.canceled ? null : multiple ? result.filePaths : result.filePaths[0];
 		}
 		case 'open_url': {
-			if (typeof args['url'] !== 'string' || args['url'].length > 16_384) throw new Error('Invalid external URL');
+			if (typeof args['url'] !== 'string' || args['url'].length > 16_384 || /[\x00-\x1f\x7f]/.test(args['url'])) throw new Error('Invalid external URL');
 			const url = new URL(args['url']);
 			if (!['https:', 'http:', 'mailto:'].includes(url.protocol)) throw new Error('Unsupported external URL');
 			await shell.openExternal(url.href);
@@ -271,7 +327,7 @@ async function invoke(command: string, args: Record<string, unknown>): Promise<u
 			}
 			await installAndRelaunch(
 				() => backend!.invoke(command, args),
-				() => app.relaunch(),
+				() => app.relaunch({ args: stripImportSettingsArgs(process.argv.slice(1)) }),
 				quit,
 			);
 			return;
@@ -289,15 +345,22 @@ if (!app.requestSingleInstanceLock()) {
 	app.on('before-quit', event => {
 		if (quitting) return;
 		event.preventDefault();
-		if (window) { show(); emit('omega-tray-action', 'exit'); }
+		if (!window || window.isDestroyed() || window.webContents.isCrashed()) {
+			void quit();
+			return;
+		}
+		show();
+		emit('omega-tray-action', 'exit');
 	});
 	app.on('activate', () => { if (window) show(); });
 	app.on('window-all-closed', () => { void quit(); });
 	if (process.platform === 'linux') {
-		process.once('SIGTERM', () => {
-			if (window && !window.isDestroyed()) app.quit();
+		const onSignal = (): void => {
+			if (window && !window.isDestroyed() && !window.webContents.isCrashed()) app.quit();
 			else void quit();
-		});
+		};
+		process.once('SIGTERM', onSignal);
+		process.once('SIGINT', onSignal);
 	}
 	desktopReady = app.whenReady().then(async () => {
 		storageMigration = new StorageMigration({
@@ -341,11 +404,15 @@ if (!app.requestSingleInstanceLock()) {
 			},
 		);
 		try {
-			await backend.ready();
+			const [commandList] = await Promise.all([
+				readFile(join(appRoot, 'commands.json'), 'utf8').then(raw => JSON.parse(raw) as string[]),
+				backend.ready(),
+			]);
+			commands = new Set<string>(commandList);
 			protocol.handle('omega-image', request => serveNoteImage(
 				request,
 				(vaultId, imageId) => backend!.invoke<string>('resolve_note_image_path', { vaultId, imageId }),
-				process.env['OMEGA_DEV_URL'] ? pdfjsPackageRoot : join(desktop, 'frontend/dist'),
+				devUrl ? pdfjsPackageRoot : join(desktop, 'frontend/dist'),
 			));
 			const windowIcon = nativeImage.createFromPath(join(appRoot, 'icons/128x128.png'));
 			trayIcons = {
@@ -381,10 +448,18 @@ if (!app.requestSingleInstanceLock()) {
 			});
 			window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 			window.webContents.on('will-navigate', event => event.preventDefault());
+			window.webContents.on('will-redirect', event => event.preventDefault());
+			window.webContents.on('will-frame-navigate', event => event.preventDefault());
 			window.webContents.on('will-attach-webview', event => event.preventDefault());
+			window.webContents.on('render-process-gone', (_event, details) => {
+				if (quitting) return;
+				console.error('Renderer process exited unexpectedly:', details.reason);
+				dialog.showErrorBox('Ômega Notes', 'A interface do aplicativo encerrou inesperadamente. Reabra o aplicativo para continuar.');
+				void quit();
+			});
 			window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => callback(
 				contents === window?.webContents && (
-					permission === 'clipboard-sanitized-write'
+					(permission === 'clipboard-sanitized-write' && isTrustedMainAppFrame(contents, details.requestingUrl, details.isMainFrame))
 					|| (permission === 'clipboard-read' && isTrustedMainAppFrame(contents, details.requestingUrl, details.isMainFrame))
 					|| (permission === 'pointerLock' && isTrustedMainAppFrame(contents, details.requestingUrl, details.isMainFrame))
 					|| (permission === 'fullscreen' && isTrustedMainAppFrame(contents, details.requestingUrl, details.isMainFrame))
@@ -392,19 +467,31 @@ if (!app.requestSingleInstanceLock()) {
 			));
 			window.webContents.session.setPermissionCheckHandler((contents, permission, _origin, details) =>
 				contents === window?.webContents && (
-					permission === 'clipboard-sanitized-write'
+					(permission === 'clipboard-sanitized-write' && isTrustedMainAppFrame(contents, details.requestingUrl, Boolean(details.isMainFrame)))
 					|| (permission === 'clipboard-read' && isTrustedMainAppFrame(contents, details.requestingUrl, Boolean(details.isMainFrame)))
 					|| (permission === 'pointerLock' && isTrustedMainAppFrame(contents, details.requestingUrl, Boolean(details.isMainFrame)))
 					|| (permission === 'fullscreen' && isTrustedMainAppFrame(contents, details.requestingUrl, Boolean(details.isMainFrame)))
 				),
 			);
-			window.on('resize', () => emit('window-resized', null));
-			window.on('move', () => emit('window-resized', null));
-			screen.on('display-metrics-changed', () => emit('window-resized', null));
-			screen.on('display-removed', () => emit('window-resized', null));
+			window.on('resize', scheduleResizeEmit);
+			window.on('move', scheduleResizeEmit);
+			screen.on('display-metrics-changed', scheduleResizeEmit);
+			screen.on('display-removed', scheduleResizeEmit);
 			window.on('maximize', () => emit('window-resized', null));
 			window.on('unmaximize', () => emit('window-resized', null));
-			window.on('close', event => { if (!quitting) { event.preventDefault(); emit('window-close-requested', null); } });
+			window.on('show', () => refreshTray());
+			window.on('hide', () => refreshTray());
+			window.on('minimize', () => refreshTray());
+			window.on('restore', () => refreshTray());
+			window.on('close', event => {
+				if (quitting) return;
+				if (!window || window.isDestroyed() || window.webContents.isCrashed()) {
+					void quit();
+					return;
+				}
+				event.preventDefault();
+				emit('window-close-requested', null);
+			});
 			try {
 				tray = new Tray(trayIcons.idle);
 				tray.setToolTip('Ômega Notes');
@@ -415,7 +502,6 @@ if (!app.requestSingleInstanceLock()) {
 			}
 			window.once('ready-to-show', () => show());
 			if (devUrl) await window.loadURL(devUrl); else await window.loadFile(join(desktop, 'frontend/dist/index.html'));
-			await unlink(join(app.getPath('userData'), 'updates/omega-notes-update.exe')).catch(() => {});
 			return window;
 		} catch (error) {
 			dialog.showErrorBox('Ômega Notes', String(error));

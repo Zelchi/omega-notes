@@ -1,5 +1,5 @@
-import { createReadStream } from 'node:fs';
-import { lstat, realpath } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { lstat, open, realpath, type FileHandle } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 
@@ -67,6 +67,25 @@ const response = (status: number, message: string): Response => new Response(mes
 	},
 });
 
+const openRegularFileStream = async (filePath: string): Promise<Readable | undefined> => {
+	const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+	let handle: FileHandle | undefined;
+	try {
+		handle = await open(filePath, flags);
+		const info = await handle.stat();
+		if (!info.isFile()) {
+			await handle.close().catch(() => {});
+			return undefined;
+		}
+		const stream = handle.createReadStream({ autoClose: true });
+		stream.once('error', () => { void handle?.close().catch(() => {}); });
+		return stream;
+	} catch {
+		await handle?.close().catch(() => {});
+		return undefined;
+	}
+};
+
 export type ResolveImagePath = (vaultId: string, imageId: string) => Promise<string>;
 
 export async function serveNoteImage(
@@ -88,8 +107,10 @@ export async function serveNoteImage(
 		) {
 			const path = await safePdfAssetPath(pdfAssetRoot, url.pathname);
 			if (!path) return response(404, 'Asset unavailable');
+			const stream = await openRegularFileStream(path);
+			if (!stream) return response(404, 'Asset unavailable');
 			const contentType = extname(path).toLowerCase() === '.wasm' ? 'application/wasm' : 'application/octet-stream';
-			return new Response(Readable.toWeb(createReadStream(path)) as unknown as BodyInit, {
+			return new Response(Readable.toWeb(stream) as unknown as BodyInit, {
 				status: 200,
 				headers: {
 					'Content-Type': contentType,
@@ -115,10 +136,12 @@ export async function serveNoteImage(
 			return response(404, 'Image unavailable');
 		}
 		const imagePath = await resolveImagePath(vaultId, imageId);
-		const extension = imagePath.split('.').at(-1)?.toLowerCase() ?? '';
+		const extension = extname(imagePath).slice(1).toLowerCase();
 		const contentType = imageTypes.get(extension);
 		if (!contentType) return response(404, 'Image unavailable');
-		return new Response(Readable.toWeb(createReadStream(imagePath)) as unknown as BodyInit, {
+		const stream = await openRegularFileStream(imagePath);
+		if (!stream) return response(404, 'Image unavailable');
+		return new Response(Readable.toWeb(stream) as unknown as BodyInit, {
 			status: 200,
 			headers: {
 				'Content-Type': contentType,

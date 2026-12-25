@@ -1,4 +1,3 @@
-import { isTerminalTarget } from "@/shared/lib/terminal-focus";
 import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import type { NoteSummary } from "@/entities/note";
 import type { TranslationKey } from "@/shared/lib/i18n";
@@ -54,7 +53,7 @@ export const useFloatingSearchController = (props: FloatingSearchProps) => {
 		setQuery("");
 	};
 	const onSearchShortcut = (event: KeyboardEvent): void => {
-		if (isTerminalTarget(event.target) || !matchesSearchShortcut(event, props.searchShortcut)) return;
+		if (!matchesSearchShortcut(event, props.searchShortcut)) return;
 		event.preventDefault();
 		if (event.repeat || !root.isConnected || root.closest("[inert]") || document.querySelector("[aria-modal='true']:not([inert])")) return;
 		event.stopImmediatePropagation();

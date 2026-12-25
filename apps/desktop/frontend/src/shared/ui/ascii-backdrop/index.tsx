@@ -5,7 +5,6 @@ import { cx } from "@/shared/lib/classes";
 import { getBackgroundDensityLimit, getMatrixRainPosition, isBackgroundMarkVisible } from "./rendering";
 import { styles } from "./style.css.ts";
 
-type AsciiTheme = Exclude<BackgroundTheme, "default">;
 type Props = { theme?: BackgroundTheme; placement?: "titlebar" | "modal" };
 const CODE_FALL_SPEED = 32;
 const CODE_RAIN_MAX_DENSITY = 0.008 * 5;
@@ -28,19 +27,47 @@ const tileScene = (scene: string, columns = 3, rows = 3): string => {
 	).join("\n");
 };
 
-const matrixScene = Array.from({ length: 120 }, (_, row) =>
-	Array.from({ length: 240 }, (_, column) => {
-		const start = (column * 17 + Math.floor(column / 3) * 11) % 29;
-		const length = (column * 7 + 13) % 17 + 6;
-		const progress = (row - start + 29) % 29;
-		if (progress >= length) return " ";
-		const glyph = (column * 13 + row * 7 + start) % 4;
-		return glyph === 0 ? " " : glyph % 2 ? "1" : "0";
-	}).join(""),
-).join("\n");
+const randomAt = (seed: number) => {
+	const value = Math.sin(seed * 12.9898) * 43758.5453;
+	return value - Math.floor(value);
+};
 
-const scenes: Record<AsciiTheme, string> = {
-	constellation: tileScene(`
+type MatrixMark = { character: string; column: number; seed: number; density: number; phaseOffset: number };
+type ConstellationMark = { character: string; row: number; column: number; seed: number; density: number };
+
+let cachedMatrixData: { columns: number; marks: MatrixMark[] } | undefined;
+const getMatrixData = (): { columns: number; marks: MatrixMark[] } => {
+	if (cachedMatrixData) return cachedMatrixData;
+	const columns = 240;
+	const marks: MatrixMark[] = [];
+	for (let row = 0; row < 120; row++) {
+		for (let column = 0; column < columns; column++) {
+			const start = (column * 17 + Math.floor(column / 3) * 11) % 29;
+			const length = (column * 7 + 13) % 17 + 6;
+			const progress = (row - start + 29) % 29;
+			if (progress >= length) continue;
+			const glyph = (column * 13 + row * 7 + start) % 4;
+			if (glyph === 0) continue;
+			const seed = CODE_RAIN_SEED + row * columns + column;
+			marks.push({
+				character: glyph % 2 ? "1" : "0",
+				column,
+				seed,
+				density: randomAt(seed),
+				phaseOffset: randomAt(seed + 2),
+			});
+		}
+	}
+	// Sort by density ascending so each animation frame breaks early once density > densityLimit.
+	marks.sort((a, b) => a.density - b.density);
+	cachedMatrixData = { columns, marks };
+	return cachedMatrixData;
+};
+
+let cachedConstellationData: { columns: number; rows: number; marks: ConstellationMark[] } | undefined;
+const getConstellationData = (): { columns: number; rows: number; marks: ConstellationMark[] } => {
+	if (cachedConstellationData) return cachedConstellationData;
+	const constellationScene = tileScene(`
        *             .                 *            .
   .         *               .                 *
         .          .                  .
@@ -61,34 +88,23 @@ const scenes: Record<AsciiTheme, string> = {
           .             *               .
  .                *                .
       .                   .             *
-	`, 4, 6),
-	matrix: matrixScene,
+	`, 4, 6);
+	const lines = constellationScene.split("\n");
+	const columns = Math.max(...lines.map((line) => line.length));
+	const marks: ConstellationMark[] = [];
+	for (let row = 0; row < lines.length; row++) {
+		const line = lines[row]!;
+		for (let column = 0; column < line.length; column++) {
+			const character = line[column]!;
+			if (character !== "*" && character !== ".") continue;
+			const seed = row * line.length + column;
+			marks.push({ character, row, column, seed, density: randomAt(CODE_RAIN_SEED + seed) });
+		}
+	}
+	marks.sort((a, b) => a.density - b.density);
+	cachedConstellationData = { columns, rows: lines.length, marks };
+	return cachedConstellationData;
 };
-
-const randomAt = (seed: number) => {
-	const value = Math.sin(seed * 12.9898) * 43758.5453;
-	return value - Math.floor(value);
-};
-
-const matrixLines = scenes.matrix.split("\n");
-const matrixColumns = Math.max(...matrixLines.map((line) => line.length));
-const matrixMarks = matrixLines.flatMap((line, row) =>
-	Array.from(line, (character, column) => {
-		if (character !== "0" && character !== "1") return undefined;
-		const seed = CODE_RAIN_SEED + row * matrixColumns + column;
-		return { character, column, seed, density: randomAt(seed) };
-	}).filter((mark): mark is NonNullable<typeof mark> => mark !== undefined),
-);
-
-const constellationLines = scenes.constellation.split("\n");
-const constellationColumns = Math.max(...constellationLines.map((line) => line.length));
-const constellationMarks = constellationLines.flatMap((line, row) =>
-	Array.from(line, (character, column) => {
-		if (character !== "*" && character !== ".") return undefined;
-		const seed = row * line.length + column;
-		return { character, row, column, seed, density: randomAt(CODE_RAIN_SEED + seed) };
-	}).filter((mark): mark is NonNullable<typeof mark> => mark !== undefined),
-);
 
 const codeFallDuration = () => typeof window === "undefined" ? 30 : Math.max(window.innerHeight / CODE_FALL_SPEED, 0.1);
 const codeRainElapsed = () => typeof performance === "undefined" ? 0 : (performance.now() - CODE_RAIN_EPOCH) / 1000;
@@ -117,31 +133,56 @@ const createMatrixPreset = (
 	cellSize: 12,
 	speed: 1,
 	cursor: false,
-	mount: (context) => mountCanvas(context, (pen, width, height, _time, _mouse, frame) => {
-		prepareCanvasText(pen, width, height, frame.fontSize, frame.ink);
+	mount: (context) => {
+		const { columns: matrixColumns, marks: matrixMarks } = getMatrixData();
+		let bounds = context.host.getBoundingClientRect();
+		const updateBounds = () => { bounds = context.host.getBoundingClientRect(); };
+		const resizeObserver = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(updateBounds);
+		resizeObserver?.observe(context.host);
+		window.addEventListener("resize", updateBounds, { passive: true });
+		const run = mountCanvas(context, (pen, width, height, _time, _mouse, frame) => {
+			prepareCanvasText(pen, width, height, frame.fontSize, frame.ink);
 
-		const viewportWidth = window.innerWidth;
-		const viewportHeight = window.innerHeight;
-		const bounds = context.host.getBoundingClientRect();
-		const duration = codeFallDuration();
-		const elapsed = codeRainElapsed();
-		const densityLimit = getBackgroundDensityLimit(intensity(), CODE_RAIN_MAX_DENSITY);
+			const viewportWidth = window.innerWidth;
+			const viewportHeight = window.innerHeight;
+			const duration = codeFallDuration();
+			const elapsed = codeRainElapsed();
+			const densityLimit = getBackgroundDensityLimit(intensity(), CODE_RAIN_MAX_DENSITY);
 
-		matrixMarks.forEach(({ character, column, seed, density }) => {
-			if (!isBackgroundMarkVisible(density, densityLimit)) return;
-			const phase = (elapsed + randomAt(seed + 2) * duration) % duration;
-			const position = getMatrixRainPosition(
-				column,
-				matrixColumns,
-				viewportWidth,
-				viewportHeight,
-				phase,
-				duration,
-				bounds,
-			);
-			pen.fillText(character, position.x, position.y);
+			for (let i = 0; i < matrixMarks.length; i++) {
+				const mark = matrixMarks[i]!;
+				if (!isBackgroundMarkVisible(mark.density, densityLimit)) break;
+				const phase = (elapsed + mark.phaseOffset * duration) % duration;
+				const position = getMatrixRainPosition(
+					mark.column,
+					matrixColumns,
+					viewportWidth,
+					viewportHeight,
+					phase,
+					duration,
+					bounds,
+				);
+				pen.fillText(mark.character, position.x, position.y);
+			}
 		});
-	}),
+		if (!run) {
+			resizeObserver?.disconnect();
+			window.removeEventListener("resize", updateBounds);
+			return null;
+		}
+		return {
+			field: run.field,
+			canvas: run.canvas,
+			refresh: () => { updateBounds(); run.refresh(); },
+			play: () => run.play(),
+			pause: () => run.pause(),
+			destroy: () => {
+				resizeObserver?.disconnect();
+				window.removeEventListener("resize", updateBounds);
+				run.destroy();
+			},
+		};
+	},
 });
 
 const createConstellationPreset = (
@@ -155,17 +196,20 @@ const createConstellationPreset = (
 	cellSize: CONSTELLATION_CELL_SIZE,
 	speed: 1,
 	cursor: false,
-	mount: (context) => mountCanvas(context, (pen, width, height, _time, _mouse, frame) => {
+	mount: (context) => {
+		const { columns: constellationColumns, rows: constellationRows, marks: constellationMarks } = getConstellationData();
+		return mountCanvas(context, (pen, width, height, _time, _mouse, frame) => {
 		prepareCanvasText(pen, width, height, frame.fontSize, frame.ink);
 
 		const cellWidth = pen.measureText("M").width + frame.fontSize * CONSTELLATION_LETTER_SPACING;
 		const left = (width - constellationColumns * cellWidth) / 2;
-		const top = (height - constellationLines.length * frame.fontSize) / 2;
+		const top = (height - constellationRows * frame.fontSize) / 2;
 		const densityLimit = getBackgroundDensityLimit(intensity());
 		const reducedMotion = context.reducedMotion() === true;
 
-		constellationMarks.forEach(({ character, row, column, seed: markSeed, density }) => {
-			if (!isBackgroundMarkVisible(density, densityLimit)) return;
+		for (let i = 0; i < constellationMarks.length; i++) {
+			const { character, row, column, seed: markSeed, density } = constellationMarks[i]!;
+			if (!isBackgroundMarkVisible(density, densityLimit)) break;
 
 			let opacity = 1;
 			if (character === "*" && !reducedMotion) {
@@ -177,9 +221,10 @@ const createConstellationPreset = (
 
 			pen.globalAlpha = opacity;
 			pen.fillText(character, left + column * cellWidth, top + row * frame.fontSize);
-		});
+		}
 		pen.globalAlpha = 1;
-	}),
+	});
+	},
 });
 
 const AsciiBackdrop: Component<Props> = (props) => {

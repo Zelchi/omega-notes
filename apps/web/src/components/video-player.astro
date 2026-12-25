@@ -5,7 +5,7 @@ const { src, label = "Demonstração do Ômega Notes" } = Astro.props;
 
 <div class="video-player" data-video-player>
     <div class="video-frame">
-        <video src={src} controls autoplay muted loop playsinline preload="auto" aria-label={label}></video>
+        <video src={src} controls autoplay muted loop playsinline preload="metadata" aria-label={label}></video>
     </div>
     <div class="controls" data-controls hidden>
         <button type="button" data-play aria-label="Reproduzir vídeo">
@@ -47,6 +47,7 @@ const { src, label = "Demonstração do Ômega Notes" } = Astro.props;
         const fullscreen = root.querySelector<HTMLButtonElement>("[data-fullscreen]")!;
         const fullscreenIcon = root.querySelector<SVGPathElement>("[data-fullscreen-icon]")!;
         const error = root.querySelector<HTMLElement>("[data-error]")!;
+        const defaultErrorMessage = error.textContent || "Não foi possível reproduzir o vídeo. Tente novamente.";
         const events = new AbortController();
         const options = { signal: events.signal };
         let hideTimer: number | undefined;
@@ -123,6 +124,7 @@ const { src, label = "Demonstração do Ômega Notes" } = Astro.props;
             error.hidden = true;
             void video.play().catch((reason) => {
                 if (reason instanceof DOMException && reason.name === "AbortError") return;
+                error.textContent = defaultErrorMessage;
                 error.hidden = false;
                 sync();
                 showControls();
@@ -160,7 +162,7 @@ const { src, label = "Demonstração do Ômega Notes" } = Astro.props;
         for (const name of ["loadedmetadata", "durationchange", "timeupdate", "play", "pause", "ended", "volumechange", "emptied"]) {
             video.addEventListener(name, sync, options);
         }
-        video.addEventListener("error", () => { error.hidden = false; showControls(); }, options);
+        video.addEventListener("error", () => { error.textContent = defaultErrorMessage; error.hidden = false; showControls(); }, options);
         video.addEventListener("playing", () => { error.hidden = true; syncVisibility(); }, options);
         video.controls = false;
         controls.hidden = false;

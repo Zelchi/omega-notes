@@ -7,8 +7,6 @@ node_modules/
 
 # Builds e saídas geradas
 dist/
-target/
-gen/
 .astro/
 coverage/
 .nyc_output/
@@ -63,7 +61,6 @@ Thumbs.db
 ehthumbs.db
 Desktop.ini
 .directory
-/image.png
 
 # Pacotes Electron
 /apps/desktop/release/
@@ -73,7 +70,7 @@ Desktop.ini
 /apps/desktop/backend/**/*.o
 /apps/desktop/backend/**/*.obj
 /apps/desktop/backend/**/*.lib
-/apps/desktop/backend/*.dll
+/apps/desktop/backend/**/*.dll
 /apps/desktop/backend/**/*.exe
 /apps/desktop/backend/**/omega-notes-backend
 

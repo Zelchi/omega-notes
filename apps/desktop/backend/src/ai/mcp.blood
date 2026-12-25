@@ -71,17 +71,30 @@ priv fn forward_tool(port_text: str, token: str, tool: str, arguments: std.json.
     let data: std.bytes.Bytes = std.bytes.Bytes.new()
     let start_ns: u64 = std.sys.Clock.now()
     let got_line: bool = false
-    while !got_line && std.sys.Clock.now() - start_ns < 35_000_000_000u64 {
-        let read_res: Option<u64> = try { .Some(std.sys.Net.recv_upto(fd, mut data, 1_048_576u64)?) } catch {
-            std.sys.IoError { kind, .. } => if kind is .WouldBlock || kind is .TimedOut { .Some(0u64) } else { .Some(0u64) },
+    let closed: bool = false
+    let max_bytes: u64 = 16_777_216u64
+    while !got_line && !closed && data.len() < max_bytes && std.sys.Clock.now() - start_ns < 35_000_000_000u64 {
+        let prev_len: u64 = data.len()
+        let read_opt: Option<u64> = try {
+            let n: u64 = std.sys.Net.recv_upto(fd, mut data, max_bytes - prev_len)?
+            if n == 0u64 { .None } else { .Some(n) }
+        } catch {
+            std.sys.IoError { kind, .. } => if kind is .WouldBlock || kind is .TimedOut { .Some(0u64) } else { .None },
         }
-        let n: u64 = read_res ?? 0u64
-        if n == 0u64 {
-            std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000 })
-        }
-        let view: [u8] = data.view_of()
-        for i in 0..view.len() {
-            if view[i] == '\n' { got_line = true; break }
+        match read_opt {
+            .None => closed = true,
+            .Some(n) => {
+                if n == 0u64 {
+                    std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000 })
+                } else {
+                    let view: [u8] = data.view_of()
+                    let i: u64 = prev_len
+                    while i < view.len() {
+                        if view[i] == '\n' { got_line = true; break }
+                        i += 1u64
+                    }
+                }
+            },
         }
     }
     std.sys.Net.close_quiet(move fd)
@@ -168,14 +181,14 @@ priv fn handle_message(
 
 pub fn run(cli: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Clock, std.sys.Random } {
     if cli.len() != 3u64 && cli.len() != 5u64 && cli.len() != 6u64 {
-        return 0u8
+        return 1u8
     }
     let directory: str = cli[1].clone()
     let vault_id: str = cli[2].clone()
     let bridge: Option<(str, str)> = if cli.len() >= 5u64 { .Some((cli[3].clone(), cli[4].clone())) } else { .None }
     let purpose: str = if cli.len() == 6u64 { cli[5].clone() } else { "chat" }
     let resolved: Option<str> = omega_notes.ai.resolve_vault_directory_in(directory.clone(), vault_id.clone())
-    if resolved is .None { return 0u8 }
+    if resolved is .None { return 1u8 }
     let pending: std.bytes.Bytes = std.bytes.Bytes.new()
     let chunk: std.bytes.Bytes = std.bytes.Bytes.new()
     let done: bool = false

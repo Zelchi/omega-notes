@@ -33,8 +33,7 @@ fn arg_opt<T: std.Json>(args: std.json.Value, key: str) -> Option<T> fails { Dis
             if value.is_null() {
                 .None
             } else {
-                let owned: std.json.Value = std.json.decode<std.json.Value>(std.json.Value.encode(value.clone())) catch { std.json.Bad { .. } => fail derr("Invalid argument ${key}") }
-                let decoded: T = try { std.json.decode<T>(std.json.Value.encode(owned))? } catch { std.json.Bad { .. } => fail derr("Invalid argument ${key}") }
+                let decoded: T = try { std.json.decode<T>(std.json.Value.encode(value.clone()))? } catch { std.json.Bad { .. } => fail derr("Invalid argument ${key}") }
                 .Some(decoded)
             }
         }

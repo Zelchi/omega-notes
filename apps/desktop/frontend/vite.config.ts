@@ -47,8 +47,9 @@ const pdfjsAssets: Plugin = {
 					response.end();
 					return;
 				}
+				const realRoot = await realpath(root);
 				const actual = await realpath(file);
-				const actualRelative = relative(root, actual);
+				const actualRelative = relative(realRoot, actual);
 				if (actualRelative.startsWith(`..${sep}`) || actualRelative === ".." || !(await stat(actual)).isFile()) {
 					response.statusCode = 404;
 					response.end();
@@ -84,7 +85,7 @@ export default defineConfig({
 		name: "desktop-csp",
 		transformIndexHtml(html, context) {
 			if (context.server) return html;
-			const content = `default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: omega-image:; media-src 'self' blob: data: http://127.0.0.1:*; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* omega-image: https://api.somafm.com; object-src 'none'; base-uri 'none'; frame-src 'none'`;
+			const content = `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: omega-image:; media-src 'self' blob: data: http://127.0.0.1:*; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* omega-image: https://api.somafm.com; object-src 'none'; base-uri 'none'; frame-src 'none'`;
 			return [{ tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content }, injectTo: "head" }];
 		},
 	}],

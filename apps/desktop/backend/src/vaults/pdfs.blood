@@ -244,8 +244,12 @@ pub fn import_pdf_document(
     if !is_pdf_ext {
         fail perr("PDF_FORMAT_INVALID")
     }
-    if !omega_notes.storage.is_safe_regular_file(source_path) {
+    let src_stat: std.sys.Stat = try { std.sys.Fs.lstat(source_path)? } catch { std.sys.IoError { .. } => fail perr("PDF_IMPORT_FAILED") }
+    if !(src_stat.kind is .File) {
         fail perr("PDF_IMPORT_FAILED")
+    }
+    if src_stat.len == 0 || src_stat.len > MAX_PDF_BYTES {
+        fail perr("PDF_SIZE_INVALID")
     }
     let bytes: Vec<u8> = try { std.sys.Fs.read(source_path)? } catch { std.sys.IoError { .. } => fail perr("PDF_IMPORT_FAILED") }
     if bytes.len() == 0 || bytes.len() > MAX_PDF_BYTES {

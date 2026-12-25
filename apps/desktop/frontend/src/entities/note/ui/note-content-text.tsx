@@ -30,7 +30,8 @@ const NoteReferences: Component<NoteContentTextProps> = (props) => {
             if (link.kind !== "note") continue;
             if (link.start > offset) result.push({ text: text.slice(offset, link.start) });
             const note = props.resolveNote(link.target);
-			result.push({ text: link.alias || (note ? displayNoteTitle(note) : undefined) || props.referenceTitles[link.target] || text.slice(link.start, link.end), note });
+            const fallbackTitle = Object.hasOwn(props.referenceTitles, link.target) ? props.referenceTitles[link.target] : undefined;
+			result.push({ text: link.alias || (note ? displayNoteTitle(note) : undefined) || fallbackTitle || text.slice(link.start, link.end), note });
             offset = link.end;
         }
         if (offset < text.length) result.push({ text: text.slice(offset) });

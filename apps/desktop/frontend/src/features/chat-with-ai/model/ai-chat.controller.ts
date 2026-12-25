@@ -202,8 +202,8 @@ export const useAiChat = (options: {
     createEffect(() => {
         referencesRevision();
         const id = options.vaultId();
-        const current = chat();
         if (!id || !options.enabled() || !referenceNormalizers.has(id)) return;
+        const current = untrack(chat);
         let changed = false;
         const messages = current.messages.map((message) => {
             const text = normalizeReferences(id, message.text);
@@ -431,9 +431,9 @@ export const useAiChat = (options: {
         const previous = previousVault;
         previousVault = id;
         if (previous && previous !== id) {
-            denyPendingLinkRequest(chats()[previous]?.requestId);
-            textRequest?.cancel("AI_STUDY_VAULT_CHANGED");
             const requestId = untrack(() => chats()[previous]?.requestId);
+            denyPendingLinkRequest(requestId);
+            textRequest?.cancel("AI_STUDY_VAULT_CHANGED");
             if (requestId) {
                 if (preparingRequests.has(requestId)) cancelledRequests.add(requestId);
                 void provider.cancel(previous, false, requestId).catch(() => undefined);

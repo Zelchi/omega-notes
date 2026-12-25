@@ -168,6 +168,7 @@ priv fn process_line(
                 .Err(message) => {
                     omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }
                     valid = false
+                    break
                 },
             }
         }

@@ -30,18 +30,25 @@ const streamStudies = (vaultId: string, options: ReadOptions): Promise<StudySumm
 		task = undefined;
 		if (done) return;
 		try {
-			const event = queue.shift();
-			if (!event || complete) throw Error("STUDY_STORAGE_FAILED");
-			if (event.kind === "item") {
-				const item = decodeStudySummary(event.item);
-				if (items.length >= 1000 || ids.has(item.id)) throw Error("STUDY_STORAGE_FAILED");
-				ids.add(item.id); items.push(item); options.onItem?.(item);
-			} else if (event.kind === "invalidItem") {
-				assertIdentity(event.studyKind, event.id);
-				if (ids.size >= 1000 || ids.has(event.id)) throw Error("STUDY_STORAGE_FAILED");
-				ids.add(event.id); options.onInvalidItem?.({ id: event.id, kind: event.studyKind });
-			} else if (event.kind === "complete" && Number.isInteger(event.total) && event.total === ids.size) complete = true;
-			else throw Error("STUDY_STORAGE_FAILED");
+			const start = typeof performance === "undefined" ? Date.now() : performance.now();
+			let processed = 0;
+			while (queue.length && processed < 16) {
+				const event = queue.shift();
+				if (!event || complete) throw Error("STUDY_STORAGE_FAILED");
+				if (event.kind === "item") {
+					const item = decodeStudySummary(event.item);
+					if (items.length >= 1000 || ids.has(item.id)) throw Error("STUDY_STORAGE_FAILED");
+					ids.add(item.id); items.push(item); options.onItem?.(item);
+				} else if (event.kind === "invalidItem") {
+					assertIdentity(event.studyKind, event.id);
+					if (ids.size >= 1000 || ids.has(event.id)) throw Error("STUDY_STORAGE_FAILED");
+					ids.add(event.id); options.onInvalidItem?.({ id: event.id, kind: event.studyKind });
+				} else if (event.kind === "complete" && Number.isInteger(event.total) && event.total === ids.size) complete = true;
+				else throw Error("STUDY_STORAGE_FAILED");
+				processed += 1;
+				const elapsed = (typeof performance === "undefined" ? Date.now() : performance.now()) - start;
+				if (elapsed >= 4) break;
+			}
 			if (queue.length) task = setTimeout(drain, 0);
 			else finish();
 		} catch { fail(Error("STUDY_STORAGE_FAILED")); }

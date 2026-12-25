@@ -77,7 +77,7 @@ priv fn installed_format() -> Option<str> needs { std.sys.Process, std.sys.Env }
     if deb_out is .Some(result) {
         if result.status is .Code { code } && code == 0 {
             for line in result.stdout.lines() {
-                if line.starts_with("omega-notes:") || line.starts_with("omega-notes:amd64:") {
+                if line.starts_with("omega-notes:") || line.starts_with("omega-notes:amd64:") || line.starts_with("omega-notes:arm64:") {
                     return .Some("deb")
                 }
             }
@@ -276,7 +276,10 @@ pub fn download(mut app: omega_notes.app.runtime.AppContext, version: str) -> ()
     }
     let app_dir: str = omega_notes.app.runtime.app_directory(app)?
     let updates_dir: str = std.path.join(app_dir, ".updates")
-    try { std.sys.Fs.make_dir_all(updates_dir)? } catch { std.sys.IoError { .. } => fail uerr("Não foi possível preparar a atualização.") }
+    try { std.sys.Fs.make_dir_all(updates_dir.clone())? } catch { std.sys.IoError { .. } => fail uerr("Não foi possível preparar a atualização.") }
+    if !omega_notes.storage.is_safe_directory(updates_dir) {
+        fail uerr("Não foi possível preparar a atualização.")
+    }
     let suffix: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail uerr("Não foi possível preparar a atualização.") }
     let path: str = std.path.join(updates_dir, "omega-notes-${suffix}.${selected.format}")
     let timeout: http.ClientTimeout = http.ClientTimeout { connect_ms: 60_000, headers_ms: 60_000, idle_ms: 600_000, total_ms: 600_000 }
@@ -299,7 +302,7 @@ pub fn download(mut app: omega_notes.app.runtime.AppContext, version: str) -> ()
         .None => "{\"event\":\"Started\",\"data\":{\"contentLength\":null}}",
     }
     emit_update_event(started_payload)
-    let fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(path.clone(), std.sys.OpenHow.Truncate)?) } catch { std.sys.IoError { .. } => .None }
+    let fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(path.clone(), std.sys.OpenHow.CreateNew)?) } catch { std.sys.IoError { .. } => .None }
     match fd_opt {
         .None => {
             http.Client.close_body_quiet(move body)
@@ -380,19 +383,38 @@ pub fn install(mut app: omega_notes.app.runtime.AppContext, version: str) -> Ins
         if !(std.os.target() is .Windows) {
             fail uerr("Unsupported package format")
         }
+        // Spawn the verified installer directly without cmd.exe to avoid shell metacharacter expansion.
         let command: std.sys.Command = std.sys.Command {
-            program: "cmd.exe",
-            args: ["/C", "start", "", path, "/S", "--updated", "--force-run"],
+            program: path,
+            args: ["/S", "--updated", "--force-run"],
             cwd: "",
             env: .None,
             stdout: .Null,
             stderr: .Null,
-            timeout_ns: 15_000_000_000,
+            timeout_ns: 0u64,
         }
-        let _status = try { std.sys.Process.run_status(command)? } catch {
-            std.sys.IoError { .. } => fail uerr("Installation canceled or failed"),
+        let opts: std.sys.SpawnOptions = std.sys.SpawnOptions {
+            stdin: std.sys.StdinMode.Null,
+            stdout: std.sys.Stream.Null,
+            stderr: std.sys.Stream.Null,
+            own_group: false,
+            reset_sigpipe: false,
+            detached: true,
         }
-        return InstallResult { installed: true }
+        let spawned: Option<std.sys.IoChild> = try { .Some(std.sys.spawn_io(command, opts)?) } catch {
+            std.sys.IoError { .. } => .None,
+        }
+        match spawned {
+            .None => fail uerr("Installation canceled or failed"),
+            .Some(child) => match child.detach() {
+                std.Result.Ok { value: _pid } => return InstallResult { installed: true },
+                std.Result.Err { error } => {
+                    let std.sys.IoDetachError { child: lingering, error: _ } = error
+                    lingering.abort()
+                    fail uerr("Installation canceled or failed")
+                },
+            },
+        }
     }
     let manager: str = if selected.format == "deb" {
         "/usr/bin/apt-get"
@@ -403,7 +425,7 @@ pub fn install(mut app: omega_notes.app.runtime.AppContext, version: str) -> Ins
     }
     let command: std.sys.Command = std.sys.Command {
         program: "/usr/bin/pkexec",
-        args: [manager, "install", "-y", path],
+        args: [manager, "install", "-y", "--", path.clone()],
         cwd: "",
         env: .None,
         stdout: .Capture,
@@ -414,5 +436,6 @@ pub fn install(mut app: omega_notes.app.runtime.AppContext, version: str) -> Ins
         std.sys.IoError { .. } => fail uerr("Installation canceled or failed"),
         std.sys.Nonzero { output } => fail uerr("Installation canceled or failed: ${output.stderr}"),
     }
+    let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
     InstallResult { installed: true }
 }

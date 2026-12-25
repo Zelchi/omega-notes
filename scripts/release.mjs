@@ -7,13 +7,16 @@ import { normalizeWindowsUpdaterAsset } from './release-assets.mjs';
 
 const desktop = fileURLToPath(new URL('../apps/desktop/', import.meta.url));
 const command = process.argv[2] || 'prepare';
-const repository = process.env.GITHUB_REPOSITORY;
-const tag = process.env.RELEASE_TAG;
+const packageJson = JSON.parse(await readFile(join(desktop, 'package.json'), 'utf8'));
+const defaultRepo = typeof packageJson.homepage === 'string'
+    ? packageJson.homepage.match(/github\.com\/([\w.-]+\/[\w.-]+)/)?.[1]
+    : undefined;
+const repository = process.env.GITHUB_REPOSITORY || (command === 'prepare' ? defaultRepo : undefined);
+const tag = process.env.RELEASE_TAG || (command === 'prepare' && packageJson.version ? `v${packageJson.version}` : undefined);
 if (!repository || !/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('GITHUB_REPOSITORY deve usar dono/repositorio.');
 if (!tag || !/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error('RELEASE_TAG deve usar vX.Y.Z.');
 const version = tag.slice(1);
 
-const packageJson = JSON.parse(await readFile(join(desktop, 'package.json'), 'utf8'));
 const backendPackagePath = join(desktop, 'backend/package.blood');
 const backendPackage = await readFile(backendPackagePath, 'utf8');
 const bloodVersion = /version:\s*"([^"]+)"/.exec(backendPackage)?.[1];
@@ -90,12 +93,12 @@ if (command === 'prepare') {
     } finally {
         await rm(keyDirectory, { recursive: true, force: true });
     }
-    const exeSignature = (await readFile(join(directory, `${windowsExe}.sig`), 'utf8')).trim();
-    const changelog = await readFile(new URL('../changelog.md', import.meta.url), 'utf8');
+    const changelog = (await readFile(new URL('../changelog.md', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
     const heading = `## ${tag}`;
-    const start = changelog.indexOf(heading + '\n');
+    const start = changelog.search(new RegExp(`^## ${tag.replaceAll('.', '\\.')}(?:\\s|$)`, 'm'));
     if (start < 0) throw new Error(`Notas ausentes para ${tag}.`);
-    const rest = changelog.slice(start + heading.length).trimStart();
+    const lineEnd = changelog.indexOf('\n', start);
+    const rest = (lineEnd < 0 ? '' : changelog.slice(lineEnd + 1)).trimStart();
     const next = rest.indexOf('\n## ');
     const notes = (next < 0 ? rest : rest.slice(0, next)).trim();
     if (!notes) throw new Error('Notas vazias.');
@@ -106,10 +109,7 @@ if (command === 'prepare') {
         packages: { 'linux-x86_64': { deb: signatures.deb, rpm: signatures.rpm } },
         platforms: {
             'linux-x86_64': signatures.deb,
-            'windows-x86_64': {
-                url: `https://github.com/${repository}/releases/download/${tag}/${encodeURIComponent(basename(windowsExe))}`,
-                signature: exeSignature,
-            },
+            'windows-x86_64': signatures.exe,
         },
     };
     await writeFile(join(directory, 'native-latest.json'), JSON.stringify(manifest, null, 2) + '\n');

@@ -1,4 +1,3 @@
-import { isTerminalTarget } from "@/shared/lib/terminal-focus";
 import { withCancellableReadsPaused } from "@/shared/lib/desktop";
 import { useCreateNoteFromLink } from "@/features/create-note-from-link";
 import type { StudiesController } from "@/features/study-notes/model/controller";
@@ -248,7 +247,8 @@ export const useAppController = () => {
 		setLayout: preferences.setCanvasLayout,
 		enabled: () => navigation.route() === "canvas" && navigation.mode() === "edit" &&
 			!notes.loading() && !navigation.nameDialogVisible() && !vaults.dialogOpen() && !settingsOpen() &&
-			!chatOpen() && !noteDeletion.open() && !noteDeletion.pending() && !vaultActionPending() && !updates.installing() && !notes.loadIssues().length,
+			!chatOpen() && !kanban.open() && !pdfs.open() && !pomodoro.open() && !studies.open() &&
+			!noteDeletion.open() && !noteDeletion.pending() && !vaultActionPending() && !updates.installing() && !notes.loadIssues().length,
 	});
 	const noteDeletion = useNoteDeletion({
 		vaultId: vaults.activeVaultId,
@@ -374,13 +374,13 @@ export const useAppController = () => {
 		}).then(unlisten => { if (active) unlistenTray = unlisten; else unlisten(); }).catch(console.error);
 		onCleanup(() => { active = false; unlistenTray?.(); });
 		const preventNativeTab = (event: KeyboardEvent) => {
-			if (event.key === "Tab" && !isTerminalTarget(event.target)) event.preventDefault();
+			if (event.key === "Tab") event.preventDefault();
 		};
 		addEventListener("keydown", preventNativeTab, true);
 		onCleanup(() => removeEventListener("keydown", preventNativeTab, true));
 
 		const onPanelShortcut = (event: KeyboardEvent) => {
-			if (event.defaultPrevented || event.isComposing || isTerminalTarget(event.target) || !vaults.activeVaultId()
+			if (event.defaultPrevented || event.isComposing || !vaults.activeVaultId()
 				|| navigation.nameDialogVisible() || vaults.dialogOpen() || settingsOpen() || studies.open()
 				|| noteDeletion.open() || noteDeletion.pending() || updates.installing()) return;
 			const pomodoroMatch = preferences.pomodoroEnabled() && matchesKeyboardShortcut(event, preferences.pomodoroShortcut());
@@ -408,8 +408,8 @@ export const useAppController = () => {
 		onCleanup(() => removeEventListener("keydown", onAiShortcut, true));
 
 		const onCanvasLayoutShortcut = (event: KeyboardEvent) => {
-			if (!vaults.activeVaultId() || navigation.route() !== "canvas" || settingsOpen() || chatOpen() ||
-				kanban.open() || pomodoro.open() || vaults.dialogOpen() || studies.open() || noteDeletion.open() ||
+			if (event.defaultPrevented || event.isComposing || !vaults.activeVaultId() || navigation.route() !== "canvas" || settingsOpen() || chatOpen() ||
+				kanban.open() || pdfs.open() || pomodoro.open() || vaults.dialogOpen() || studies.open() || noteDeletion.open() ||
 				noteDeletion.pending() || navigation.nameDialogVisible() || updates.installing()) return;
 			if (!matchesCanvasLayoutShortcut(event, preferences.canvasLayoutShortcut())) return;
 			event.preventDefault();
@@ -420,7 +420,7 @@ export const useAppController = () => {
 		onCleanup(() => removeEventListener("keydown", onCanvasLayoutShortcut, true));
 
 		const onShortcut = (event: KeyboardEvent) => {
-			if (event.key !== "Escape" || isTerminalTarget(event.target)) return;
+			if (event.key !== "Escape") return;
 			if (vaults.dialogOpen()) {
 				vaults.closeDialog();
 			} else if (settingsOpen()) {

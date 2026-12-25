@@ -29,7 +29,7 @@ export const readNoteClipboard = async (
 	plainText: boolean,
 	acceptImages: boolean,
 ): Promise<ClipboardPaste> => {
-	if (plainText || !clipboard.read) return { images: [], text: await clipboard.readText() };
+	if (plainText || !clipboard.read) return { images: [], text: normalizeClipboardText(await clipboard.readText()) };
 
 	let items: ClipboardItems | undefined;
 	try {
@@ -50,6 +50,7 @@ export const readNoteClipboard = async (
 	if (acceptImages && images.length) return { images };
 
 	const textItem = items?.find((item) => item.types.some((type) => type.toLowerCase() === "text/plain"));
+	const textType = textItem?.types.find((type) => type.toLowerCase() === "text/plain");
 	const htmlItem = items?.find((item) => item.types.some((type) => type.toLowerCase() === "text/html"));
 	const htmlType = htmlItem?.types.find((type) => type.toLowerCase() === "text/html");
 	let formattedText: string | undefined;
@@ -60,8 +61,8 @@ export const readNoteClipboard = async (
 			// Fall back to the plain-text clipboard representation.
 		}
 	}
-	const text = formattedText ?? (textItem
-		? await (await textItem.getType("text/plain")).text()
+	const text = formattedText ?? (textItem && textType
+		? await (await textItem.getType(textType)).text()
 		: await clipboard.readText());
-	return { images: [], text };
+	return { images: [], text: normalizeClipboardText(text) };
 };

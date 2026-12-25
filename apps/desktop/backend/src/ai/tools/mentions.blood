@@ -147,19 +147,13 @@ pub fn ai_protected(text: str) -> (Vec<u8>, Vec<(u64, u64)>) {
                 } else if b == '\\' {
                     let next_pos: u64 = pos + 1u64
                     if next_pos < line_end {
-                        let tail: str = text[next_pos..line_end].clone()
-                        let first_opt: Option<std.text.Char> = .None
-                        for ch in tail.chars() { first_opt = .Some(ch); break }
-                        match first_opt {
-                            .Some(ch) => next_pos + ai_char_utf8_len(ch),
-                            .None => line_end,
-                        }
+                        let nb: u8 = text.byte(next_pos)
+                        let clen: u64 = if nb < 0x80u8 { 1u64 } else if (nb & 0xE0u8) == 0xC0u8 { 2u64 } else if (nb & 0xF0u8) == 0xE0u8 { 3u64 } else if (nb & 0xF8u8) == 0xF0u8 { 4u64 } else { 1u64 }
+                        let advance: u64 = next_pos + clen
+                        if advance > line_end { line_end } else { advance }
                     } else { line_end }
                 } else {
-                    let tail: str = text[pos..line_end].clone()
-                    let first_opt: Option<std.text.Char> = .None
-                    for ch in tail.chars() { first_opt = .Some(ch); break }
-                    let clen: u64 = match first_opt { .Some(ch) => ai_char_utf8_len(ch), .None => 1u64 }
+                    let clen: u64 = if b < 0x80u8 { 1u64 } else if (b & 0xE0u8) == 0xC0u8 { 2u64 } else if (b & 0xF0u8) == 0xE0u8 { 3u64 } else if (b & 0xF8u8) == 0xF0u8 { 4u64 } else { 1u64 }
                     i += clen
                     continue
                 };
@@ -297,8 +291,7 @@ pub fn ai_prepare_link_mentions(directory: str, args: std.json.Value) -> Result<
         },
         _ => return .Err("AI_INVALID_ARGUMENTS"),
     }
-    let path: str = omega_notes.notes.note_path(directory.clone(), note_id.clone())
-    let note_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(path)?) } catch { omega_notes.notes.NoteError { .. } => .None }
+    let note_opt: Option<omega_notes.notes.StudyNote> = omega_notes.notes.load_vault_note(directory, note_id)
     if note_opt is .None { return .Err("AI_NOTE_NOT_FOUND") }
     let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
     if ai_note_revision(note.clone()) != revision {
@@ -348,8 +341,7 @@ pub fn ai_prepare_link_mentions(directory: str, args: std.json.Value) -> Result<
                     let range: (u64, u64) = match range_res { .Ok(v) => v, .Err(code) => return .Err(code) }
                     let start: u64 = range.0
                     let end: u64 = range.1
-                    let target_path: str = omega_notes.notes.note_path(directory.clone(), mention.target_id.clone())
-                    let target_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(target_path)?) } catch { omega_notes.notes.NoteError { .. } => .None }
+                    let target_opt: Option<omega_notes.notes.StudyNote> = omega_notes.notes.load_vault_note(directory, mention.target_id)
                     if target_opt is .None { return .Err("AI_NOTE_NOT_FOUND") }
                     let target: omega_notes.notes.StudyNote = target_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
                     let replacement: str = if unlink {

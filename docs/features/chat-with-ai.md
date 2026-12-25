@@ -209,11 +209,11 @@ Desativar Recursos de IA remove esse estado de desfazer, mas mantém os links j�
 
 O catálogo e as descrições ficam em `apps/desktop/backend/src/ai/tools/catalog.blood`.
 Codex recebe esse catálogo como ferramentas dinâmicas; Claude, OpenCode e Antigravity o consultam
-pelo MCP. As permissões desses dois provedores são geradas a partir do catálogo.
+pelo MCP. As permissões desses provedores são geradas a partir do catálogo.
 Todas as consultas são de leitura e usam somente o vault autorizado.
 Resultados que identificam notas também incluem `reference`, com o link `[[ID]]`
 pronto para copiar na resposta; fontes de links sem destino usam `sourceReference`.
-As instruções compartilhadas em `ai/tools/catalog.blood` orientam os três provedores
+As instruções compartilhadas em `ai/tools/catalog.blood` orientam todos os provedores
 a usar esses links também em listas, resumos e confirmações, em vez de apenas nomes em negrito.
 
 | Ferramenta | Consulta e limites |

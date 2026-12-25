@@ -146,7 +146,10 @@ pub fn update_cached(directory: str, notes: Vec<omega_notes.notes.StudyNote>) ->
         .Some(found) => found,
         .None => SummaryIndex { version: SUMMARY_INDEX_VERSION, entries: [] },
     }
-    let entries: Vec<SummaryEntry> = index.entries
+    let by_name: Map<str, SummaryEntry> = Map.new<str, SummaryEntry>()
+    for entry in index.entries {
+        by_name.insert(entry.file_name.clone(), entry.clone())
+    }
     for note in notes {
         let path: str = omega_notes.notes.note_path(directory, note.id)
         let stamp_opt: Option<FileStamp> = file_stamp(path)
@@ -155,21 +158,16 @@ pub fn update_cached(directory: str, notes: Vec<omega_notes.notes.StudyNote>) ->
         }
         let stamp: FileStamp = stamp_opt ?? FileStamp { path: "", length: 0, modified_nanos: 0 }
         let file_name: str = "${note.id}.omega"
-        // Remove any previous entry for this file.
-        let kept: Vec<SummaryEntry> = Vec.new()
-        for entry in entries {
-            if entry.file_name != file_name {
-                kept.push(entry.clone())
-            }
-        }
-        entries.clear()
-        for entry in kept { entries.push(entry.clone()) }
-        entries.push(SummaryEntry {
+        by_name.insert(file_name.clone(), SummaryEntry {
             file_name,
             stamp,
             summary: .Some(omega_notes.app.library.summary_from_note(note.clone())),
             content_stats: .Some(indexed_content_stats(note)),
         })
+    }
+    let entries: Vec<SummaryEntry> = Vec.new()
+    for entry in by_name.values_view() {
+        entries.push(entry.clone())
     }
     entries.sort_by { a, b => a.file_name.cmp(b.file_name) }
     let out: SummaryIndex = SummaryIndex { version: SUMMARY_INDEX_VERSION, entries }

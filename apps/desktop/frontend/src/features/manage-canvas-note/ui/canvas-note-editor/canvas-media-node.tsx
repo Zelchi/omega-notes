@@ -290,6 +290,7 @@ const CanvasMediaNode: Component<Props> = (props) => {
 			onPointerMove={onPointerMove}
 			onPointerUp={finishInteraction}
 			onPointerCancel={finishInteraction}
+			onLostPointerCapture={finishInteraction}
 			onContextMenu={(event) => {
 				event.preventDefault();
 				event.stopPropagation();

@@ -16,12 +16,18 @@ pub fn study_path(app: omega_notes.app.runtime.AppContext, vault_id: str, kind: 
     let base: str = std.path.join(ia, "studies")
     if create {
         try { std.sys.Fs.make_dir_all(base.clone())? } catch { std.sys.IoError { .. } => fail aerr("STUDY_STORAGE_FAILED") }
+        if !omega_notes.storage.is_safe_directory(base) {
+            fail aerr("STUDY_STORAGE_FAILED")
+        }
     } else if !omega_notes.storage.is_safe_directory(base) {
         fail aerr("STUDY_NOT_FOUND")
     }
     let parent: str = std.path.join(base, folder_name)
     if create {
         try { std.sys.Fs.make_dir_all(parent.clone())? } catch { std.sys.IoError { .. } => fail aerr("STUDY_STORAGE_FAILED") }
+        if !omega_notes.storage.is_safe_directory(parent) {
+            fail aerr("STUDY_STORAGE_FAILED")
+        }
     } else if !omega_notes.storage.is_safe_directory(parent) {
         fail aerr("STUDY_NOT_FOUND")
     }
@@ -116,13 +122,25 @@ pub fn study_context_dir(app: omega_notes.app.runtime.AppContext) -> str {
     std.path.join(app.cache.clone(), "study-context")
 }
 
+pub fn study_context_path_checked(app: omega_notes.app.runtime.AppContext, request_id: str) -> Option<str> {
+    if !canonical_uuid(request_id) {
+        return .None
+    }
+    .Some(std.path.join(study_context_dir(app), "${request_id}.json"))
+}
+
 pub fn study_context_path(app: omega_notes.app.runtime.AppContext, request_id: str) -> str {
     std.path.join(study_context_dir(app), "${request_id}.json")
 }
 
 pub fn study_load_context(app: omega_notes.app.runtime.AppContext, request_id: str) -> Option<std.json.Value> needs { std.sys.Fs } {
-    let path: str = study_context_path(app, request_id)
-    if !omega_notes.storage.is_safe_regular_file(path.clone()) { return .None }
+    let dir: str = study_context_dir(app)
+    if !omega_notes.storage.is_safe_directory(dir) { return .None }
+    let path: str = match study_context_path_checked(app, request_id) {
+        .Some(p) => p,
+        .None => return .None,
+    }
+    if !omega_notes.storage.is_safe_regular_file(path) { return .None }
     let text: str = try { std.sys.Fs.read_text(path)? } catch {
         std.sys.IoError { .. } => return .None,
         std.Malformed { .. } => return .None,
@@ -300,6 +318,7 @@ pub fn prepare_study_context(app: omega_notes.app.runtime.AppContext, vault_id: 
 }
 
 pub fn validate_study_context(app: omega_notes.app.runtime.AppContext, vault_id: str, request_id: str) -> std.json.Value needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    if !canonical_uuid(request_id) { fail aerr("AI_INVALID_MESSAGE") }
     let directory_opt: Option<str> = resolve_vault_dir_for_ai(app.clone(), vault_id.clone())
     if directory_opt is .None { fail aerr("AI_INVALID_VAULT") }
     let directory: str = directory_opt ?? ""
@@ -334,9 +353,17 @@ pub fn validate_study_context(app: omega_notes.app.runtime.AppContext, vault_id:
 }
 
 pub fn release_study_context(app: omega_notes.app.runtime.AppContext, request_id: str) -> () needs { std.sys.Fs } {
-    let path: str = study_context_path(app, request_id)
-    if omega_notes.storage.file_exists(path.clone()) {
-        try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} }
+    let dir: str = study_context_dir(app)
+    if !omega_notes.storage.is_safe_directory(dir) {
+        return
+    }
+    match study_context_path_checked(app, request_id) {
+        .Some(path) => {
+            if omega_notes.storage.is_safe_regular_file(path) {
+                try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} }
+            }
+        },
+        .None => {},
     }
 }
 

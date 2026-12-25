@@ -38,8 +38,8 @@ export class Backend {
 		});
 		this.#ready = new Promise<void>((resolve, reject) => {
 			const startup = setTimeout(() => {
-				reject(new Error('Backend startup timed out'));
-				this.#child.kill();
+				fail(new Error('Backend startup timed out'));
+				this.forceKill();
 			}, 30_000);
 			const decoder = new StringDecoder('utf8');
 			let buffered = '';
@@ -58,24 +58,31 @@ export class Backend {
 			this.#child.on('error', fail);
 			this.#child.on('close', code => fail(new Error(`Backend exited (${code ?? 'signal'})`)));
 			this.#child.stdin.on('error', fail);
-			this.#child.stderr.on('data', (bytes: Buffer) => process.stderr.write(bytes));
+			this.#child.stderr.on('data', (bytes: Buffer) => {
+				try {
+					if (process.stderr.writable) process.stderr.write(bytes);
+				} catch {}
+			});
 			this.#child.stdout.on('data', (bytes: Buffer) => {
 				buffered += decoder.write(bytes);
 				if (buffered.length > MAX_MESSAGE) {
+					buffered = '';
 					fail(new Error('Backend response too large'));
-					this.#child.kill();
+					this.forceKill();
 					return;
 				}
+				let start = 0;
 				let index: number;
-				while ((index = buffered.indexOf('\n')) >= 0) {
-					const line = buffered.slice(0, index);
-					buffered = buffered.slice(index + 1);
+				while ((index = buffered.indexOf('\n', start)) >= 0) {
+					const line = buffered.slice(start, index);
+					start = index + 1;
 					let parsed: unknown;
 					try {
 						parsed = JSON.parse(line);
 					} catch {
+						buffered = '';
 						fail(new Error('Invalid backend response'));
-						this.#child.kill();
+						this.forceKill();
 						return;
 					}
 					if (!isRecord(parsed)) continue;
@@ -92,11 +99,13 @@ export class Backend {
 						if (typeof parsed['error'] === 'string') request.reject(new Error(parsed['error']));
 						else request.resolve(parsed['result']);
 					} else if (typeof parsed['protocolError'] === 'string' && parsed['protocolError']) {
+						buffered = '';
 						fail(new Error(parsed['protocolError']));
-						this.#child.kill();
+						this.forceKill();
 						return;
 					}
 				}
+				if (start > 0) buffered = buffered.slice(start);
 			});
 		});
 		this.#ready.catch(() => {});
@@ -133,15 +142,30 @@ export class Backend {
 		});
 	}
 
+	forceKill(): void {
+		if (this.#child.exitCode !== null || this.#child.killed) return;
+		try {
+			this.#child.kill('SIGKILL');
+		} catch {
+			try { this.#child.kill(); } catch {}
+		}
+	}
+
 	async stop(): Promise<void> {
 		if (this.#stopping) {
 			await this.#exit;
 			return;
 		}
 		this.#stopping = true;
-		this.#child.stdin.end();
-		const kill = setTimeout(() => this.#child.kill(), 5000);
+		try { this.#child.stdin.end(); } catch {}
+		const termTimer = setTimeout(() => {
+			if (this.#child.exitCode === null) {
+				try { this.#child.kill('SIGTERM'); } catch {}
+			}
+		}, 1500);
+		const killTimer = setTimeout(() => this.forceKill(), 3500);
 		await this.#exit;
-		clearTimeout(kill);
+		clearTimeout(termTimer);
+		clearTimeout(killTimer);
 	}
 }

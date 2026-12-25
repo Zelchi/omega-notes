@@ -153,6 +153,12 @@ export const useNotes = (activeVaultId: Accessor<string | undefined>, observeExt
 		reloadRevision();
 		setNotesVaultId(vaultId);
 		const revision = ++loadRevision;
+		if (saveTimer !== undefined) {
+			clearTimeout(saveTimer);
+			saveTimer = undefined;
+		}
+		pendingSaves.clear();
+		latestSaves.clear();
 		baselines.clear(); setConflicts([]);
 		setSaveError(false);
 		setHasLoadedVault(false);
@@ -262,7 +268,12 @@ export const useNotes = (activeVaultId: Accessor<string | undefined>, observeExt
 				reportCleanupIssues(result.cleanupIssues);
 				if (pendingSaves.size === 0) setSaveError(false);
 			} catch (error) {
-				if (String(error).includes("NOTE_EXTERNAL_CONFLICT")) conflict(note.id);
+				const message = String(error);
+				if (message.includes("NOTE_SAVE_VAULT_CHANGED")) {
+					if (latestSaves.get(note.id) === note) latestSaves.delete(note.id);
+					throw error;
+				}
+				if (message.includes("NOTE_EXTERNAL_CONFLICT")) conflict(note.id);
 				if (latestSaves.get(note.id) === note && !pendingSaves.has(note.id)) pendingSaves.set(note.id, note);
 				setSaveError(true);
 				throw error;

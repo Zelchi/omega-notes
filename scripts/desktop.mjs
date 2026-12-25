@@ -8,7 +8,7 @@ import { backendBinary, buildBloodAsync, desktop } from './blood.mjs';
 
 const raw = process.argv.slice(2);
 const mode = raw[0] || 'dev';
-const extraArgs = raw.slice(1).filter(arg => arg !== '--prepare');
+const extraArgs = raw.slice(1);
 
 if (!['dev', 'build'].includes(mode)) {
     console.error('Use: desktop.mjs dev|build [argumentos do Electron/electron-builder]');
@@ -61,7 +61,11 @@ const ensureDeps = async (dir, probe) => {
 
 const resolveBackendExecutable = async () => {
     const requested = process.env.OMEGA_BACKEND;
-    if (requested && existsSync(resolve(requested))) return resolve(requested);
+    if (requested) {
+        const resolved = resolve(requested);
+        if (!existsSync(resolved)) throw new Error(`OMEGA_BACKEND não encontrado: ${resolved}`);
+        return resolved;
+    }
     await buildBloodAsync();
     return backendBinary;
 };
@@ -96,7 +100,9 @@ const runElectron = async () => {
             import(pathToFileURL(desktopRequire.resolve('vite')).href),
             buildElectronMain(),
         ]);
-        await stageWindowsRuntime(dirname(backendPath));
+        if (resolve(backendPath) === resolve(backendBinary)) {
+            await stageWindowsRuntime(dirname(backendBinary));
+        }
         const server = await createServer({
             root: frontend,
             configFile: join(frontend, 'vite.config.ts'),

@@ -137,6 +137,12 @@ fn validate(items: Vec<Item>) -> bool {
 }
 
 fn validate_wip_limits(limits: Map<str, u64>) -> bool {
+    for key in limits.keys_view() {
+        let valid_key: bool = key == "backlog" || key == "toDo" || key == "inProgress" || key == "review" || key == "finish"
+        if !valid_key {
+            return false
+        }
+    }
     for value in limits.values_view() {
         if value == 0 || value > MAX_ITEMS {
             return false

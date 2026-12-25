@@ -71,12 +71,15 @@ pub fn serve_connection(
     resolve_media_path: (str, str) -> Option<str>,
     resolve_remote: (str) -> Option<str>,
 ) -> () needs { std.sys.Net, std.sys.Fs, std.sys.Clock, http.Client } {
+    try { std.sys.Net.set_nonblocking(fd, true)? } catch { std.sys.IoError { .. } => () }
     let data: std.bytes.Bytes = std.bytes.Bytes.new()
-    let attempts: u64 = 0
+    let start_ns: u64 = std.sys.Clock.now()
     let got_headers: bool = false
-    while data.len() < MAX_REQUEST_BYTES && attempts < 1000 && !got_headers {
-        attempts += 1
-        let read_res: Option<u64> = try { .Some(std.sys.Net.recv_upto(fd, mut data, MAX_REQUEST_BYTES - data.len())?) } catch {
+    let header_too_large: bool = false
+    let read_limit: u64 = MAX_REQUEST_BYTES + 1u64
+    while data.len() < read_limit && !got_headers && std.sys.Clock.now() - start_ns < 5_000_000_000u64 {
+        let prev_len: u64 = data.len()
+        let read_res: Option<u64> = try { .Some(std.sys.Net.recv_upto(fd, mut data, read_limit - prev_len)?) } catch {
             std.sys.IoError { kind, .. } => {
                 if kind is .WouldBlock || kind is .TimedOut {
                     std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000 })
@@ -92,7 +95,8 @@ pub fn serve_connection(
         let read: u64 = read_res ?? 0
         if read == 0 { break }
         let view: [u8] = data.view_of()
-        let i: u64 = 0
+        let scan_start: u64 = if prev_len >= 3u64 { prev_len - 3u64 } else { 0u64 }
+        let i: u64 = scan_start
         while i + 4 <= view.len() {
             if view[i] == '\r' && view[i+1] == '\n' && view[i+2] == '\r' && view[i+3] == '\n' {
                 got_headers = true
@@ -101,34 +105,59 @@ pub fn serve_connection(
             i += 1
         }
     }
+    if data.len() > MAX_REQUEST_BYTES && !got_headers {
+        header_too_large = true
+    }
+    // Restore blocking mode before writing responses so large chunks do not fail with WouldBlock.
+    try { std.sys.Net.set_nonblocking(fd, false)? } catch { std.sys.IoError { .. } => () }
+    if header_too_large {
+        let _ = try { std.sys.Net.send(fd, respond_empty("431 Request Header Fields Too Large", []))?; true } catch { std.sys.IoError { .. } => false }
+        try { std.sys.Net.shutdown_write(fd)? } catch { std.sys.IoError { .. } => () }
+        return
+    }
     let request: str = std.text.from_utf8_lossy(data.view_of())
-    let path: str = request_path(request.clone())
-    let method: str = request_method(request.clone())
-    match parse_music_path(path, token.clone()) {
-        .Some(source_id) => match resolve_remote(source_id.clone()) {
-            .Some(source_url) => {
-                let _ = omega_notes.web.stream_audio_to_fd(source_url, fd, method == "HEAD")
+    if got_headers {
+        let path: str = request_path(request)
+        let method: str = request_method(request)
+        if parse_music_path(path, token) is .Some(source_id) {
+            let first_line: str = request.lines().get_cloned(0) ?? ""
+            let parts: Vec<str> = first_line.split_whitespace()
+            let version_ok: bool = parts.len() == 3u64 && (parts[2] == "HTTP/1.0" || parts[2] == "HTTP/1.1")
+            if !version_ok {
+                let _ = try { std.sys.Net.send(fd, respond_empty("400 Bad Request", []))?; true } catch { std.sys.IoError { .. } => false }
                 try { std.sys.Net.shutdown_write(fd)? } catch { std.sys.IoError { .. } => () }
                 return
-            },
-            .None => {
-                let _ = try { std.sys.Net.send(fd, respond_empty("404 Not Found", []))?; true } catch { std.sys.IoError { .. } => false }
+            }
+            if method != "GET" && method != "HEAD" {
+                let _ = try { std.sys.Net.send(fd, respond_empty("405 Method Not Allowed", ["Allow: GET, HEAD"]))?; true } catch { std.sys.IoError { .. } => false }
                 try { std.sys.Net.shutdown_write(fd)? } catch { std.sys.IoError { .. } => () }
                 return
-            },
-        },
-        .None => {},
+            }
+            match resolve_remote(source_id) {
+                .Some(source_url) => {
+                    let _ = omega_notes.web.stream_audio_to_fd(source_url, fd, method == "HEAD")
+                    try { std.sys.Net.shutdown_write(fd)? } catch { std.sys.IoError { .. } => () }
+                    return
+                },
+                .None => {
+                    let _ = try { std.sys.Net.send(fd, respond_empty("404 Not Found", []))?; true } catch { std.sys.IoError { .. } => false }
+                    try { std.sys.Net.shutdown_write(fd)? } catch { std.sys.IoError { .. } => () }
+                    return
+                },
+            }
+        }
     }
     let prepared = prepare_media_response(request, token, resolve_media_path)
     let head_sent: bool = try { std.sys.Net.send(fd, prepared.0.view_of())?; true } catch { std.sys.IoError { .. } => false }
     if head_sent {
         match prepared.1 {
             .Some(plan) => if plan.3 && plan.2 > 0u64 {
-                let file_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(plan.0.clone(), std.sys.OpenHow.Read)?) } catch { std.sys.IoError { .. } => .None }
+                let file_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(plan.0, std.sys.OpenHow.ReadNonBlockNoFollow)?) } catch { std.sys.IoError { .. } => .None }
                 match file_opt {
                     .Some(file_fd) => {
+                        let is_reg: bool = try { std.sys.Fs.stat_fd(file_fd)?.kind is .File } catch { std.sys.IoError { .. } => false }
                         let offset: u64 = 0u64
-                        let sending: bool = true
+                        let sending: bool = is_reg
                         while sending && offset < plan.2 {
                             let remaining: u64 = plan.2 - offset
                             let want: u64 = if remaining > 65_536u64 { 65_536u64 } else { remaining }

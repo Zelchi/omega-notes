@@ -163,7 +163,7 @@ fn unix_time_ms() -> u64 needs { std.sys.Clock } {
     if ns <= 0 { 0 } else { (ns / 1_000_000).to_u64() }
 }
 
-fn from_persisted(saved: PersistedTimer) -> Option<TimerState> needs { std.sys.Clock } {
+fn from_persisted(saved: PersistedTimer) -> Option<(TimerState, bool)> needs { std.sys.Clock } {
     if !validate_settings(saved.focus_minutes, saved.short_break_minutes, saved.long_break_minutes, saved.cycles_before_long_break) {
         return .None
     }
@@ -182,10 +182,12 @@ fn from_persisted(saved: PersistedTimer) -> Option<TimerState> needs { std.sys.C
         remaining_seconds: saved.remaining_seconds,
         loaded: true,
     }
+    let advanced: bool = false
     if saved.deadline_unix_ms is .Some(deadline_ms) {
         let now_ms: u64 = unix_time_ms()
         if deadline_ms <= now_ms {
             advance(mut state)
+            advanced = true
         } else {
             let remaining_ms: u64 = deadline_ms - now_ms
             if remaining_ms > MAX_DURATION_SECONDS * 1_000 {
@@ -198,7 +200,7 @@ fn from_persisted(saved: PersistedTimer) -> Option<TimerState> needs { std.sys.C
     } else if state.remaining_seconds == 0 || state.remaining_seconds > duration(state.clone()) {
         return .None
     }
-    .Some(state)
+    .Some((state, advanced))
 }
 
 priv fn state_path(app: omega_notes.app.runtime.AppContext) -> Option<str> needs { std.sys.Fs } {
@@ -245,7 +247,7 @@ pub fn initialize_pomodoro_timer(
         fail fail_result("POMODORO_TIMER_FAILED")
     }
     let timer = app.pomodoro.clone()
-    let (state_opt, fresh) = load_or_read(app)
+    let (state_opt, fresh, _) = load_or_read(app)
     timer.state = match state_opt {
         .Some(state) => state,
         .None => fail fail_result("POMODORO_STORAGE_FAILED"),
@@ -264,30 +266,30 @@ pub fn initialize_pomodoro_timer(
     snapshot(app.pomodoro.state)
 }
 
-priv fn load_or_read(app: omega_notes.app.runtime.AppContext) -> (Option<TimerState>, bool) needs { std.sys.Fs, std.sys.Clock } {
+priv fn load_or_read(app: omega_notes.app.runtime.AppContext) -> (Option<TimerState>, bool, bool) needs { std.sys.Fs, std.sys.Clock } {
     let path: str = match state_path(app) {
         .Some(p) => p,
-        .None => return (.None, false),
+        .None => return (.None, false, false),
     }
     if !omega_notes.storage.file_exists(path) {
         let state: TimerState = new_timer_state()
         state.loaded = true
-        return (.Some(state), true)
+        return (.Some(state), true, false)
     }
-    let st: std.sys.Stat = try { std.sys.Fs.lstat(path)? } catch { std.sys.IoError { .. } => return (.None, false) }
+    let st: std.sys.Stat = try { std.sys.Fs.lstat(path)? } catch { std.sys.IoError { .. } => return (.None, false, false) }
     if !(st.kind is .File) || st.len > MAX_STATE_BYTES {
-        return (.None, false)
+        return (.None, false, false)
     }
     let text: str = try { std.sys.Fs.read_text(path)? } catch {
-        std.sys.IoError { .. } => return (.None, false),
-        std.Malformed { .. } => return (.None, false),
+        std.sys.IoError { .. } => return (.None, false, false),
+        std.Malformed { .. } => return (.None, false, false),
     }
-    let saved: PersistedTimer = try { std.json.decode<PersistedTimer>(text)? } catch { std.json.Bad { .. } => return (.None, false) }
-    let restored: Option<TimerState> = from_persisted(saved)
-    if restored is .Some(state) {
-        (.Some(state), false)
+    let saved: PersistedTimer = try { std.json.decode<PersistedTimer>(text)? } catch { std.json.Bad { .. } => return (.None, false, false) }
+    let restored: Option<(TimerState, bool)> = from_persisted(saved)
+    if restored is .Some(pair) {
+        (.Some(pair.0), false, pair.1)
     } else {
-        (.None, false)
+        (.None, false, false)
     }
 }
 
@@ -301,7 +303,7 @@ pub fn set_pomodoro_settings(
     if !validate_settings(focus_minutes, short_break_minutes, long_break_minutes, cycles_before_long_break) {
         fail fail_result("POMODORO_TIMER_FAILED")
     }
-    let (state_opt, _) = load_or_read(app)
+    let (state_opt, _, _) = load_or_read(app)
     let state: TimerState = match state_opt {
         .Some(s) => s,
         .None => fail fail_result("POMODORO_STORAGE_FAILED"),
@@ -328,14 +330,15 @@ pub fn set_pomodoro_settings(
 pub fn read_pomodoro_timer(
     mut app: omega_notes.app.runtime.AppContext,
 ) -> TimerSnapshot needs { std.sys.Fs, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
-    let (state_opt, _) = load_or_read(app)
+    let (state_opt, _, advanced_on_load) = load_or_read(app)
     let state: TimerState = match state_opt {
         .Some(s) => s,
         .None => fail fail_result("POMODORO_STORAGE_FAILED"),
     }
     let timer = app.pomodoro.clone()
     timer.state = state
-    if update_clock(mut timer.state) {
+    let advanced_now: bool = update_clock(mut timer.state)
+    if advanced_on_load || advanced_now {
         if !save_state(app, timer.state.clone()) {
             fail fail_result("POMODORO_STORAGE_FAILED")
         }
@@ -347,7 +350,7 @@ pub fn read_pomodoro_timer(
 pub fn start_pomodoro_timer(
     mut app: omega_notes.app.runtime.AppContext,
 ) -> TimerSnapshot needs { std.sys.Fs, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
-    let (state_opt, _) = load_or_read(app)
+    let (state_opt, _, _) = load_or_read(app)
     let state: TimerState = match state_opt {
         .Some(s) => s,
         .None => fail fail_result("POMODORO_STORAGE_FAILED"),
@@ -374,7 +377,7 @@ pub fn start_pomodoro_timer(
 pub fn pause_pomodoro_timer(
     mut app: omega_notes.app.runtime.AppContext,
 ) -> TimerSnapshot needs { std.sys.Fs, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
-    let (state_opt, _) = load_or_read(app)
+    let (state_opt, _, _) = load_or_read(app)
     let state: TimerState = match state_opt {
         .Some(s) => s,
         .None => fail fail_result("POMODORO_STORAGE_FAILED"),
@@ -394,7 +397,7 @@ pub fn pause_pomodoro_timer(
 pub fn reset_pomodoro_timer(
     mut app: omega_notes.app.runtime.AppContext,
 ) -> TimerSnapshot needs { std.sys.Fs, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
-    let (state_opt, _) = load_or_read(app)
+    let (state_opt, _, _) = load_or_read(app)
     let state: TimerState = match state_opt {
         .Some(s) => s,
         .None => fail fail_result("POMODORO_STORAGE_FAILED"),
@@ -415,14 +418,14 @@ pub fn reset_pomodoro_timer(
 pub fn next_pomodoro_phase(
     mut app: omega_notes.app.runtime.AppContext,
 ) -> TimerSnapshot needs { std.sys.Fs, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
-    let (state_opt, _) = load_or_read(app)
+    let (state_opt, _, advanced_on_load) = load_or_read(app)
     let state: TimerState = match state_opt {
         .Some(s) => s,
         .None => fail fail_result("POMODORO_STORAGE_FAILED"),
     }
     let timer = app.pomodoro.clone()
     timer.state = state
-    if !update_clock(mut timer.state) {
+    if !advanced_on_load && !update_clock(mut timer.state) {
         timer.state.phase = match timer.state.phase {
             .Focus => .ShortBreak,
             .ShortBreak => .LongBreak,

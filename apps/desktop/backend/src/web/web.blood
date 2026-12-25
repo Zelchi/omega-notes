@@ -50,7 +50,31 @@ pub fn is_safe_target_url(raw: str, https_only: bool) -> bool {
     if host == "localhost" || host.ends_with(".localhost") {
         return false
     }
-    let is_ipv4: bool = host.split(".").len() == 4
+    let is_ipv4: bool = {
+        let parts: Vec<str> = host.split(".")
+        if parts.len() != 4u64 {
+            false
+        } else {
+            let all_digits: bool = true
+            for part in parts {
+                if part.is_empty() || part.len() > 3u64 {
+                    all_digits = false
+                    break
+                }
+                for j in 0..part.len() {
+                    let b: u8 = part.byte(j)
+                    if b < '0' || b > '9' {
+                        all_digits = false
+                        break
+                    }
+                }
+                if !all_digits {
+                    break
+                }
+            }
+            all_digits
+        }
+    }
     if is_ipv4 {
         return ipv4_is_public(host)
     }
@@ -102,7 +126,7 @@ priv fn find_ci_from(html: str, from: u64, needle: str) -> Option<u64> {
     let limit: u64 = html.len() - needle.len()
     let i: u64 = from
     while i <= limit {
-        if starts_with_ci_at(html, i, needle.clone()) {
+        if starts_with_ci_at(html, i, needle) {
             return .Some(i)
         }
         i += 1u64
@@ -317,54 +341,93 @@ pub fn extract_title(html: str) -> Option<str> {
     .None
 }
 
-pub fn fetch_url_title(url: str) -> Option<str>
+priv fn open_html_with_redirects(
+    initial_url: str,
+) -> (u16, http.ClientHeaders, http.BodyHandle)
     needs { http.Client }
     fails { omega_notes.app.runtime.RuntimeError }
 {
-    if !is_safe_target_url(url.clone(), false) {
-        fail werr("URL_INVALID")
-    }
-    let current_url: str = url.clone()
+    let current_url: str = initial_url.clone()
     let hops: u64 = 0u64
-    let running: bool = true
-    while running {
+    while true {
+        if !is_safe_target_url(current_url, false) {
+            fail werr("URL_INVALID")
+        }
         let base: http.ClientRequest = http.ClientRequest.get(current_url.clone())
             .with_header("Accept", "text/html,application/xhtml+xml") catch { _ => fail werr("URL_INVALID") }
         let request: http.ClientRequest = base
             .with_timeout(http.ClientTimeout { connect_ms: 4_000, headers_ms: 8_000, idle_ms: 8_000, total_ms: 8_000 })
-            .with_max_response_bytes(MAX_HTML_BYTES + 1u64)
-        let response: http.ClientResponse = http.Client.execute(request) catch {
-            _ => fail werr("URL_FETCH_FAILED"),
-        }
-        let status: u16 = response.status
-        if status == 301u16 || status == 302u16 || status == 303u16 || status == 307u16 || status == 308u16 {
+            .with_max_response_bytes(std.u64.MAX)
+        let opened: http.OpenedResponse = http.Client.open(request) catch { _ => fail werr("URL_FETCH_FAILED") }
+        let (st, hdrs, bdy) = http.OpenedResponse.into_parts(move opened)
+        if st == 301u16 || st == 302u16 || st == 303u16 || st == 307u16 || st == 308u16 {
+            http.Client.close_body_quiet(move bdy)
             if hops >= 5u64 {
                 fail werr("URL_FETCH_FAILED")
             }
-            let location_opt: Option<str> = response.header("location")
-            let location: str = match location_opt { .Some(value) => value, .None => fail werr("URL_FETCH_FAILED") }
-            match safe_redirect_target(current_url.clone(), location) {
+            let location: str = match http.ClientHeaders.get(hdrs, "location") {
+                .Some(value) => value,
+                .None => fail werr("URL_FETCH_FAILED"),
+            }
+            match safe_redirect_target(current_url, location) {
                 .Some(next) => current_url = next,
                 .None => fail werr("URL_INVALID"),
             }
             hops += 1u64
             continue
         }
-        if !response.is_ok() {
-            fail werr("URL_FETCH_FAILED")
-        }
-        let content_type: str = response.header("content-type") ?? ""
-        let mime: str = content_type.split(";").get_cloned(0) ?? ""
-        let lowered_mime: str = std.text.ascii_lower_str(mime.trim())
-        if lowered_mime != "text/html" && lowered_mime != "application/xhtml+xml" {
-            return .None
-        }
-        let bytes: [u8] = response.bytes()
-        let limit: u64 = if bytes.len() > MAX_HTML_BYTES { MAX_HTML_BYTES } else { bytes.len() }
-        let body: str = std.text.from_utf8_lossy(bytes[0..limit])
-        return extract_title(body)
+        return (st, hdrs, bdy)
     }
-    .None
+    fail werr("URL_FETCH_FAILED")
+}
+
+pub fn fetch_url_title(url: str) -> Option<str>
+    needs { http.Client }
+    fails { omega_notes.app.runtime.RuntimeError }
+{
+    if !is_safe_target_url(url, false) {
+        fail werr("URL_INVALID")
+    }
+    let (status, headers, body) = open_html_with_redirects(url)?
+    if status < 200u16 || status >= 300u16 {
+        http.Client.close_body_quiet(move body)
+        fail werr("URL_FETCH_FAILED")
+    }
+    let content_type: str = http.ClientHeaders.get(headers, "content-type") ?? ""
+    let mime: str = content_type.split(";").get_cloned(0) ?? ""
+    let lowered_mime: str = std.text.ascii_lower_str(mime.trim())
+    if lowered_mime != "text/html" && lowered_mime != "application/xhtml+xml" {
+        http.Client.close_body_quiet(move body)
+        return .None
+    }
+    let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    let done: bool = false
+    let failed: bool = false
+    while !done && !failed && buf.len() < MAX_HTML_BYTES {
+        let remaining: u64 = MAX_HTML_BYTES - buf.len()
+        let want: u64 = if remaining > 16_384u64 { 16_384u64 } else { remaining }
+        let chunk_res: Option<http.ClientBodyChunk> = try {
+            .Some(http.Client.read_body(mut body, want)?)
+        } catch { _ => .None }
+        match chunk_res {
+            .None => failed = true,
+            .Some(chunk) => {
+                if chunk.data.len() > 0u64 {
+                    let take: u64 = if chunk.data.len() > remaining { remaining } else { chunk.data.len() }
+                    buf.push_bytes(chunk.data.view_of()[0..take])
+                }
+                if chunk.done {
+                    done = true
+                }
+            },
+        }
+    }
+    http.Client.close_body_quiet(move body)
+    if failed && buf.len() == 0u64 {
+        fail werr("URL_FETCH_FAILED")
+    }
+    let body_text: str = std.text.from_utf8_lossy(buf.view_of())
+    extract_title(body_text)
 }
 
 priv fn send_all_fd(fd: std.os.Fd, data: [u8]) -> bool needs { std.sys.Net } {
@@ -415,6 +478,30 @@ priv fn open_audio_with_redirects(
     fail werr("URL_FETCH_FAILED")
 }
 
+priv fn sanitize_audio_content_type(raw: Option<str>) -> str {
+    let value: str = match raw {
+        .Some(v) => v,
+        .None => return "audio/mpeg",
+    }
+    let first: str = value.split(";").get_cloned(0) ?? ""
+    let mime: str = std.text.ascii_lower_str(first.trim())
+    if mime.is_empty() || mime.len() > 64u64 {
+        return "audio/mpeg"
+    }
+    for i in 0..mime.len() {
+        let b: u8 = mime.byte(i)
+        let ok: bool = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '/' || b == '-' || b == '+' || b == '.'
+        if !ok {
+            return "audio/mpeg"
+        }
+    }
+    if mime.starts_with("audio/") || mime == "application/ogg" {
+        mime
+    } else {
+        "audio/mpeg"
+    }
+}
+
 pub fn stream_audio_to_fd(
     url: str,
     fd: std.os.Fd,
@@ -429,7 +516,7 @@ pub fn stream_audio_to_fd(
         http.Client.close_body_quiet(move body)
         return false
     }
-    let content_type: str = http.ClientHeaders.get(headers, "content-type") ?? "audio/mpeg"
+    let content_type: str = sanitize_audio_content_type(http.ClientHeaders.get(headers, "content-type"))
     let head: str = "HTTP/1.1 200 OK\r\nContent-Type: ${content_type}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n"
     if !send_all_fd(fd, std.bytes.of_str(head)) {
         http.Client.close_body_quiet(move body)

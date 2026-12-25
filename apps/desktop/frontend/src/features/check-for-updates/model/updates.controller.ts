@@ -98,14 +98,24 @@ export const useUpdatesController = (beforeInstall: () => Promise<boolean>, canI
 
 	onMount(() => {
 		if (!import.meta.env?.PROD) return;
+		const FOCUS_RECHECK_COOLDOWN_MS = 5 * 60_000;
+		let lastRecheckAt = 0;
 		const refresh = () => {
 			if (!active || busy) return;
 			const current = status();
 			if (current === "available" || current === "downloading" || current === "installing") return;
+			lastRecheckAt = Date.now();
 			void check({ silent: true });
 		};
+		const refreshOnFocus = () => {
+			if (Date.now() - lastRecheckAt < FOCUS_RECHECK_COOLDOWN_MS) return;
+			refresh();
+		};
 		const initialCheck = () => {
-			if (status() === "idle") void check();
+			if (status() === "idle") {
+				lastRecheckAt = Date.now();
+				void check();
+			}
 		};
 		const idleWindow = window as Window & {
 			requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
@@ -119,9 +129,9 @@ export const useUpdatesController = (beforeInstall: () => Promise<boolean>, canI
 			onCleanup(() => clearTimeout(timer));
 		}
 		const interval = setInterval(refresh, UPDATE_RECHECK_INTERVAL_MS);
-		const onFocus = () => refresh();
+		const onFocus = () => refreshOnFocus();
 		const onVisibilityChange = () => {
-			if (document.visibilityState === "visible") refresh();
+			if (document.visibilityState === "visible") refreshOnFocus();
 		};
 		window.addEventListener("focus", onFocus);
 		document.addEventListener("visibilitychange", onVisibilityChange);

@@ -12,8 +12,6 @@
 *::before,
 *::after {
     box-sizing: border-box;
-    -webkit-user-select: none;
-    user-select: none;
 }
 
 body {
@@ -112,12 +110,6 @@ h1 {
 
 .repository {
     text-underline-offset: 5px;
-}
-
-.platforms {
-    margin: 32px 0 0;
-    color: #818181;
-    font-size: 13px;
 }
 
 .demo {

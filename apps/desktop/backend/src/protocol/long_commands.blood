@@ -203,6 +203,9 @@ priv fn handle_long_request(
     std.sys.Clock,
     std.sys.Stdio,
     std.sys.Net,
+    std.sys.Poll,
+    std.sys.TlsRoots,
+    http.HostLookup,
     http.Client,
     std.sys.Env,
 } {
@@ -314,8 +317,12 @@ priv fn handle_long_request(
     if request.command == "fetch_url_title" {
         let url_res = arg_str_result(request.args.clone(), "url")
         let url: str = match url_res { .Ok(value) => value, .Err(message) => { omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return } }
-        let outcome: Result<Option<str>, str> = try { .Ok(omega_notes.web.fetch_url_title(url)?) } catch {
-            omega_notes.app.runtime.RuntimeError { message } => .Err(message),
+        let outcome: Result<Option<str>, str> = provide {
+            http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: false })
+        } {
+            try { .Ok(omega_notes.web.fetch_url_title(url)?) } catch {
+                omega_notes.app.runtime.RuntimeError { message } => .Err(message),
+            }
         }
         match outcome {
             .Ok(value) => omega_notes.protocol_io.write_result(request.id, json_from<Option<str>>(value)) catch { std.sys.IoError { .. } => {} },
@@ -419,6 +426,9 @@ pub fn long_worker(
     std.sys.Clock,
     std.sys.Stdio,
     std.sys.Net,
+    std.sys.Poll,
+    std.sys.TlsRoots,
+    http.HostLookup,
     http.Client,
     std.sys.Env,
 } {

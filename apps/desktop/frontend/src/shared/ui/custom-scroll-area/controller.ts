@@ -154,6 +154,7 @@ export const useCustomScrollArea = (options: { compact?: boolean; accelerateScro
 	};
 
 	onMount(() => {
+		if (!root || !viewport || !content) return;
 		const observer = new ResizeObserver(updateMetrics);
 		observer.observe(root);
 		observer.observe(viewport);
@@ -163,8 +164,9 @@ export const useCustomScrollArea = (options: { compact?: boolean; accelerateScro
 		addEventListener("resize", updateMetrics);
 		const cancelDrag = () => finishDrag();
 		addEventListener("blur", cancelDrag);
-		requestAnimationFrame(updateMetrics);
+		const rafId = requestAnimationFrame(updateMetrics);
 		onCleanup(() => {
+			cancelAnimationFrame(rafId);
 			finishDrag();
 			removeEventListener("blur", cancelDrag);
 			observer.disconnect();

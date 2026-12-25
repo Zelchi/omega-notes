@@ -5,7 +5,7 @@
 
 ## Contexto atual
 
-- O desktop tem 20 pastas em `apps/desktop/frontend/src/features`; o inventário e os testes conhecidos estão no [índice da documentação](../readme.md).
+- O desktop tem 21 pastas em `apps/desktop/frontend/src/features`, cada uma com seu memo em `docs/features/`.
 - `.github/workflows/quality.yml` executa typecheck desktop/web, validação Astro, testes desktop, testes do app Electron e verificações Blood em pull requests e pushes para `main`/`blood`; release e publicação do site permanecem em workflows próprios.
 - A documentação está separada entre features, arquitetura e desenvolvimento. Cada feature tem um arquivo Markdown plano `docs/features/<slug>.md`, usando o slug de `apps/desktop/frontend/src/features/`; não criar `README.md` nem subpastas por feature.
 
@@ -19,7 +19,7 @@
 
 ## Documentação
 
-Manter um índice em `docs/readme.md` com uma entrada para cada feature e os fluxos relevantes de `entities` e `pages`. O memo correspondente fica em `docs/features/<slug-da-feature>.md`; comportamentos compartilhados ficam em `docs/architecture/` e instruções de desenvolvimento em `docs/development/`. Cada memo segue a estrutura abaixo, ajustada ao tamanho e ao risco do fluxo:
+Cada feature tem um memo em `docs/features/<slug-da-feature>.md`; comportamentos compartilhados ficam em `docs/architecture/` e instruções de desenvolvimento em `docs/development/`. Cada memo segue a estrutura abaixo, ajustada ao tamanho e ao risco do fluxo:
 
 - propósito e ponto de entrada;
 - etapas do ciclo de vida e transições de estado;
@@ -52,9 +52,9 @@ Adicionar uma verificação de qualidade para pull requests e atualizações da 
 - `make test-backend`;
 - `make test-app`.
 
-O workflow que implementa essa verificação é [quality.yml](../../.github/workflows/quality.yml). Ele não empacota instaladores; isso continua no workflow de release.
+O workflow que implementa essa verificação é [quality.yml](../../.github/workflows/quality.yml). Ele valida frontend/web, compila e testa o backend Blood e empacota/testa os instaladores Electron Linux (`.deb`/`.rpm`) e Windows (NSIS `.exe`, incluindo instalação limpa e upgrade simulado do Tauri `0.8.15`).
 
-A CI de qualidade usa runners Linux e Windows. O job `frontend-and-web` valida desktop + site em Linux; `blood-linux`/`blood-windows` compilam e testam o backend Blood; `desktop-linux`/`desktop-windows` testam o app Electron, o smoke e os instaladores nos dois sistemas. Validações de E2E de upgrade continuam manuais; registre essa limitação no `TASK.md` quando fizer parte da correção.
+A CI de qualidade usa runners Linux e Windows. O job `frontend-and-web` valida desktop + site em Linux; `blood-linux`/`blood-windows` compilam e testam o backend Blood; `desktop-linux`/`desktop-windows` testam o app Electron, o smoke e os instaladores nos dois sistemas. Validações adicionais em VM Windows real complementam a automação da CI quando necessário.
 
 Quando uma feature depender de comportamento específico de Windows ou Linux, seus testes devem ser executados num runner do sistema correspondente. O workflow de release continua responsável pelo empacotamento; não substitui a verificação rápida de pull requests.
 

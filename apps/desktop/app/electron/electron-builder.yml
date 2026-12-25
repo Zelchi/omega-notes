@@ -12,7 +12,8 @@ files:
   - frontend/dist/**
   - app/electron/dist/**
   - "!app/electron/dist/smoke.mjs"
-  - app/icons/**
+  - app/icons/128x128.png
+  - app/icons/tray-icon-*.png
   - app/commands.json
   - package.json
   - "!node_modules/**"
@@ -20,16 +21,14 @@ extraMetadata:
   name: omega-notes
   main: app/electron/dist/main.mjs
   desktopName: com.omegastudy.app.desktop
-extraResources:
-  - from: backend
-    to: bin
-    filter:
-      - omega-notes-backend
-      - omega-notes-backend.exe
-      - VCRUNTIME140.dll
 linux:
   executableName: omega-notes
   syncDesktopName: true
+  extraResources:
+    - from: backend
+      to: bin
+      filter:
+        - omega-notes-backend
   target:
     - deb
     - rpm
@@ -69,6 +68,12 @@ rpm:
 win:
   executableName: omega-notes
   icon: app/icons/icon.ico
+  extraResources:
+    - from: backend
+      to: bin
+      filter:
+        - omega-notes-backend.exe
+        - VCRUNTIME140.dll
   target:
     - nsis
 nsis:

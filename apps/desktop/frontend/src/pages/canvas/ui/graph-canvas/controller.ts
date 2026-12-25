@@ -1,4 +1,3 @@
-import { isTerminalTarget } from "@/shared/lib/terminal-focus";
 import { matchesCanvasLayoutShortcut } from "@/features/change-preferences/model/canvas-layout-shortcut";
 import { createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import type { NoteSummary } from "@/entities/note";
@@ -263,7 +262,7 @@ export const useGraphCanvas = (props: GraphCanvasProps, getBoard: () => HTMLDivE
 				setContextMenu(undefined);
 		};
 		const closeOnEscape = (event: KeyboardEvent) => {
-			if (isTerminalTarget(event.target) || event.key !== "Escape" || (!contextMenu() && !selectedIds().size && !gesture && !zipTieStroke() && !zipTieDrag)) return;
+			if (event.key !== "Escape" || (!contextMenu() && !selectedIds().size && !gesture && !zipTieStroke() && !zipTieDrag)) return;
 			if (Array.from(document.querySelectorAll('[aria-modal="true"]')).some((dialog) => !dialog.closest("[inert]"))) return;
 			event.preventDefault();
 			event.stopImmediatePropagation();
@@ -283,7 +282,7 @@ export const useGraphCanvas = (props: GraphCanvasProps, getBoard: () => HTMLDivE
 		};
 		const onNoteLockShortcut = (event: KeyboardEvent) => {
 			if (!props.noteLockShortcutEnabled || props.busy || props.suspended || props.mode !== "edit"
-				|| gesture || zipTieDrag || zipTieStroke() || contextMenu() || isTerminalTarget(event.target)
+				|| gesture || zipTieDrag || zipTieStroke() || contextMenu()
 				|| Array.from(document.querySelectorAll('[aria-modal="true"]')).some((dialog) => !dialog.closest("[inert]"))) return;
 			const target = event.target;
 			if (target instanceof Element && target.closest("button, select, option, input, textarea, [role='button'], [role='textbox'], [contenteditable]")
@@ -609,7 +608,6 @@ export const useGraphCanvas = (props: GraphCanvasProps, getBoard: () => HTMLDivE
 		const beforeCreation = snapshot();
 		pendingCreationPoint = clickPoint;
 		void props.onCreateNote().then((note) => {
-			pendingCreationPoint = undefined;
 			if (!note || disposed) return;
 			const size = measuredSizes().get(note.id) ?? nodeSize(note);
 			const position = { x: clickPoint.x - size.width / 2, y: clickPoint.y - size.height / 2 };
@@ -622,6 +620,8 @@ export const useGraphCanvas = (props: GraphCanvasProps, getBoard: () => HTMLDivE
 			creationTimer = setTimeout(() => setCreatedNoteId(undefined), 480);
 			saveGraphState(nextPositions);
 			props.onNoteCreated(vaultId, note, beforeCreation, snapshot());
+		}).catch(console.error).finally(() => {
+			pendingCreationPoint = undefined;
 		});
 	};
 

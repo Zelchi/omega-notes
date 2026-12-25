@@ -9,7 +9,7 @@ const channels = new Map<string, Channel<unknown>>();
 const subscribed = new WeakMap<DesktopApi, Promise<void>>();
 type CancellableRead = { cancel: () => Promise<void> };
 const cancellableReads = new Map<string, Set<CancellableRead>>();
-const pausedVaultReads = new Set<string>();
+const pausedVaultReads = new Map<string, number>();
 function subscribeChannels() {
     const api = desktop();
     let subscription = subscribed.get(api);
@@ -19,7 +19,10 @@ function subscribeChannels() {
         if (!channel) return;
         channel.onmessage(payload);
         if (payload && typeof payload === 'object' && 'kind' in payload && payload.kind === 'exit') channels.delete(id);
-    })).then(() => {});
+    })).then(() => {}).catch((error) => {
+        if (subscribed.get(api) === subscription) subscribed.delete(api);
+        throw error;
+    });
     subscribed.set(api, subscription);
     return subscription;
 }
@@ -110,7 +113,7 @@ export function registerCancellableRead(vaultId: string, controller: AbortContro
     };
 }
 export async function withCancellableReadsPaused<T>(vaultId: string, operation: () => Promise<T>): Promise<T> {
-    pausedVaultReads.add(vaultId);
+    pausedVaultReads.set(vaultId, (pausedVaultReads.get(vaultId) ?? 0) + 1);
     try {
         const reads = [...(cancellableReads.get(vaultId) ?? [])];
         const cancellations = await Promise.allSettled(reads.map(read => read.cancel()));
@@ -118,7 +121,9 @@ export async function withCancellableReadsPaused<T>(vaultId: string, operation: 
         if (failure?.status === 'rejected') throw failure.reason;
         return await operation();
     } finally {
-        pausedVaultReads.delete(vaultId);
+        const remaining = (pausedVaultReads.get(vaultId) ?? 1) - 1;
+        if (remaining <= 0) pausedVaultReads.delete(vaultId);
+        else pausedVaultReads.set(vaultId, remaining);
     }
 }
 export async function listen<T>(event: string, handler: (event: { payload: T }) => void): Promise<() => void> {

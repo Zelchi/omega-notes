@@ -137,7 +137,8 @@ priv fn collect_reference_targets_from_text(text: str, mut targets: Set<str>) {
             trimmed_start += 1
         }
         let ticks: u64 = count_ticks(line, trimmed_start)
-        let rest_after_ticks: str = if ticks < line.len() { line[ticks..].clone() } else { "" }
+        let after_ticks: u64 = trimmed_start + ticks
+        let rest_after_ticks: str = if after_ticks < line.len() { line[after_ticks..].clone() } else { "" }
         let fence: bool = ticks >= 3 && !rest_after_ticks.contains("`")
         if fence_length > 0 {
             if fence && ticks >= fence_length && rest_after_ticks.trim().is_empty() {
@@ -262,7 +263,8 @@ priv fn rewrite_text_outside_code(
             trimmed_start += 1
         }
         let ticks: u64 = count_ticks(line, trimmed_start)
-        let rest_after_ticks: str = if ticks < line.len() { line[ticks..].clone() } else { "" }
+        let after_ticks: u64 = trimmed_start + ticks
+        let rest_after_ticks: str = if after_ticks < line.len() { line[after_ticks..].clone() } else { "" }
         let fence: bool = ticks >= 3 && !rest_after_ticks.contains("`")
         if fence_length > 0 {
             if fence && ticks >= fence_length && rest_after_ticks.trim().is_empty() {

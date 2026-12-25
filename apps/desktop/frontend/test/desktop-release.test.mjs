@@ -131,8 +131,8 @@ test('packaging preserves upgrade compatibility for Electron Linux and Windows',
 	assert.match(builder, /uninstallDisplayName: Ômega Notes/);
 	for (const marker of [
 		'INSTALL_REGISTRY_KEY', 'UNINSTALL_REGISTRY_KEY', 'customInit', 'customInstall', 'customUnInstall',
-		'OmegaResolveLegacyInstall', 'OmegaCleanupLegacyFiles', 'Ômega Notes.exe',
-		'bin', 'Resources\\app', 'WebView2Loader.dll',
+		'OmegaResolveLegacyInstall', 'OmegaCleanupLegacyFiles', 'OmegaIsValidInstallDir', 'OmegaHasExplicitDirArg',
+		'Ômega Notes.exe', 'bin', 'Resources\\app', 'WebView2Loader.dll',
 	]) {
 		assert.ok(nsis.includes(marker), `NSIS include missing ${marker}`);
 	}
@@ -171,11 +171,13 @@ test('release CI publishes installers and native-latest.json using Electron on L
 	assert.match(quality, /desktop-linux:/);
 	assert.match(quality, /desktop-windows:/);
 	assert.doesNotMatch(quality, /bridge\/tauri|backend\/Cargo\.toml/);
+	const desktopPkg = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
+	const releaseVersion = desktopPkg.version;
 	for (const asset of [
-		'Omega.Notes_0.9.0_x64-setup.exe',
-		'omega-notes-0.9.0-amd64.deb',
-		'omega-notes-0.9.0-x86_64.rpm',
+		`Omega.Notes_${releaseVersion}_x64-setup.exe`,
+		`omega-notes-${releaseVersion}-amd64.deb`,
+		`omega-notes-${releaseVersion}-x86_64.rpm`,
 	]) {
-		assert.ok(homepage.includes(`/releases/download/v0.9.0/${asset}`), `Homepage download link missing ${asset}`);
+		assert.ok(homepage.includes(`/releases/download/v${releaseVersion}/${asset}`), `Homepage download link missing ${asset}`);
 	}
 });

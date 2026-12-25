@@ -32,7 +32,7 @@ const languages = new Set(["javascript", "typescript", "jsx", "tsx", "rust", "py
 
 export const highlightCode = (text: string, language?: string): CodeToken[] => {
     const requested = language?.trim().toLowerCase() ?? "";
-    const name = aliases[requested] ?? requested;
+    const name = Object.hasOwn(aliases, requested) ? aliases[requested]! : requested;
     const plain = [{ text, types: [] }];
     if (!languages.has(name) || text.length > 100_000) return plain;
     const grammar = Prism.languages[name];

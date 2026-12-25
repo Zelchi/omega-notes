@@ -13,5 +13,5 @@ Erro de salvamento ou exclusão mantém a nota e permite nova tentativa. [deleti
 ## Código
 
 - [Controlador](../../apps/desktop/frontend/src/features/delete-note/model/controller.ts)
-- [Confirmação](../../apps/desktop/frontend/src/features/delete-note/ui/delete-note-dialog/index.tsx)
+- [Confirmação](../../apps/desktop/frontend/src/shared/ui/delete-confirmation-dialog/index.tsx)
 - [Mutação e recuperação](../../apps/desktop/backend/src/app/library.blood)

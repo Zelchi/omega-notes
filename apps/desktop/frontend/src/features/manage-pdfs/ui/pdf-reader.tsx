@@ -597,7 +597,7 @@ const PdfReader: Component<Props> = props => {
 				onPointerCancel={scroll.finishDrag}
 				onLostPointerCapture={scroll.finishDrag}
 			>
-				<div class={styles.readerSurface} ref={element => { host = element; scroll.setViewport(element); }} data-omega-scroll-viewport="" onScroll={scroll.updateMetrics} onWheel={handlePdfWheel}
+				<div class={styles.readerSurface} ref={element => { host = element; scroll.setViewport(element); }} data-omega-scroll-viewport="" onWheel={handlePdfWheel}
 					classList={{ [styles.readerPanning]: panning() }}
 					onPointerEnter={panHandlers.move}
 					onPointerMove={panHandlers.move}

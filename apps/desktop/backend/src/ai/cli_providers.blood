@@ -259,7 +259,11 @@ pub fn windows_powershell_path() -> Option<str> needs { std.sys.Env, std.sys.Fs 
 pub fn windows_login_command(powershell: str, binary: str, provider: str) -> std.sys.Command {
     let escaped: str = ""
     for ch in binary.chars() {
-        if ch == '\'' {
+        // Reject control characters and escape ASCII + Unicode smart single quotes treated as quotes by PowerShell.
+        if ch < ' ' || ch == '\u{007F}' {
+            continue
+        }
+        if ch == '\'' || ch == '\u{2018}' || ch == '\u{2019}' || ch == '\u{201A}' || ch == '\u{201B}' {
             escaped.push("''")
         } else {
             escaped.push_char(ch)
@@ -277,8 +281,8 @@ pub fn windows_login_command(powershell: str, binary: str, provider: str) -> std
         args: args,
         cwd: "",
         env: .None,
-        stdout: .Inherit,
-        stderr: .Inherit,
+        stdout: .Null,
+        stderr: .Null,
         timeout_ns: 0u64,
     }
 }
@@ -286,12 +290,12 @@ pub fn windows_login_command(powershell: str, binary: str, provider: str) -> std
 pub fn launch_windows_login(powershell: str, binary: str, provider: str) -> bool needs { std.sys.Process } {
     let cmd: std.sys.Command = windows_login_command(powershell, binary, provider)
     let opts: std.sys.SpawnOptions = std.sys.SpawnOptions {
-        stdin: std.sys.StdinMode.Inherit,
-        stdout: std.sys.Stream.Inherit,
-        stderr: std.sys.Stream.Inherit,
+        stdin: std.sys.StdinMode.Null,
+        stdout: std.sys.Stream.Null,
+        stderr: std.sys.Stream.Null,
         own_group: false,
         reset_sigpipe: false,
-        detached: false,
+        detached: true,
     }
     let spawned: Option<std.sys.IoChild> = try { .Some(std.sys.spawn_io(cmd, opts)?) } catch { std.sys.IoError { .. } => .None }
     match spawned {

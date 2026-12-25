@@ -164,8 +164,8 @@ export const readLanguage = (): Language => {
 export const saveLanguage = (language: Language): void => {
 	try {
 		localStorage.setItem(LANGUAGE_KEY, language);
-	} catch {
-		console.log("The interface remains usable if browser storage is unavailable.");
+	} catch (error) {
+		console.error("The interface remains usable if browser storage is unavailable.", error);
 	}
 };
 
@@ -237,7 +237,7 @@ export const readCanvasLayout = (): CanvasLayout => {
 		const value = localStorage.getItem("omega-notes.canvas-layout");
 		return value === "static" ? "static" : "dynamic";
 	}
-	catch { return "static"; }
+	catch { return "dynamic"; }
 };
 
 export const saveCanvasLayout = (layout: CanvasLayout): void => {

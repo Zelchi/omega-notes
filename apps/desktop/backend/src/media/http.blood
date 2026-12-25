@@ -328,7 +328,7 @@ pub fn prepare_media_response(
         return (bytes_from_vec(respond_empty("404 Not Found", [])), .None)
     }
     let st: std.sys.Stat = st_opt ?? std.sys.Stat { kind: .Other, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 }
-    if !(st.kind is .File) || !omega_notes.storage.is_safe_regular_file(media_path.clone()) {
+    if !(st.kind is .File) {
         return (bytes_from_vec(respond_empty("404 Not Found", [])), .None)
     }
     let size: u64 = st.len
@@ -358,7 +358,7 @@ pub fn prepare_media_response(
         ""
     }
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    out.push_str("HTTP/1.1 ${status}\r\nContent-Type: ${mime}\r\nContent-Length: ${length}\r\nAccept-Ranges: bytes\r\n${cors}Connection: close\r\n")
+    out.push_str("HTTP/1.1 ${status}\r\nContent-Type: ${mime}\r\nContent-Length: ${length}\r\nAccept-Ranges: bytes\r\nX-Content-Type-Options: nosniff\r\n${cors}Connection: close\r\n")
     if range is .Range {
         out.push_str("Content-Range: bytes ${rstart}-${rend}/${size}\r\n")
     }

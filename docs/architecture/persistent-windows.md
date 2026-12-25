@@ -18,7 +18,7 @@ O escopo é a interface interna do Ômega Notes. Fechar a janela principal mant�
 - Ao reabrir, o fluxo volta ao ponto salvo no controlador. Rascunhos, item selecionado, etapa e outras informações necessárias para retomar não dependem de manter componentes ou elementos DOM montados.
 - Timers continuam contando enquanto a superfície está oculta. Uma expiração pode avançar o fluxo em segundo plano; o resultado aparece quando a janela é reaberta.
 - A troca de vault, a desativação da IA ou a troca de modo continuam aplicando as regras de invalidação e limpeza já existentes. Esses atos mudam o contexto ou encerram explicitamente uma funcionalidade; não são simples minimizações.
-- Encerrar o aplicativo continua salvando o que for possível e destruindo as janelas e processos, 
+- Encerrar o aplicativo continua salvando o que for possível e destruindo as janelas e processos.
 
 ## Ações explícitas
 

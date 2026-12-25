@@ -206,8 +206,20 @@ priv fn tool_find_connection_path(directory: str, args: std.json.Value) -> Resul
     let graph_res = ai_load_graph(directory.clone())
     let graph: AiGraph = match graph_res { .Ok(g) => g, .Err(code) => return .Err(code) }
     if !ai_graph_has_note(graph, source_id.clone()) || !ai_graph_has_note(graph, target_id.clone()) { return .Err("AI_NOTE_NOT_FOUND") }
-    let directed: bool = field_str(args.clone(), "direction") == "outgoing"
-    let max_depth: u64 = match field_value(args.clone(), "maxDepth").as_u64() { .Some(v) => v, .None => 12 }
+    let directed: bool = field_str(args, "direction") == "outgoing"
+    let raw_depth: u64 = match field_value(args, "maxDepth").as_u64() { .Some(v) => v, .None => 12u64 }
+    let max_depth: u64 = if raw_depth == 0u64 { 1u64 } else if raw_depth > 32u64 { 32u64 } else { raw_depth }
+    let adjacency: Map<str, Vec<str>> = Map.new<str, Vec<str>>()
+    for edge in graph.edges {
+        let out_list: Vec<str> = match adjacency.get_cloned(edge.source_id) { .Some(v) => v, .None => Vec.new() }
+        out_list.push(edge.target_id.clone())
+        adjacency.insert(edge.source_id.clone(), out_list)
+        if !directed {
+            let in_list: Vec<str> = match adjacency.get_cloned(edge.target_id) { .Some(v) => v, .None => Vec.new() }
+            in_list.push(edge.source_id.clone())
+            adjacency.insert(edge.target_id.clone(), in_list)
+        }
+    }
     let queue: Vec<str> = Vec.new()
     let depths: Vec<u64> = Vec.new()
     let visited: Set<str> = Set.new<str>()
@@ -227,9 +239,9 @@ priv fn tool_find_connection_path(directory: str, args: std.json.Value) -> Resul
             break
         }
         let neighbors: Set<str> = Set.new<str>()
-        for edge in graph.edges {
-            if edge.source_id == current { neighbors.insert(edge.target_id.clone()) }
-            if !directed && edge.target_id == current { neighbors.insert(edge.source_id.clone()) }
+        match adjacency.get_cloned(current) {
+            .Some(list) => for n in list { neighbors.insert(n.clone()) },
+            .None => {},
         }
         let neighbor_list: Vec<str> = neighbors.items()
         neighbor_list.sort()

@@ -26,6 +26,58 @@ priv fn raw_http_content_length(headers: str) -> i64 {
     -1i64
 }
 
+priv enum NetRead {
+    Data { len: u64 },
+    WouldBlock,
+    Closed,
+}
+
+priv fn raw_http_is_chunked(head: str) -> bool {
+    for line in head.lines() {
+        let lower: str = std.text.ascii_lower_str(line.clone())
+        if lower.starts_with("transfer-encoding:") && lower.contains("chunked") {
+            return true
+        }
+    }
+    false
+}
+
+priv fn decode_chunked_body(raw: str) -> Option<str> {
+    let out: str = ""
+    let pos: u64 = 0u64
+    let len: u64 = raw.len()
+    while pos < len {
+        let crlf_opt: Option<u64> = try { .Some(raw.find_from("\r\n", pos)?) } catch { NotFound { .. } => .None }
+        let crlf: u64 = match crlf_opt { .Some(v) => v, .None => return .None }
+        let size_line: str = raw[pos..crlf].trim().clone()
+        let semi_opt: Option<u64> = try { .Some(size_line.find_from(";", 0u64)?) } catch { NotFound { .. } => .None }
+        let hex_part: str = match semi_opt { .Some(s) => size_line[0..s].trim().clone(), .None => size_line }
+        let chunk_size: u64 = try { std.num.parse_u64_radix(hex_part, 16u8)? } catch { _ => return .None }
+        let data_start: u64 = crlf + 2u64
+        if chunk_size == 0u64 {
+            return .Some(out)
+        }
+        if data_start + chunk_size + 2u64 > len {
+            return .None
+        }
+        out.push(raw[data_start..data_start + chunk_size].clone())
+        pos = data_start + chunk_size + 2u64
+    }
+    .None
+}
+
+priv fn is_hex_chunk_line(line: str) -> bool {
+    if line.is_empty() || line.len() > 16u64 {
+        return false
+    }
+    for i in 0..line.len() {
+        let b: u8 = line.byte(i)
+        let ok: bool = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+        if !ok { return false }
+    }
+    true
+}
+
 priv fn http_api(
     port: u16,
     username: str,
@@ -47,31 +99,28 @@ priv fn http_api(
     }
     try { std.sys.Net.set_nonblocking(fd, true)? } catch { std.sys.IoError { .. } => {} }
     let data: std.bytes.Bytes = std.bytes.Bytes.new()
+    let max_bytes: u64 = 16_777_216u64
     let start_ns: u64 = std.sys.Clock.now()
     let done: bool = false
-    let _eof: bool = false
     let header_end: u64 = 0u64
     let content_length: i64 = -1i64
-    while !done && std.sys.Clock.now() - start_ns < 5_000_000_000u64 {
-        let read_res: Option<u64> = try { .Some(std.sys.Net.recv_upto(fd, mut data, 1_048_576u64)?) } catch {
-            std.sys.IoError { kind, .. } => {
-                if kind is .WouldBlock || kind is .TimedOut {
-                    .Some(0u64)
-                } else {
-                    .None
-                }
-            },
+    let chunked: bool = false
+    while !done && data.len() < max_bytes && std.sys.Clock.now() - start_ns < 5_000_000_000u64 {
+        let prev_len: u64 = data.len()
+        let read_state: NetRead = try {
+            let n: u64 = std.sys.Net.recv_upto(fd, mut data, max_bytes - prev_len)?
+            if n == 0u64 { NetRead.Closed } else { NetRead.Data { len: n } }
+        } catch {
+            std.sys.IoError { kind, .. } => if kind is .WouldBlock || kind is .TimedOut { NetRead.WouldBlock } else { NetRead.Closed },
         }
-        match read_res {
-            .None => { _eof = true; done = true },
-            .Some(n) => {
-                if n == 0u64 && header_end > 0u64 && content_length < 0i64 {
-                    _eof = true
-                    done = true
-                }
+        match read_state {
+            .Closed => done = true,
+            .WouldBlock => std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 }),
+            .Data { .. } => {
                 let view: [u8] = data.view_of()
                 if header_end == 0u64 {
-                    let i: u64 = 0u64
+                    let scan_start: u64 = if prev_len >= 3u64 { prev_len - 3u64 } else { 0u64 }
+                    let i: u64 = scan_start
                     while i + 4 <= view.len() {
                         if view[i] == '\r' && view[i + 1u64] == '\n' && view[i + 2u64] == '\r' && view[i + 3u64] == '\n' {
                             header_end = i + 4u64
@@ -81,7 +130,12 @@ priv fn http_api(
                     }
                     if header_end > 0u64 {
                         let head_text: str = std.text.from_utf8_lossy(view[0..header_end])
-                        content_length = raw_http_content_length(head_text)
+                        content_length = raw_http_content_length(head_text.clone())
+                        chunked = raw_http_is_chunked(head_text)
+                        if content_length > 16_777_216i64 {
+                            std.sys.Net.close_quiet(move fd)
+                            return .Err("AI_OPENCODE_CONNECTION_FAILED")
+                        }
                     }
                 }
                 if header_end > 0u64 && content_length >= 0i64 {
@@ -89,10 +143,6 @@ priv fn http_api(
                     if body_len >= content_length.to_u64() {
                         done = true
                     }
-                } else if n == 0u64 && header_end == 0u64 {
-                    std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 })
-                } else if n == 0u64 {
-                    std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 })
                 }
             },
         }
@@ -107,13 +157,22 @@ priv fn http_api(
         return .Err("AI_OPENCODE_CONNECTION_FAILED")
     }
     let body_start: u64 = header_end
-    let body_end: u64 = if content_length >= 0i64 {
-        let end: u64 = body_start + content_length.to_u64()
-        if end > all.len() { all.len() } else { end }
+    let raw_body: str = if content_length >= 0i64 {
+        let want: u64 = content_length.to_u64()
+        let end: u64 = if want > all.len() - body_start { all.len() } else { body_start + want }
+        all[body_start..end].clone()
     } else {
-        all.len()
+        all[body_start..].clone()
     }
-    .Ok((status, all[body_start..body_end].clone()))
+    let final_body: str = if chunked {
+        match decode_chunked_body(raw_body.clone()) {
+            .Some(decoded) => decoded,
+            .None => raw_body,
+        }
+    } else {
+        raw_body
+    }
+    .Ok((status, final_body))
 }
 
 priv fn valid_session_id(id: str) -> bool {
@@ -439,6 +498,7 @@ pub fn opencode_available_models(program: str, workdir: str) -> Option<Vec<str>>
     if port == 0u16 { return .None }
     let pwd1_opt: Option<str> = try { .Some(std.Uuid.v7()?.text()) } catch { std.os.Errno { .. } => .None }
     let pwd2_opt: Option<str> = try { .Some(std.Uuid.v7()?.text()) } catch { std.os.Errno { .. } => .None }
+    if pwd1_opt is .None || pwd2_opt is .None { return .None }
     let password: str = "${pwd1_opt ?? ""}${pwd2_opt ?? ""}"
     let command: std.sys.Command = std.sys.command(program.clone())
     let args: Vec<str> = Vec.new()
@@ -718,43 +778,60 @@ pub fn opencode_session_loop(
             }
         }
         if !active || stop_requested(stop) { break }
-        let n_read: u64 = try {
-            std.sys.Net.recv_upto(sse_fd, mut sse_raw, 1_048_576u64)?
+        let sse_read: NetRead = try {
+            let n: u64 = std.sys.Net.recv_upto(sse_fd, mut sse_raw, 1_048_576u64)?
+            if n == 0u64 { NetRead.Closed } else { NetRead.Data { len: n } }
         } catch {
-            std.sys.IoError { kind, .. } => if kind is .WouldBlock || kind is .TimedOut { 0u64 } else { 1u64 },
+            std.sys.IoError { kind, .. } => if kind is .WouldBlock || kind is .TimedOut { NetRead.WouldBlock } else { NetRead.Closed },
         }
-        if n_read == 0u64 {
-            std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 })
-        } else {
-            if !sse_headers_done {
-                let view: [u8] = sse_raw.view_of()
-                let sep: Option<u64> = .None
-                let i: u64 = 0u64
-                while i + 3u64 < view.len() {
-                    if view[i] == '\r' && view[i+1u64] == '\n' && view[i+2u64] == '\r' && view[i+3u64] == '\n' { sep = .Some(i + 4u64); break }
-                    i += 1u64
+        match sse_read {
+            .Closed => {
+                if busy && !_completed && !active_request.is_empty() {
+                    emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), "failed", true, "AI_OPENCODE_CONNECTION_FAILED", "")
                 }
-                if sep is .Some(cut) {
-                    let tail: std.bytes.Bytes = std.bytes.Bytes.new()
-                    if cut < view.len() { tail.push_bytes(view[cut..]) }
-                    sse_raw.clear()
-                    sse_raw.push_bytes(tail.view_of())
-                    sse_headers_done = true
-                } else {
-                    sse_raw.clear()
+                active = false
+                break
+            },
+            .WouldBlock => {
+                std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 })
+            },
+            .Data { .. } => {
+                if !sse_headers_done {
+                    let view: [u8] = sse_raw.view_of()
+                    let sep: Option<u64> = .None
+                    let i: u64 = 0u64
+                    while i + 3u64 < view.len() {
+                        if view[i] == '\r' && view[i+1u64] == '\n' && view[i+2u64] == '\r' && view[i+3u64] == '\n' { sep = .Some(i + 4u64); break }
+                        i += 1u64
+                    }
+                    if sep is .Some(cut) {
+                        let tail: std.bytes.Bytes = std.bytes.Bytes.new()
+                        if cut < view.len() { tail.push_bytes(view[cut..]) }
+                        sse_raw.clear()
+                        sse_raw.push_bytes(tail.view_of())
+                        sse_headers_done = true
+                    } else if sse_raw.len() > 16_384u64 {
+                        if busy && !_completed && !active_request.is_empty() {
+                            emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), "failed", true, "AI_OPENCODE_CONNECTION_FAILED", "")
+                        }
+                        active = false
+                        break
+                    }
                 }
-            }
-            if sse_headers_done {
-                let lines_done: bool = false
-                while !lines_done {
-                    let split = take_line(move sse_raw)
-                    sse_raw = split.1
-                    match split.0 {
-                        .None => lines_done = true,
-                        .Some(line_text) => {
-                            let line_raw: str = line_text.clone()
-                            let line: str = if line_raw.ends_with("\r") { line_raw[0..line_raw.len() - 1u64].clone() } else { line_raw.clone() }
-                            if line.is_empty() {
+                if sse_headers_done {
+                    let lines_done: bool = false
+                    while !lines_done {
+                        let split = take_line(move sse_raw)
+                        sse_raw = split.1
+                        match split.0 {
+                            .None => lines_done = true,
+                            .Some(line_text) => {
+                                let line_raw: str = line_text.clone()
+                                let line: str = if line_raw.ends_with("\r") { line_raw[0..line_raw.len() - 1u64].clone() } else { line_raw.clone() }
+                                if is_hex_chunk_line(line.clone()) {
+                                    continue
+                                }
+                                if line.is_empty() {
                                 if !sse_data.is_empty() {
                                     let payload_text: str = sse_data.clone()
                                     sse_data = ""
@@ -846,6 +923,7 @@ pub fn opencode_session_loop(
                     }
                 }
             }
+            },
         }
         std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000 })
     }
@@ -892,6 +970,10 @@ pub fn spawn_opencode_session(
     let username: str = "opencode"
     let pwd1_opt: Option<str> = try { .Some(std.Uuid.v7()?.text()) } catch { std.os.Errno { .. } => .None }
     let pwd2_opt: Option<str> = try { .Some(std.Uuid.v7()?.text()) } catch { std.os.Errno { .. } => .None }
+    if pwd1_opt is .None || pwd2_opt is .None {
+        queue_push(responses, error_line(first_cmd_id, "AI_START_FAILED"))
+        return listener
+    }
     let password: str = "${pwd1_opt ?? ""}${pwd2_opt ?? ""}"
     let mcp_args_json: str = "[\"--ai-mcp\",${std.json.encode<str>(app_dir)},\"${vault_id}\",\"${bridge_port}\",${std.json.encode<str>(bridge_token)},${std.json.encode<str>(purpose.clone())}]"
     let instructions: str = omega_notes.ai.ai_instructions_for_purpose(purpose.clone())
