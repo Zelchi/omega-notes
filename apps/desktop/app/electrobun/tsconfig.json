@@ -1,6 +1,7 @@
 {
   "extends": "./.hutch/devkit/tsconfig.json",
   "compilerOptions": {
+    "baseUrl": null,
     "lib": ["ESNext", "DOM"],
     "target": "ESNext",
     "module": "ESNext",
