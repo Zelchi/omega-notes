@@ -303,7 +303,7 @@ const main = async (): Promise<void> => {
 		url: devUrl || "views://mainview/index.html",
 		rpc,
 		frame: { width: 1000, height: 700 },
-		titleBarStyle: "hidden",
+		titleBarStyle: process.platform === "linux" ? "hiddenInset" : "hidden",
 		transparent: process.platform !== "linux",
 		hidden: true,
 		spellCheck: false,
