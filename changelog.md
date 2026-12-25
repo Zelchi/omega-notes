@@ -1,5 +1,11 @@
 # Histórico de atualizações
 
+## v0.9.2
+
+### Publicação e atualizações
+
+- A assinatura Minisign das releases passou a usar o `minisign` 0.12 diretamente no pipeline, substituindo o `cargo-packager` e removendo a toolchain Rust da publicação, mantendo a mesma chave pública, o mesmo formato de assinatura e a compatibilidade com atualizações já instaladas.
+
 ## v0.9.1
 
 ### IA e OpenCode
