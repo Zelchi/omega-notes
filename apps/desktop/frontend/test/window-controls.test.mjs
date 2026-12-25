@@ -11,6 +11,7 @@ const state = globalThis.__windowControlsTest = {
     queries: [],
     sizeQueries: [],
 };
+const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
 globalThis.window = { omegaDesktop: {} };
 
 const repository = fileURLToPath(new URL('../src/app/api/window.repository.ts', import.meta.url));
@@ -38,7 +39,12 @@ mock.module(repository, () => ({
     onWindowCloseRequested: async () => () => {},
     toggleWindowMaximize: async () => {},
 }));
-afterAll(() => mock.restore());
+afterAll(() => {
+    mock.restore();
+    delete globalThis.__windowControlsTest;
+    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+    else delete globalThis.window;
+});
 
 test('registers resize listener first and only applies the latest maximized and work-area query', async () => {
     const { useWindowControls } = await import('../src/app/model/window-controls.controller.ts');
