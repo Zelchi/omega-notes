@@ -136,8 +136,8 @@ test('note summaries remain available after repeated vault round trips', async t
     }
 });
 
-test('note summary loading survives entries the external observer cannot index', async t => {
-    if (process.platform === 'win32') return t.skip('non-UTF-8 filenames are not supported on Windows');
+// Non-UTF-8 filenames are not supported on Windows.
+test.skipIf(process.platform === 'win32')('note summary loading survives entries the external observer cannot index', async t => {
     const temp = await mkdtemp(join(tmpdir(), 'omega-electrobun-invalid-note-entry-'));
     const events = [];
     const backend = new Backend(executable, ['--documents-dir', temp, '--cache-dir', join(temp, 'cache')], event => events.push(event), () => {});

@@ -16,7 +16,8 @@ const waitFor = async (condition, timeout = 1500) => {
     return condition();
 };
 
-test('unix single instance notifies the first instance and releases its socket', async () => {
+// Unix domain sockets are only used on non-Windows platforms.
+test.skipIf(process.platform === 'win32')('unix single instance notifies the first instance and releases its socket', async () => {
     const socketPath = `/tmp/omega-si-${process.pid}-${randomUUID().slice(0, 8)}.sock`;
     let focused = 0;
     const first = await acquireSingleInstance({ socketPath, onFocus: () => { focused++; } });

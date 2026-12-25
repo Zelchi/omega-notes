@@ -1,6 +1,6 @@
 import { readFile, readdir, stat, mkdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { join, win32 } from "node:path";
+import { join, posix, win32 } from "node:path";
 
 export const STORAGE_MARKER = "migrated-storage-v1.json";
 export const MAX_SETTINGS_BYTES = 16 * 1024 * 1024;
@@ -315,7 +315,7 @@ export const legacyProfileDirectory = (
 		const base = env["LOCALAPPDATA"] || win32.join(home, "AppData", "Local");
 		return win32.join(base, options.identifier ?? "com.omegastudy.app", "EBWebView", "Default", "Local Storage", "leveldb");
 	}
-	return join(home, ".config", "Ômega Notes", "Local Storage", "leveldb");
+	return posix.join(home, ".config", "Ômega Notes", "Local Storage", "leveldb");
 };
 
 export type StorageMigrationOptions = {

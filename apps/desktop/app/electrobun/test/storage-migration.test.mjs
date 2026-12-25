@@ -144,7 +144,8 @@ test('auto migration is one-shot, backs up with 0600 and honors explicit --impor
     await migration.initialize();
     assert.deepEqual(migration.snapshot(), { 'omega-notes.settings.theme': 'light' });
     const backup = await migration.backup(migration.snapshot());
-    assert.equal((await stat(backup)).mode & 0o777, 0o600);
+    // POSIX permission bits are not meaningful on Windows.
+    if (process.platform !== 'win32') assert.equal((await stat(backup)).mode & 0o777, 0o600);
     await migration.complete();
     assert.equal(migration.snapshot(), null);
     assert.equal(JSON.parse(await readFile(join(dataDir, STORAGE_MARKER), 'utf8')).version, 1);
