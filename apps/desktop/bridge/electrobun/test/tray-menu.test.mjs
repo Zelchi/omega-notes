@@ -40,7 +40,8 @@ test('tray controller swaps icons, emits actions and honors disabled pomodoro', 
 	clickHandler({ data: { action: 'pomodoro-toggle' } });
 	clickHandler({ data: { action: 'music-play-pause' } });
 	clickHandler({ data: { action: 'visibility' } });
-	assert.equal(toggles, 1);
+	clickHandler({ data: { action: '' } });
+	assert.equal(toggles, 2);
 	assert.deepEqual(actions, ['music-play-pause']);
 	controller.setVisible(true);
 	assert.equal(menus.at(-1).find(item => item.action === 'visibility').label, 'Hide');

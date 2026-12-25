@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { Backend } from '../src/bun/backend.ts';
+import { ALLOWED_BACKEND_COMMANDS, Backend } from '../src/bun/backend.ts';
 const directory = dirname(fileURLToPath(import.meta.url));
 const executable = process.env.OMEGA_BACKEND || join(directory, '../../../backend-blood', `omega-notes-backend${process.platform === 'win32' ? '.exe' : ''}`);
 

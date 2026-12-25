@@ -129,6 +129,12 @@ test('declarative packaging preserves upgrade compatibility on Linux and Windows
 	assert.match(nfpm, /dst: \/opt\/Ômega Notes\/omega-notes/);
 	assert.match(nfpm, /libcurl4/);
 	assert.match(nfpm, /pkexec/);
+	const packageScript = await readFile(new URL('../../../../scripts/desktop-package.mjs', import.meta.url), 'utf8');
+	assert.match(packageScript, /relativizeSymlinks\(install/);
+	assert.match(packageScript, /readlink -f/);
+	assert.match(packageScript, /zstdDecompressSync/);
+	assert.match(packageScript, /\.electrobun-package-linux/);
+	assert.match(packageScript, /LAUNCHER_REL/);
 	assert.match(desktop, /StartupWMClass=omega-notes/);
 	assert.match(desktop, /Exec=omega-notes/);
 	for (const flag of ['/P', '/R', '/UPDATE', '/D=', 'InstallDirRegKey', 'Uninstall\\Ômega Notes', 'WebView2', 'taskkill', 'ExecShell']) {

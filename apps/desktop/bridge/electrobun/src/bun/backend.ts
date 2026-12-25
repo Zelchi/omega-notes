@@ -1,3 +1,6 @@
+import backendCommands from "../../../backend-commands.json";
+
+export const ALLOWED_BACKEND_COMMANDS: ReadonlySet<string> = new Set<string>(backendCommands as string[]);
 export const MAX_MESSAGE_BYTES = 256 * 1024 * 1024;
 export const MAX_PENDING_REQUESTS = 128;
 export const REQUEST_TIMEOUT_MS = 15 * 60 * 1000;

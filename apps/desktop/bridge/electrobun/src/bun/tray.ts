@@ -164,8 +164,7 @@ export class TrayController {
 	}
 
 	handleAction(action: string): void {
-		if (!action) return;
-		if (action === "visibility") {
+		if (!action || action === "visibility") {
 			this.#toggleVisibility();
 			return;
 		}

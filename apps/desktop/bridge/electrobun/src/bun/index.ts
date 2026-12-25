@@ -2,15 +2,14 @@ import { ApplicationMenu, BrowserView, BrowserWindow, Screen, Tray, Utils, app }
 import { existsSync } from "node:fs";
 import { mkdir, readdir, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import backendCommands from "../../../backend-commands.json";
-import { Backend } from "./backend";
+import { ALLOWED_BACKEND_COMMANDS, Backend } from "./backend";
 import { createMediaAssets, type MediaAssets } from "./media-assets";
 import { acquireSingleInstance } from "./single-instance";
 import { StorageMigration } from "./storage-migration";
 import { TrayController, type TrayIconVariant } from "./tray";
 import { installAndRelaunch, shouldRelaunchAfterInstall } from "./updater-install";
 
-const COMMANDS = new Set<string>(backendCommands as string[]);
+const COMMANDS = ALLOWED_BACKEND_COMMANDS;
 const DEVELOPER_ID = "com.omegastudy.app";
 
 type DesktopRPC = {
@@ -88,9 +87,7 @@ const cleanupOldInstallers = async (): Promise<void> => {
 	if (!existsSync(directory)) return;
 	try {
 		for (const name of await readdir(directory)) {
-			if (name.startsWith("omega-notes-update") || name.startsWith("omega-notes-") && name.endsWith(".exe")) {
-				await unlink(join(directory, name)).catch(() => {});
-			}
+			await unlink(join(directory, name)).catch(() => {});
 		}
 	} catch {}
 };
@@ -181,6 +178,7 @@ const main = async (): Promise<void> => {
 			case "set_window_background_color": {
 				if (typeof args["color"] !== "string" || !/^#[\da-f]{6}([\da-f]{2})?$/i.test(args["color"])) throw new Error("Invalid window color");
 				windowBackgroundColor = args["color"].toUpperCase();
+				mainWindow?.webview?.executeJavascript(`document.documentElement.style.backgroundColor = '${windowBackgroundColor}';`);
 				return undefined;
 			}
 			case "configure_tray_menu": trayController?.configure(args); return undefined;
