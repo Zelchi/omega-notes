@@ -129,7 +129,8 @@ test('packaging preserves upgrade compatibility for Electron Linux and Electrobu
 	assert.match(packageScript, /\.electrobun-package-windows/);
 	assert.match(packageScript, /\.electrobun-extract-windows/);
 	assert.match(packageScript, /LAUNCHER_REL/);
-	for (const flag of ['/P', '/R', '/UPDATE', '/D=', 'InstallDirRegKey', 'Uninstall\\Ômega Notes', 'WebView2', 'taskkill', 'ExecShell', 'NormalizePath', 'ExtractDirFromRegValue', 'IsValidInstallDir', '.staging-new', '.backup-old', 'RestoreBackup']) {
+	assert.match(packageScript, /VCRUNTIME140\.dll/);
+	for (const flag of ['/P', '/R', '/UPDATE', '/D=', 'InstallDirRegKey', 'Uninstall\\Ômega Notes', 'VCRUNTIME140.dll', 'WebView2', 'taskkill', 'ExecShell', 'NormalizePath', 'ExtractDirFromRegValue', 'IsValidInstallDir', '.staging-new', '.backup-old', 'RestoreBackup']) {
 		assert.ok(nsis.includes(flag), `NSIS missing ${flag}`);
 	}
 	assert.doesNotMatch(nsis, /SetSilent\s+silent/, 'NSIS passive mode must not force SetSilent silent');
@@ -149,6 +150,7 @@ test('release CI publishes installers and native-latest.json using Electron (Lin
 	assert.match(workflow, /UPDATER_PRIVATE_PASSWORD: \$\{\{ secrets\.UPDATER_PRIVATE_PASSWORD \}\}/);
 	assert.doesNotMatch(workflow, /cargo-packager|rust-toolchain|cargo install|cargo packager/);
 	assert.match(workflow, /Omega\.Notes_\*_x64-setup\.exe/);
+	assert.match(quality, /VCRUNTIME140\.dll/);
 	assert.doesNotMatch(workflow, /\.nsis\.zip/);
 	assert.doesNotMatch(workflow, /omega-notes-(?:windows|ubuntu|fedora)-x64/);
 	assert.doesNotMatch(workflow, /release-assets\/\*\.sig/);

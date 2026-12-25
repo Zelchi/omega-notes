@@ -190,6 +190,7 @@ jobs:
           if ($process.ExitCode -ne 0) { throw "installer exited $($process.ExitCode)" }
           if (-not (Test-Path (Join-Path $target 'bin\omega-notes.exe')) -and -not (Test-Path (Join-Path $target 'omega-notes.exe'))) { throw 'omega-notes.exe missing after install' }
           if (-not (Test-Path (Join-Path $target 'Resources\app\bin\omega-notes-backend.exe'))) { throw 'backend missing after install' }
+          if (-not (Test-Path (Join-Path $target 'Resources\app\bin\VCRUNTIME140.dll'))) { throw 'VCRUNTIME140.dll missing after install' }
           if (Test-Path (Join-Path $target 'extracted')) { throw 'temporary extracted directory leaked into installer' }
           $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Ômega Notes' -ErrorAction Stop
           if ($entry.DisplayName -ne 'Ômega Notes') { throw 'Uninstall entry missing or duplicated' }
@@ -267,6 +268,7 @@ jobs:
           if (Test-Path (Join-Path $tauriDir 'extracted')) { throw 'extracted leftover present' }
           if (-not (Test-Path (Join-Path $tauriDir 'bin\omega-notes.exe'))) { throw 'Electrobun launcher missing after Tauri upgrade' }
           if (-not (Test-Path (Join-Path $tauriDir 'Resources\app\bin\omega-notes-backend.exe'))) { throw 'Blood backend missing after Tauri upgrade' }
+          if (-not (Test-Path (Join-Path $tauriDir 'Resources\app\bin\VCRUNTIME140.dll'))) { throw 'VCRUNTIME140.dll missing after Tauri upgrade' }
           if (-not (Test-Path $docsSentinel)) { throw 'User documents sentinel was touched by upgrade' }
 
           $uninstallMatches = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object {

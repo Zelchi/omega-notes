@@ -67,19 +67,27 @@ export class Backend {
 				this.#fail(failure, failed);
 			};
 
+			let stderrText = "";
 			const stderrLoop = child.stderr && typeof child.stderr !== "number"
 				? (async () => {
 					try {
 						const reader = (child.stderr as ReadableStream<Uint8Array>).getReader();
+						const decoder = new TextDecoder("utf8");
 						while (true) {
 							const { done, value } = await reader.read();
 							if (done) break;
 							process.stderr.write(value);
+							stderrText = (stderrText + decoder.decode(value, { stream: true })).slice(-16_384);
 						}
+						stderrText = (stderrText + decoder.decode()).slice(-16_384);
 					} catch {}
 				})()
 				: Promise.resolve();
-			void stderrLoop;
+			const exitFailure = async (code: number | null | undefined) => {
+				try { await stderrLoop; } catch {}
+				const detail = stderrText.trim();
+				fail(new Error(`Backend exited (${code ?? "signal"})${detail ? `: ${detail}` : ""}`));
+			};
 
 			const stdout = child.stdout;
 			if (!stdout || typeof stdout === "number") {
@@ -139,12 +147,17 @@ export class Backend {
 					fail(new Error(errorMessage(error, "Backend stdout failed")));
 					return;
 				}
-				fail(new Error("Backend exited"));
+				try {
+					const code = await child.exited;
+					if (!this.#stopping) await exitFailure(code);
+				} catch (error) {
+					fail(new Error(errorMessage(error, "Backend exited")));
+				}
 			})();
 
 			void child.exited.then(code => {
 				if (this.#stopping) return;
-				fail(new Error(`Backend exited (${code ?? "signal"})`));
+				void exitFailure(code);
 			}).catch(error => fail(new Error(errorMessage(error, "Backend exited"))));
 		});
 		this.#ready.catch(() => {});

@@ -80,7 +80,7 @@ test('real backend process preserves vaults, notes, streams, images and errors a
 test('a crashing backend rejects requests instead of leaving pending promises', async t => {
     const backend = new Backend(process.execPath, ['-e', `process.stdout.write('{"ready":true}\\n');process.stdin.once('data',()=>process.exit(7))`], () => {}, () => {});
     t.after(() => backend.stop());
-    await assert.rejects(backend.invoke('example'), /Backend exited/);
+    await assert.rejects(backend.invoke('example'), /Backend exited \(7\)/);
 });
 
 test('saved notes and vault registry survive a backend process restart', async t => {

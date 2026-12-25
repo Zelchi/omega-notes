@@ -36,6 +36,29 @@ const electrobunApp = join(desktop, 'app/electrobun');
 const electrobunAssets = join(electrobunApp, '.electrobun-assets');
 const devkitDir = join(electrobunApp, '.hutch/devkit');
 const desktopRequire = createRequire(join(desktop, 'package.json'));
+const windowsRuntimeDlls = ['VCRUNTIME140.dll'];
+
+const findWindowsRuntimeDll = (name) => {
+    const roots = [
+        process.env.OMEGA_VCRUNTIME_DIR,
+        join(process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows', 'System32'),
+    ].filter(Boolean);
+    for (const root of roots) {
+        const candidate = join(root, name);
+        if (existsSync(candidate)) return candidate;
+    }
+    return null;
+};
+
+const stageWindowsRuntime = async (directory) => {
+    if (process.platform !== 'win32') return;
+    await mkdir(directory, { recursive: true });
+    for (const name of windowsRuntimeDlls) {
+        const source = findWindowsRuntimeDll(name);
+        if (!source) throw new Error(`Runtime Windows ${name} não encontrado; defina OMEGA_VCRUNTIME_DIR.`);
+        await copyFile(source, join(directory, name));
+    }
+};
 const bun = process.env.BUN || (typeof Bun !== 'undefined' ? process.execPath : 'bun');
 const tsc = join(dirname(desktopRequire.resolve('typescript/package.json')), 'bin', 'tsc');
 const vite = join(dirname(desktopRequire.resolve('vite/package.json')), 'bin', 'vite.js');
@@ -167,6 +190,7 @@ const stageElectrobunAssets = async (backendPath, { allowMissingViews = false } 
         tasks.push(copyFile(join(iconSource, name), join(electrobunAssets, 'icons', name)));
     }
     await Promise.all(tasks);
+    await stageWindowsRuntime(join(electrobunAssets, 'bin'));
 };
 
 const runElectrobun = async () => {
@@ -180,6 +204,7 @@ const runElectrobun = async () => {
             import(pathToFileURL(desktopRequire.resolve('vite')).href),
             stageElectrobunAssets(backendPath, { allowMissingViews: true }),
         ]);
+        await stageWindowsRuntime(dirname(backendPath));
         process.env.VITE_DESKTOP_RUNTIME = 'electrobun';
         process.env.OMEGA_ELECTROBUN_DEVKIT = devkitDir;
         const server = await createServer({

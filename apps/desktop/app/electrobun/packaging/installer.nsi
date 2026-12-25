@@ -505,6 +505,9 @@ Section "Ômega Notes" SecMain
   ${IfNot} ${FileExists} "$StageNew\Resources\app\bin\omega-notes-backend.exe"
     Goto stage_validate_failed
   ${EndIf}
+  ${IfNot} ${FileExists} "$StageNew\Resources\app\bin\VCRUNTIME140.dll"
+    Goto stage_validate_failed
+  ${EndIf}
 
   ; 3. Move arquivos antigos do Tauri/Electrobun para backup (sem tocar em Documentos nem WebView2).
   DetailPrint "Preparando substituição segura da instalação anterior..."
@@ -564,6 +567,9 @@ Section "Ômega Notes" SecMain
     Goto rollback_install
   ${EndIf}
   ${IfNot} ${FileExists} "$INSTDIR\Resources\app\bin\omega-notes-backend.exe"
+    Goto rollback_install
+  ${EndIf}
+  ${IfNot} ${FileExists} "$INSTDIR\Resources\app\bin\VCRUNTIME140.dll"
     Goto rollback_install
   ${EndIf}
 

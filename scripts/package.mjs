@@ -129,15 +129,27 @@ try {
         }
     }
     if (!launcherRelative) throw new Error('Launcher Electrobun Windows ausente no bundle.');
-    const backend = join(stageRoot, 'Resources/app/bin/omega-notes-backend.exe');
+    const bundleBin = join(stageRoot, 'Resources/app/bin');
+    const backend = join(bundleBin, 'omega-notes-backend.exe');
     if (!existsSync(backend)) {
         const fallback = join(app, '.electrobun-assets/bin/omega-notes-backend.exe');
         if (existsSync(fallback)) {
-            await mkdir(join(stageRoot, 'Resources/app/bin'), { recursive: true });
+            await mkdir(bundleBin, { recursive: true });
             await copyFile(fallback, backend);
         }
     }
     if (!existsSync(backend)) throw new Error('Backend Blood Windows ausente no bundle.');
+    for (const name of ['VCRUNTIME140.dll']) {
+        const target = join(bundleBin, name);
+        if (!existsSync(target)) {
+            const fallback = join(app, '.electrobun-assets/bin', name);
+            if (existsSync(fallback)) {
+                await mkdir(bundleBin, { recursive: true });
+                await copyFile(fallback, target);
+            }
+        }
+        if (!existsSync(target)) throw new Error(`Runtime Windows ausente no bundle: ${name}`);
+    }
     await mkdir(release, { recursive: true });
     const output = join(release, `Omega.Notes_${version}_x64-setup.exe`);
     const makensis = process.env.MAKENSIS || 'makensis';

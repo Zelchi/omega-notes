@@ -35,7 +35,7 @@ Equivalem aos scripts `bun scripts/desktop.mjs [electron|electrobun] dev|build` 
 ## Empacotamento e compatibilidade de upgrade
 
 - Linux: `electron-builder` mantém `packageName: omega-notes`, `executableName: omega-notes` e `com.omegastudy.app.desktop`, preservando upgrade nativo direto a partir das versões `≤ v0.8.15`.
-- Windows: o NSIS instala em `%LOCALAPPDATA%\Ômega Notes`, reutiliza a chave `Uninstall\Ômega Notes`, aguarda até 10 s pelos processos antigos, remove binários Tauri órfãos sem tocar em `Documentos`, verifica WebView2 e relança o novo launcher em `/P`/`/R`.
+- Windows: o NSIS instala em `%LOCALAPPDATA%\Ômega Notes`, reutiliza a chave `Uninstall\Ômega Notes`, aguarda até 10 s pelos processos antigos, remove binários Tauri órfãos sem tocar em `Documentos`, verifica WebView2 e relança o novo launcher em `/P`/`/R`. O build embute `VCRUNTIME140.dll` ao lado do backend Blood, necessário em instalações limpas do Windows sem o runtime Visual C++.
 - Updater: `updates.blood` aceita `platforms["windows-x86_64"]` (`.exe` Minisign + NSIS `/P /R`); no Windows o backend recebe `OMEGA_WINDOWS_UPDATER=1`, e `installed_format()` retorna `exe`. No Linux continua `deb`/`rpm` via `pkexec apt-get|dnf`.
 - `scripts/release.mjs`: `prepare` sincroniza versão/chave em Electrobun, `package.blood` e `updater_config.blood`; `sign` assina `.deb`, `.rpm` e `.exe` com `minisign` (a partir de `UPDATER_PRIVATE_KEY`/`UPDATER_PRIVATE_PASSWORD`), verifica com o binário Blood (`omega-notes-backend --verify-update`) e gera `native-latest.json`.
 
