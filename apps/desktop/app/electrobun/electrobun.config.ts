@@ -25,6 +25,12 @@ export default {
 			bundleCEF: true,
 			defaultRenderer: "cef",
 			icon: ".electrobun-assets/icons/icon.png",
+			chromiumFlags: {
+				"disable-gpu": false,
+				"ignore-gpu-blocklist": true,
+				"enable-gpu-rasterization": true,
+				"enable-zero-copy": true,
+			},
 		},
 		win: {
 			bundleCEF: false,
