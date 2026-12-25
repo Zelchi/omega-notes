@@ -256,9 +256,13 @@ Function OmegaIsValidInstallDir
       Goto omega_valid_done
     ${EndIf}
 
-    ; Rejeita segmentos de travessia "\..\" , "\.." final, "\.\" e "\." final.
+    ; Rejeita barras duplas ("\\") e segmentos de travessia ("\..\", "\..", "\.\", "\.").
     ${If} $R4 == "\"
       IntOp $R5 $R2 + 1
+      StrCpy $R4 $R0 1 $R5
+      ${If} $R4 == "\"
+        Goto omega_valid_done
+      ${EndIf}
       StrCpy $R4 $R0 2 $R5
       ${If} $R4 == ".."
         IntOp $R5 $R2 + 3
@@ -286,7 +290,7 @@ Function OmegaIsValidInstallDir
     IntOp $R2 $R2 + 1
   ${Loop}
 
-  ; Rejeita também "\..\" começando logo em índice 2 ("C:\..").
+  ; Rejeita também "C:\..", "C:\..\...", "C:\." e "C:\.\..." começando no índice 3.
   StrCpy $R4 $R0 2 3
   ${If} $R4 == ".."
     ${If} $R1 == 5
@@ -297,14 +301,18 @@ Function OmegaIsValidInstallDir
       Goto omega_valid_done
     ${EndIf}
   ${EndIf}
-
-  ; Canonicaliza com GetFullPathName antes de comparar com pastas protegidas.
-  System::Call 'kernel32::GetFullPathName(t R0, i ${NSIS_MAX_STRLEN}, t .R4, p 0) i .R5'
-  ${If} $R5 == 0
-  ${OrIf} $R5 >= ${NSIS_MAX_STRLEN}
-    Goto omega_valid_done
+  StrCpy $R4 $R0 1 3
+  ${If} $R4 == "."
+    ${If} $R1 == 4
+      Goto omega_valid_done
+    ${EndIf}
+    StrCpy $R4 $R0 1 4
+    ${If} $R4 == "\"
+      Goto omega_valid_done
+    ${EndIf}
   ${EndIf}
-  Push $R4
+
+  Push $R0
   Call OmegaNormalizePath
   Pop $R4
 

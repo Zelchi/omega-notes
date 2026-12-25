@@ -1,5 +1,19 @@
 # Histórico de atualizações
 
+## v0.9.1
+
+### Segurança e Estabilidade
+
+- Backend Blood endurecido contra travessia de caminho e symlinks nas ferramentas de IA e contextos de estudo, janela TOCTOU na verificação Minisign, injeção de shell na inicialização do updater no Windows e Slowloris/header injection no servidor local de mídia e rádio lo-fi.
+- Camada Electron endurecida com validação rigorosa de origem/frame no IPC, bloqueio de redirecionamentos não confiáveis, leitura de imagens com `O_NOFOLLOW`, validação reforçada no parser de migração LevelDB/Snappy e encerramento seguro do backend.
+- Instalador NSIS do Windows endurecido na validação de diretórios de instalação e na detecção de upgrades de versões anteriores, evitando limpeza legada em instalações limpas.
+- Correções de confiabilidade em sessões de IA (CLI, Codex e OpenCode com suporte a `Transfer-Encoding: chunked` e isolamento de threads de estudo), Pomodoro, Kanban, troca de cofres, área de transferência e leitor de PDF.
+
+### Desempenho e Organização
+
+- Otimizações algorítmicas no backend Blood (Kanban, grafo de notas, cache de sumários e proteção de menções) e na interface (fundo ASCII com inicialização preguiçosa e `ResizeObserver`, carregamento em lote de estudos e cooldown nas verificações de atualização ao alternar janelas).
+- Remoção de ícones legados não utilizados do pacote desktop e endurecimento dos workflows de build e release com verificação por SHA-256.
+
 ## v0.9.0
 
 ### Arquitetura e Desempenho

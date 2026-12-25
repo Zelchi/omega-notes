@@ -2,4 +2,4 @@ namespace omega_notes.updater_config
 
 pub const ENDPOINT: str = "https://github.com/Zelchi/omega-notes/releases/latest/download/native-latest.json"
 pub const PUBKEY: str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDBCOTM5RTMzM0M4RjI1M0IKUldRN0pZODhNNTZUQzhjU0liVGxJQnMzeE85VGFmMzRkK0Rqd0FCSVJhRVFWa0hnd2M1UHYzcXIK"
-pub const CURRENT_VERSION: str = "0.9.0"
+pub const CURRENT_VERSION: str = "0.9.1"
