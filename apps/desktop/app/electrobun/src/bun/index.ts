@@ -304,7 +304,7 @@ const main = async (): Promise<void> => {
 		rpc,
 		frame: { width: 1000, height: 700 },
 		titleBarStyle: "hidden",
-		transparent: true,
+		transparent: process.platform !== "linux",
 		hidden: true,
 		spellCheck: false,
 		navigationRules,
