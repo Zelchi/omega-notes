@@ -23,6 +23,18 @@ class Server:
         self.proc.stdin.flush()
         return i
 
+    def send_batch(self, commands):
+        ids = []
+        lines = []
+        for command, args in commands:
+            i = self.next_id
+            self.next_id += 1
+            ids.append(i)
+            lines.append(json.dumps({"id": i, "command": command, "args": args or {}}))
+        self.proc.stdin.write("\n".join(lines) + "\n")
+        self.proc.stdin.flush()
+        return ids
+
     def read_until(self, ids, stop_event=None):
         responses = {}
         events = []
@@ -42,24 +54,40 @@ class Server:
 
 def main():
     assert BIN.exists(), f"missing binary: {BIN}"
+    note_count = 200
     with tempfile.TemporaryDirectory(prefix="omega-async-smoke-") as tmp:
-        server = Server(Path(tmp))
+        base = Path(tmp)
+        server = Server(base)
         try:
             vault_id = server.read_until([server.send("create_vault", {"name": "Async"})])[0][1]["result"]["vaults"][0]["id"]
             server.read_until([server.send("switch_vault", {"vaultId": vault_id})])
-            for i in range(60):
-                server.read_until([server.send("create_note", {"noteTitle": f"Nota {i}"})])
+            seed_id = server.send("create_note", {"noteTitle": "Nota 0"})
+            seed_note = server.read_until([seed_id])[0][seed_id]["result"]
+            notes_dir = base / "docs" / "Ômega Notes" / "vaults" / vault_id / "notes"
+            template = json.loads((notes_dir / f"{seed_note['id']}.omega").read_text(encoding="utf-8"))
+            filler = "Texto de carga para garantir leitura assíncrona real do stream. " * 256
+            template["document"]["elements"][0]["text"] = filler
+            (notes_dir / f"{seed_note['id']}.omega").write_text(json.dumps(template), encoding="utf-8")
+            for i in range(1, note_count):
+                note_id = str(uuid.uuid4())
+                note = dict(template, id=note_id, title=f"Nota {i}")
+                (notes_dir / f"{note_id}.omega").write_text(json.dumps(note), encoding="utf-8")
+            cache_path = notes_dir / ".note-summaries.json"
+            if cache_path.exists():
+                cache_path.unlink()
 
             channel = str(uuid.uuid4())
-            stream_id = server.send("stream_note_summaries", {
-                "vaultId": vault_id,
-                "observerId": str(uuid.uuid4()),
-                "resetObserverSnapshot": True,
-                "external": False,
-                "operationId": str(uuid.uuid4()),
-                "onItem": {"__omegaChannel": channel},
-            })
-            list_id = server.send("list_vaults", {})
+            stream_id, list_id = server.send_batch([
+                ("stream_note_summaries", {
+                    "vaultId": vault_id,
+                    "observerId": str(uuid.uuid4()),
+                    "resetObserverSnapshot": True,
+                    "external": False,
+                    "operationId": str(uuid.uuid4()),
+                    "onItem": {"__omegaChannel": channel},
+                }),
+                ("list_vaults", {}),
+            ])
             order = []
             responses = {}
             events = []
@@ -81,7 +109,7 @@ def main():
             stream_events = [e["payload"] for e in events if e.get("channel") == channel]
             assert stream_events[0]["event"] == "item"
             assert stream_events[-1]["event"] == "complete"
-            assert len(stream_events) == 61, len(stream_events)  # 60 notes + complete
+            assert len(stream_events) == note_count + 1, len(stream_events)
         finally:
             server.close()
     print("async smoke ok: long stream command does not block protocol dispatch")
