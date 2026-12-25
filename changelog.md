@@ -1,12 +1,13 @@
 # Histórico de atualizações
 
-## v0.9.2
+## v0.9.0
 
-### Publicação e atualizações
+### Arquitetura e Desempenho
 
-- A assinatura Minisign das releases passou a usar o `minisign` 0.12 diretamente no pipeline, substituindo o `cargo-packager` e removendo a toolchain Rust da publicação, mantendo a mesma chave pública, o mesmo formato de assinatura e a compatibilidade com atualizações já instaladas.
-
-## v0.9.1
+- Backend desktop reescrito 100% em Blood puro, mantendo total compatibilidade com os vaults, notas `.omega`, anexos, PDFs, Kanban, Pomodoro, Rádio lo-fi, IA e estudos existentes.
+- No Windows, o aplicativo passa a usar Electrobun com Microsoft Edge WebView2 nativo e instalador NSIS próprio, mantendo atualização direta sobre instalações anteriores (`≤ v0.8.15`) e migração automática das preferências salvas; o instalador embute `VCRUNTIME140.dll` junto ao backend Blood para funcionar em instalações limpas sem o runtime Visual C++.
+- No Linux, o aplicativo continua em Electron (`.deb` e `.rpm`) com camada nativa migrada para TypeScript e integrada ao mesmo backend Blood.
+- Atualizador unificado com verificação criptográfica Minisign (BLAKE2b + Ed25519) em streaming no próprio backend; as releases são assinadas no pipeline com `minisign` 0.12, sem compilar `cargo-packager` nem depender da toolchain Rust.
 
 ### IA e OpenCode
 
@@ -14,14 +15,9 @@
 - O streaming voltou a funcionar com os eventos SSE v2 (`session.text.delta`, `session.execution.succeeded`/`failed`), o modelo selecionado é aplicado na sessão e os erros do OpenCode são classificados para o Chat.
 - A lista de modelos agora respeita o que está habilitado no Console/workspace do OpenCode: aparecem apenas modelos ativos de provedores ativos, como os modelos habilitados do OpenCode Go, em vez do catálogo estático completo.
 
-## v0.9.0
+### Windows
 
-### Arquitetura e Desempenho
-
-- Backend desktop reescrito 100% em Blood puro, mantendo total compatibilidade com os vaults, notas `.omega`, anexos, PDFs, Kanban, Pomodoro, Rádio lo-fi, IA e estudos existentes.
-- No Windows, o aplicativo passa a usar Electrobun com Microsoft Edge WebView2 nativo e instalador NSIS próprio, mantendo atualização direta sobre instalações anteriores (`≤ v0.8.15`) e migração automática das preferências salvas.
-- No Linux, o aplicativo continua em Electron (`.deb` e `.rpm`) com camada nativa migrada para TypeScript e integrada ao mesmo backend Blood.
-- Atualizador unificado com verificação criptográfica Minisign (BLAKE2b + Ed25519) em streaming no próprio backend.
+- O erro de backend no Electrobun agora informa o código de saída e o `stderr` do processo, facilitando o diagnóstico de falhas de inicialização.
 
 ## v0.8.15
 
