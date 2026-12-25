@@ -56,16 +56,24 @@ jobs:
           Expand-Archive -Path (Join-Path $tmp $archive) -DestinationPath $dest -Force
           $binDir = if (Test-Path (Join-Path $dest "bin\blood.exe")) { Join-Path $dest "bin" } else { $dest }
           Add-Content -Path $env:GITHUB_PATH -Value $binDir
+      - name: Install Clang 18 for Blood
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm.sh -o llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 18
+          sudo apt-get install -y lld-18
+          echo "BLOOD_CC=/usr/bin/clang-18" >> "$GITHUB_ENV"
       - name: Install packaging tools (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y rpm
-      - name: Install NSIS and zstd (Windows)
+      - name: Install NSIS (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install zstd nsis -y --no-progress
+          choco install nsis -y --no-progress
           $nsis = "${env:ProgramFiles(x86)}\NSIS"
           if (Test-Path $nsis) { Add-Content -Path $env:GITHUB_PATH -Value $nsis }
       - name: Install desktop dependencies

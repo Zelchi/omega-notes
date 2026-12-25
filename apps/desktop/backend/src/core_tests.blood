@@ -483,7 +483,28 @@ test "media stream serves authorized PDF ranges with CORS and rejects bad routes
     }
 }
 
-test "media stream listener binds loopback and serves a real socketpair exchange" {
+fn loopback_pair(move listener: std.os.Fd, port: u16) -> Option<(std.os.Fd, std.os.Fd)> needs { std.sys.Net } {
+    let client_opt: Option<std.os.Fd> = try { .Some(std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?) } catch { std.sys.IoError { .. } => .None }
+    match client_opt {
+        .None => {
+            std.sys.Net.close_quiet(move listener)
+            .None
+        },
+        .Some(client_fd) => {
+            let server_opt: Option<std.os.Fd> = try { .Some(std.sys.Net.accept(listener)?) } catch { std.sys.IoError { .. } => .None }
+            std.sys.Net.close_quiet(move listener)
+            match server_opt {
+                .None => {
+                    std.sys.Net.close_quiet(move client_fd)
+                    .None
+                },
+                .Some(server_fd) => .Some((server_fd, client_fd)),
+            }
+        },
+    }
+}
+
+test "media stream listener binds loopback and serves a real loopback exchange" {
     provide { std.sys.Host, http.ClientFetch(http.ClientFetchConfig.default().with_allow_http(true)), http.DnsLookup } {
         let tmp = std.test.TempDir.with_prefix("omega-stream-live")?
         defer std.test.TempDir.close_quiet(move tmp)
@@ -493,8 +514,8 @@ test "media stream listener binds loopback and serves a real socketpair exchange
         let listener_pair = omega_notes.media.stream.bind_loopback_listener() catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("bind") }
         let (listener, port) = listener_pair
         assert port > 0
-        std.sys.Net.close_quiet(move listener)
-        let pair = std.sys.Unix.pair() catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("pair") }
+        let pair_opt: Option<(std.os.Fd, std.os.Fd)> = loopback_pair(move listener, port)
+        let pair = pair_opt.get()?
         let (server_fd, client_fd) = pair
         let token: str = "stream-token"
         let media_id: str = "018f4f1a-7b2c-7abc-8def-0123456789ab"

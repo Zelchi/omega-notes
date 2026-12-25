@@ -98,6 +98,13 @@ jobs:
           curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
           sh install.sh --version 0.0.22
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Install Clang 18 for Blood
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm.sh -o llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 18
+          sudo apt-get install -y lld-18
+          echo "BLOOD_CC=/usr/bin/clang-18" >> "$GITHUB_ENV"
       - name: Install runtime and packaging libraries
         run: |
           sudo apt-get update
@@ -151,10 +158,10 @@ jobs:
           Expand-Archive -Path (Join-Path $tmp $archive) -DestinationPath $dest -Force
           $binDir = if (Test-Path (Join-Path $dest "bin\blood.exe")) { Join-Path $dest "bin" } else { $dest }
           Add-Content -Path $env:GITHUB_PATH -Value $binDir
-      - name: Install NSIS and zstd
+      - name: Install NSIS
         shell: pwsh
         run: |
-          choco install zstd nsis -y --no-progress
+          choco install nsis -y --no-progress
           $nsis = "${env:ProgramFiles(x86)}\NSIS"
           if (Test-Path $nsis) { Add-Content -Path $env:GITHUB_PATH -Value $nsis }
       - name: Install desktop dependencies
