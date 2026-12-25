@@ -77,3 +77,16 @@ test "minisign file verification streams prehashed packages in chunks" {
         assert !omega_notes.updates.verify_minisign_file(package_path, sig_b64, key_b64)
     }
 }
+
+test "update manifest decodes GitHub release JSON including pub_date and selects newer versions only" {
+    let raw: str = "{\"version\":\"9.9.9\",\"notes\":\"Notas\",\"pub_date\":\"2026-12-25T04:48:59.396Z\",\"packages\":{\"linux-x86_64\":{\"deb\":{\"url\":\"https://github.com/Zelchi/omega-notes/releases/download/v9.9.9/omega-notes-9.9.9-amd64.deb\",\"signature\":\"sig-deb\"},\"rpm\":{\"url\":\"https://github.com/Zelchi/omega-notes/releases/download/v9.9.9/omega-notes-9.9.9-x86_64.rpm\",\"signature\":\"sig-rpm\"}}},\"platforms\":{\"linux-x86_64\":{\"url\":\"https://github.com/Zelchi/omega-notes/releases/download/v9.9.9/omega-notes-9.9.9-amd64.deb\",\"signature\":\"sig-deb\"},\"windows-x86_64\":{\"url\":\"https://github.com/Zelchi/omega-notes/releases/download/v9.9.9/Omega.Notes_9.9.9_x64-setup.exe\",\"signature\":\"sig-exe\"}}}"
+    let manifest: omega_notes.updates.Manifest = std.json.decode<omega_notes.updates.Manifest>(raw)?
+    assert manifest.version == "9.9.9" && manifest.notes == "Notas"
+    let deb = omega_notes.updates.select_package_for(manifest.clone(), "linux-x86_64", "deb")
+    assert deb is .Some(found) && found.format == "deb" && found.version == "9.9.9"
+    let rpm = omega_notes.updates.select_package_for(manifest.clone(), "linux-x86_64", "rpm")
+    assert rpm is .Some(found) && found.format == "rpm"
+    let current_raw: str = "{\"version\":\"${omega_notes.updater_config.CURRENT_VERSION}\",\"notes\":\"\",\"pub_date\":\"2026-12-25T04:48:59.396Z\",\"packages\":{},\"platforms\":{}}"
+    let current_manifest: omega_notes.updates.Manifest = std.json.decode<omega_notes.updates.Manifest>(current_raw)?
+    assert omega_notes.updates.select_package_for(current_manifest, "linux-x86_64", "deb") is .None
+}

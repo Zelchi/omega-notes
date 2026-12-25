@@ -371,6 +371,50 @@ priv fn send_all_fd(fd: std.os.Fd, data: [u8]) -> bool needs { std.sys.Net } {
     try { std.sys.Net.send(fd, data)?; true } catch { std.sys.IoError { .. } => false }
 }
 
+priv fn open_audio_with_redirects(
+    initial_url: str,
+) -> (u16, http.ClientHeaders, http.BodyHandle)
+    needs { http.Client }
+    fails { omega_notes.app.runtime.RuntimeError }
+{
+    let current_url: str = initial_url.clone()
+    let hops: u64 = 0u64
+    while true {
+        if !is_safe_target_url(current_url.clone(), true) {
+            fail werr("URL_INVALID")
+        }
+        let base: http.ClientRequest = http.ClientRequest.get(current_url.clone())
+        let with_accept: http.ClientRequest = base.with_header("Accept", "audio/mpeg") catch { _ => fail werr("URL_FETCH_FAILED") }
+        let request: http.ClientRequest = with_accept
+            .with_timeout(http.ClientTimeout { connect_ms: 4_000, headers_ms: 15_000, idle_ms: 15_000, total_ms: 0 })
+            .with_max_response_bytes(std.u64.MAX)
+        let opened: http.OpenedResponse = http.Client.open(request) catch { _ => fail werr("URL_FETCH_FAILED") }
+        let (st, hdrs, bdy) = http.OpenedResponse.into_parts(move opened)
+        if st == 301u16 || st == 302u16 || st == 303u16 || st == 307u16 || st == 308u16 {
+            http.Client.close_body_quiet(move bdy)
+            if hops >= 5u64 {
+                fail werr("URL_FETCH_FAILED")
+            }
+            let location: str = match http.ClientHeaders.get(hdrs, "location") {
+                .Some(value) => value,
+                .None => fail werr("URL_FETCH_FAILED"),
+            }
+            match safe_redirect_target(current_url.clone(), location) {
+                .Some(next) => if is_safe_target_url(next.clone(), true) {
+                    current_url = next
+                } else {
+                    fail werr("URL_INVALID")
+                },
+                .None => fail werr("URL_INVALID"),
+            }
+            hops += 1u64
+            continue
+        }
+        return (st, hdrs, bdy)
+    }
+    fail werr("URL_FETCH_FAILED")
+}
+
 pub fn stream_audio_to_fd(
     url: str,
     fd: std.os.Fd,
@@ -378,14 +422,9 @@ pub fn stream_audio_to_fd(
 ) -> bool
     needs { std.sys.Net, http.Client }
 {
-    if !is_safe_target_url(url.clone(), true) {
-        return false
+    let (status, headers, body) = open_audio_with_redirects(url) catch {
+        omega_notes.app.runtime.RuntimeError { .. } => return false,
     }
-    let base: http.ClientRequest = http.ClientRequest.get(url)
-    let with_accept: http.ClientRequest = base.with_header("Accept", "audio/mpeg") catch { _ => return false }
-    let request: http.ClientRequest = with_accept.with_timeout(http.ClientTimeout { connect_ms: 4_000, headers_ms: 15_000, idle_ms: 15_000, total_ms: 0 })
-    let opened: http.OpenedResponse = http.Client.open(request) catch { _ => return false }
-    let (status, headers, body) = http.OpenedResponse.into_parts(move opened)
     if status < 200u16 || status >= 300u16 {
         http.Client.close_body_quiet(move body)
         return false
