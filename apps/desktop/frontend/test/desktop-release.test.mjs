@@ -117,10 +117,12 @@ test('packaging preserves upgrade compatibility for Electron Linux and Electrobu
 	assert.match(packageScript, /mkdir\(release, \{ recursive: true \}\)/);
 	assert.match(packageScript, /zstdDecompressSync/);
 	assert.match(packageScript, /\.electrobun-package-windows/);
+	assert.match(packageScript, /\.electrobun-extract-windows/);
 	assert.match(packageScript, /LAUNCHER_REL/);
-	for (const flag of ['/P', '/R', '/UPDATE', '/D=', 'InstallDirRegKey', 'Uninstall\\Ômega Notes', 'WebView2', 'taskkill', 'ExecShell']) {
+	for (const flag of ['/P', '/R', '/UPDATE', '/D=', 'InstallDirRegKey', 'Uninstall\\Ômega Notes', 'WebView2', 'taskkill', 'ExecShell', 'NormalizePath', 'ExtractDirFromRegValue', 'IsValidInstallDir', '.staging-new', '.backup-old', 'RestoreBackup']) {
 		assert.ok(nsis.includes(flag), `NSIS missing ${flag}`);
 	}
+	assert.doesNotMatch(nsis, /SetSilent\s+silent/, 'NSIS passive mode must not force SetSilent silent');
 });
 
 test('release CI publishes installers and native-latest.json using Electron (Linux), Electrobun (Windows) and Blood backend', async () => {

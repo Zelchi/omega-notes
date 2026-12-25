@@ -175,20 +175,109 @@ jobs:
       - name: Run Electrobun bridge tests
         working-directory: apps/desktop/app/electrobun
         run: bun test test/
-      - name: Package Windows NSIS and test silent install/uninstall
+      - name: Package Windows NSIS and test clean install + Tauri upgrade
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           bun scripts/package.mjs windows
           $installer = Get-ChildItem apps/desktop/release/Omega.Notes_*_x64-setup.exe | Select-Object -First 1
           if (-not $installer) { throw 'Windows installer not produced' }
+
+          # 1. Instalação limpa silenciosa (/S /D=...) e desinstalação
           $target = 'C:\omega-install-test'
           if (Test-Path $target) { Remove-Item -Recurse -Force $target }
           $process = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$target" -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "installer exited $($process.ExitCode)" }
           if (-not (Test-Path (Join-Path $target 'bin\omega-notes.exe')) -and -not (Test-Path (Join-Path $target 'omega-notes.exe'))) { throw 'omega-notes.exe missing after install' }
-          if (-not (Test-Path (Join-Path $target 'Resources/app/bin/omega-notes-backend.exe'))) { throw 'backend missing after install' }
+          if (-not (Test-Path (Join-Path $target 'Resources\app\bin\omega-notes-backend.exe'))) { throw 'backend missing after install' }
+          if (Test-Path (Join-Path $target 'extracted')) { throw 'temporary extracted directory leaked into installer' }
           $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Ômega Notes' -ErrorAction Stop
           if ($entry.DisplayName -ne 'Ômega Notes') { throw 'Uninstall entry missing or duplicated' }
+          if ($entry.InstallLocation -ne $target) { throw "Unexpected InstallLocation: $($entry.InstallLocation)" }
           Start-Process -FilePath (Join-Path $target 'uninstall.exe') -ArgumentList '/S' -Wait
           if (Test-Path (Join-Path $target 'bin\omega-notes.exe')) { throw 'omega-notes.exe not removed by uninstall' }
+
+          # 2. Simulação de upgrade in-place Tauri v0.8.15 -> Electrobun (/P /UPDATE /R com InstallLocation entre aspas)
+          $tauriDir = Join-Path $env:LOCALAPPDATA 'Ômega Notes-tauri-upgrade-test'
+          if (Test-Path $tauriDir) { Remove-Item -Recurse -Force $tauriDir }
+          New-Item -ItemType Directory -Force -Path (Join-Path $tauriDir 'Resources') | Out-Null
+          Set-Content -Path (Join-Path $tauriDir 'Ômega Notes.exe') -Value 'legacy-tauri-binary'
+          Set-Content -Path (Join-Path $tauriDir 'WebView2Loader.dll') -Value 'legacy-dll'
+          Set-Content -Path (Join-Path $tauriDir 'uninstall.exe') -Value 'legacy-uninstaller'
+          Set-Content -Path (Join-Path $tauriDir 'LICENSE') -Value 'legacy-license'
+          $legacyIcon = Join-Path $tauriDir 'Resources\app.ico'
+          Set-Content -Path $legacyIcon -Value 'legacy-readonly-icon'
+          (Get-Item $legacyIcon).Attributes = 'ReadOnly'
+
+          $docsDir = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Ômega Notes'
+          New-Item -ItemType Directory -Force -Path $docsDir | Out-Null
+          $docsSentinel = Join-Path $docsDir 'upgrade-preserve-sentinel.txt'
+          Set-Content -Path $docsSentinel -Value 'preserve-me'
+
+          Remove-Item -Path 'HKCU:\Software\Ômega Notes' -Recurse -Force -ErrorAction SilentlyContinue
+          $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Ômega Notes'
+          New-Item -Path $uninstallKey -Force | Out-Null
+          Set-ItemProperty -Path $uninstallKey -Name 'DisplayName' -Value 'Ômega Notes'
+          Set-ItemProperty -Path $uninstallKey -Name 'DisplayVersion' -Value '0.8.15'
+          Set-ItemProperty -Path $uninstallKey -Name 'InstallLocation' -Value "`"$tauriDir`""
+          Set-ItemProperty -Path $uninstallKey -Name 'UninstallString' -Value "`"$tauriDir\uninstall.exe`""
+          Set-ItemProperty -Path $uninstallKey -Name 'DisplayIcon' -Value "`"$tauriDir\Ômega Notes.exe`",0"
+          $tauriKey = 'HKCU:\Software\com.omegastudy.app\Ômega Notes'
+          New-Item -Path $tauriKey -Force | Out-Null
+          Set-ItemProperty -Path $tauriKey -Name '(Default)' -Value "`"$tauriDir`""
+
+          $upgrade = Start-Process -FilePath $installer.FullName -ArgumentList '/P', '/UPDATE', '/R' -PassThru
+          $relaunched = $false
+          $watchPrefix = $tauriDir.TrimEnd('\') + '\'
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not $upgrade.HasExited -and (Get-Date) -lt $deadline) {
+            $spawned = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+              $_.ExecutablePath -and $_.ExecutablePath.StartsWith($watchPrefix, [System.StringComparison]::OrdinalIgnoreCase)
+            }
+            if ($spawned) { $relaunched = $true }
+            Start-Sleep -Milliseconds 250
+          }
+          if (-not $upgrade.HasExited) {
+            Stop-Process -Id $upgrade.Id -Force -ErrorAction SilentlyContinue
+            throw 'Passive /P /UPDATE /R installer hung and timed out'
+          }
+          if ($upgrade.ExitCode -ne 0) { throw "Tauri upgrade installer exited $($upgrade.ExitCode)" }
+
+          $relaunchDeadline = (Get-Date).AddSeconds(10)
+          while (-not $relaunched -and (Get-Date) -lt $relaunchDeadline) {
+            $spawned = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+              $_.ExecutablePath -and $_.ExecutablePath.StartsWith($watchPrefix, [System.StringComparison]::OrdinalIgnoreCase)
+            }
+            if ($spawned) { $relaunched = $true; break }
+            Start-Sleep -Milliseconds 250
+          }
+          if (-not $relaunched) { throw 'Expected upgraded Electrobun app to relaunch after /P /UPDATE /R' }
+
+          # Encerra o app relançado antes de validar/limpar
+          Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+            $_.ExecutablePath -and $_.ExecutablePath.StartsWith($watchPrefix, [System.StringComparison]::OrdinalIgnoreCase)
+          } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          Start-Sleep -Milliseconds 500
+
+          if (Test-Path (Join-Path $tauriDir 'Ômega Notes.exe')) { throw 'Legacy Tauri executable not removed' }
+          if (Test-Path (Join-Path $tauriDir 'WebView2Loader.dll')) { throw 'Legacy WebView2Loader.dll not removed' }
+          if (Test-Path (Join-Path $tauriDir 'LICENSE')) { throw 'Legacy LICENSE not removed' }
+          if (Test-Path (Join-Path $tauriDir '.staging-new')) { throw '.staging-new leftover present' }
+          if (Test-Path (Join-Path $tauriDir '.backup-old')) { throw '.backup-old leftover present' }
+          if (Test-Path (Join-Path $tauriDir 'extracted')) { throw 'extracted leftover present' }
+          if (-not (Test-Path (Join-Path $tauriDir 'bin\omega-notes.exe'))) { throw 'Electrobun launcher missing after Tauri upgrade' }
+          if (-not (Test-Path (Join-Path $tauriDir 'Resources\app\bin\omega-notes-backend.exe'))) { throw 'Blood backend missing after Tauri upgrade' }
+          if (-not (Test-Path $docsSentinel)) { throw 'User documents sentinel was touched by upgrade' }
+
+          $uninstallMatches = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object {
+            (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DisplayName -eq 'Ômega Notes'
+          })
+          if ($uninstallMatches.Count -ne 1) { throw "Expected exactly 1 Uninstall entry, found $($uninstallMatches.Count)" }
+          $upgradedEntry = Get-ItemProperty $uninstallKey -ErrorAction Stop
+          if ($upgradedEntry.InstallLocation -ne $tauriDir) { throw "InstallLocation not normalized: $($upgradedEntry.InstallLocation)" }
+          $expectedVersion = (Get-Content apps/desktop/package.json | ConvertFrom-Json).version
+          if ($upgradedEntry.DisplayVersion -ne $expectedVersion) { throw "Expected DisplayVersion $expectedVersion, got $($upgradedEntry.DisplayVersion)" }
+
+          Start-Process -FilePath (Join-Path $tauriDir 'uninstall.exe') -ArgumentList '/S' -Wait
+          Remove-Item -Path $docsSentinel -Force -ErrorAction SilentlyContinue
+          if (Test-Path (Join-Path $tauriDir 'bin\omega-notes.exe')) { throw 'omega-notes.exe not removed by post-upgrade uninstall' }

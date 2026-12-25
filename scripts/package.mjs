@@ -96,13 +96,19 @@ const relativizeSymlinks = async (installRoot, sources) => {
 
 const version = JSON.parse(await readFile(join(desktop, 'package.json'), 'utf8')).version;
 const stageRoot = join(desktop, '.electrobun-package-windows');
+const extractRoot = join(desktop, '.electrobun-extract-windows');
 await rm(stageRoot, { recursive: true, force: true });
+await rm(extractRoot, { recursive: true, force: true });
 await mkdir(stageRoot, { recursive: true });
+await mkdir(extractRoot, { recursive: true });
 try {
     const appDir = await findBuildApp();
-    const bundle = await extractBundle(appDir, stageRoot);
+    const bundle = await extractBundle(appDir, extractRoot);
     await cp(bundle, stageRoot, { recursive: true });
-    await relativizeSymlinks(stageRoot, [bundle, appDir, dirname(appDir), stageRoot, join(stageRoot, 'extracted')]);
+    await relativizeSymlinks(stageRoot, [bundle, appDir, dirname(appDir), stageRoot, extractRoot, join(extractRoot, 'extracted')]);
+    if (existsSync(join(stageRoot, 'extracted'))) {
+        throw new Error('Diretório temporário extracted vazou para o stage do instalador Windows.');
+    }
     let launcherRelative = null;
     for (const candidate of ['bin/launcher.exe', 'bin/launcher']) {
         const file = join(stageRoot, candidate);
@@ -139,4 +145,5 @@ try {
     console.log(`Instalador Windows gerado: ${output}`);
 } finally {
     await rm(stageRoot, { recursive: true, force: true });
+    await rm(extractRoot, { recursive: true, force: true });
 }
