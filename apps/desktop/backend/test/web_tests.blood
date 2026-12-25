@@ -1,0 +1,48 @@
+namespace omega_notes.web_tests
+
+test "web validates public targets and extracts title text" {
+    assert omega_notes.web.is_safe_target_url("https://example.com/a", true)
+    assert !omega_notes.web.is_safe_target_url("http://example.com/a", true)
+    assert !omega_notes.web.is_safe_target_url("http://127.0.0.1", false)
+    assert !omega_notes.web.is_safe_target_url("http://10.0.0.1", false)
+    assert !omega_notes.web.is_safe_target_url("http://169.254.169.254", false)
+    assert !omega_notes.web.is_safe_target_url("https://user:pass@example.com", false)
+    let title: Option<str> = omega_notes.web.extract_title("<html><head><title>  Olá \n mundo  </title></head></html>")
+    assert title == .Some("Olá mundo")
+    assert omega_notes.web.extract_title("<html><body>sem titulo</body></html>") == .None
+}
+
+test "web title extraction skips raw elements/comments and decodes entities" {
+    let html: str = "<html><head><!-- <title>errado</title> --><script>var x = \"<title>nao</title>\";</script><style>.x{}</style><title>  Ol\u{e1} &amp; `mundo` &#39;ok&#39; &#x1F600;  </title></head></html>"
+    let title: Option<str> = omega_notes.web.extract_title(html)
+    assert title is .Some(_)
+    assert (title ?? "") == "Ol\u{e1} & `mundo` 'ok' \u{1F600}"
+    assert omega_notes.web.extract_title("<svg><title>nao</title></svg><title>sim</title>") == .Some("sim")
+    assert omega_notes.web.extract_title("<html><title></title></html>") == .None
+    assert omega_notes.web.extract_title("<html><title>sem fechamento") == .None
+    assert !omega_notes.web.is_safe_target_url("http://localhost/", false)
+    assert !omega_notes.web.is_safe_target_url("http://sub.localhost/", false)
+    assert !omega_notes.web.is_safe_target_url("http://127.0.0.1/", false)
+    assert omega_notes.web.is_safe_target_url("https://example.com/", true)
+}
+
+test "ssrf and redirect targets reject localhost, private literals and unsafe schemes" {
+    let base: str = "https://example.com/article"
+    assert omega_notes.web.safe_redirect_target(base.clone(), "/next") == .Some("https://example.com/next")
+    assert omega_notes.web.safe_redirect_target(base.clone(), "https://docs.example.com/a") == .Some("https://docs.example.com/a")
+    assert omega_notes.web.safe_redirect_target(base.clone(), "http://localhost/admin") is .None
+    assert omega_notes.web.safe_redirect_target(base.clone(), "http://foo.localhost/admin") is .None
+    assert omega_notes.web.safe_redirect_target(base.clone(), "http://127.0.0.1/admin") is .None
+    assert omega_notes.web.safe_redirect_target(base.clone(), "http://10.0.0.1/admin") is .None
+    assert omega_notes.web.safe_redirect_target(base.clone(), "http://169.254.169.254/latest") is .None
+    assert omega_notes.web.safe_redirect_target(base.clone(), "http://192.168.1.1/") is .None
+    assert omega_notes.web.safe_redirect_target(base.clone(), "http://100.64.0.1/") is .None
+    assert omega_notes.web.safe_redirect_target(base.clone(), "http://[::1]/") is .None
+    assert omega_notes.web.safe_redirect_target(base.clone(), "file:///etc/passwd") is .None
+    assert omega_notes.web.safe_redirect_target(base, "http://user:pass@example.com/") is .None
+    assert !omega_notes.web.is_safe_target_url("http://172.16.0.1/", false)
+    assert !omega_notes.web.is_safe_target_url("http://198.18.0.1/", false)
+    assert !omega_notes.web.is_safe_target_url("http://203.0.113.1/", false)
+    assert !omega_notes.web.is_safe_target_url("http://[::1]/", false)
+    assert omega_notes.web.is_safe_target_url("http://8.8.8.8/", false)
+}

@@ -13,7 +13,7 @@ const run = (command, args, options = {}) => {
 };
 
 const runSmoke = script => new Promise((resolvePromise, reject) => {
-    const child = spawn('python3', [join('scripts', script)], { cwd: backend, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('python3', [join('test', 'smoke', script)], { cwd: backend, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', chunk => { stdout += chunk; });

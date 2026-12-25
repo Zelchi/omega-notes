@@ -1,0 +1,429 @@
+namespace omega_notes.ai
+
+priv fn tool_list_or_search_notes(directory: str, tool: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+    let query: str = if tool == "search_notes" { std.text.lower(field_str(args.clone(), "query").trim()) } else { "" }
+    if tool == "search_notes" && query.is_empty() { return .Err("AI_INVALID_QUERY") }
+    let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
+    let limit: u64 = if tool == "search_notes" { 20 } else { 100 }
+    let (paths, _) = try { omega_notes.notes.note_paths(directory.clone())? } catch {
+        omega_notes.notes.NoteError { .. } => return .Err("AI_INVALID_VAULT"),
+    }
+    let items: Vec<str> = Vec.new()
+    let total: u64 = 0
+    let emitted: u64 = 0
+    for path in paths {
+        if omega_notes.notes.note_file_extension(path) != .Some("omega") { continue }
+        let note_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(path)?) } catch { omega_notes.notes.NoteError { .. } => .None }
+        if note_opt is .None { continue }
+        let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
+        let content: str = omega_notes.notes.document_text(note.document.clone())
+        let title_lower: str = std.text.lower(note.title.clone())
+        let text_lower: str = std.text.lower(content.clone())
+        let title_match: bool = tool == "list_notes" || title_lower.contains(query.clone())
+        let text_match: bool = tool == "search_notes" && text_lower.contains(query.clone())
+        if tool == "search_notes" && !title_match && !text_match { continue }
+        if total >= offset && emitted < limit {
+            let ref_text: str = "[[${note.id}]]"
+            let matched_json: str = if tool == "search_notes" {
+                let matched_in: str = if title_match && text_match { "both" } else if title_match { "title" } else { "text" }
+                ",\"matchedIn\":${std.json.encode<str>(matched_in)}"
+            } else { "" }
+            items.push("{\"id\":${std.json.encode<str>(note.id)},\"title\":${std.json.encode<str>(note.title)},\"reference\":${std.json.encode<str>(ref_text)},\"contentAvailable\":${!content.trim().is_empty()}${matched_json}}")
+            emitted += 1
+        }
+        total += 1
+    }
+    let end: u64 = offset + items.len()
+    let next_json: str = if end < total { "${end}" } else { "null" }
+    let message: str = if total == 0 { if tool == "search_notes" { "No notes match this search." } else { "The vault contains no readable notes." } } else { "" }
+    let joined: str = std.text.join(items, ",")
+    let json_text: str = "{\"notes\":[${joined}],\"total\":${total},\"unreadableNotes\":0,\"nextOffset\":${next_json},\"message\":${if message.is_empty() { "null" } else { std.json.encode<str>(message) }}}"
+    try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR") }
+}
+
+priv fn tool_get_note_segments(directory: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+    let note_id: str = field_str(args.clone(), "noteId")
+    if note_id.is_empty() { return .Err("AI_NOTE_NOT_FOUND") }
+    let path: str = omega_notes.notes.note_path(directory.clone(), note_id.clone())
+    let note_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(path)?) } catch { omega_notes.notes.NoteError { .. } => .None }
+    if note_opt is .None { return .Err("AI_NOTE_NOT_FOUND") }
+    let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
+    let contents: str = omega_notes.notes.document_text(note.document.clone())
+    let segments: Vec<AiSegment> = ai_markdown_segments(contents.clone())
+    let total: u64 = segments.len()
+    let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
+    if offset > 0u64 && offset >= total { return .Err("AI_OFFSET_OUT_OF_RANGE") }
+    let entries: Vec<str> = Vec.new()
+    let idx: u64 = offset
+    while idx < total && entries.len() < 100u64 {
+        entries.push(ai_segment_descriptor_json(contents.clone(), segments[idx].clone()))
+        idx += 1u64
+    }
+    let end: u64 = offset + entries.len()
+    let next_json: str = if end < total { "${end}" } else { "null" }
+    let message_json: str = if total == 0u64 { std.json.encode<str>("This note has no readable text segments.") } else { "null" }
+    let joined: str = std.text.join(entries, ",")
+    let ref_text: str = "[[${note.id}]]"
+    let json_text: str = "{\"id\":${std.json.encode<str>(note.id)},\"title\":${std.json.encode<str>(note.title)},\"reference\":${std.json.encode<str>(ref_text)},\"updatedAt\":${note.updated_at},\"segments\":[${joined}],\"total\":${total},\"message\":${message_json},\"nextOffset\":${next_json}}"
+    try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR") }
+}
+
+priv fn tool_read_note_segment(directory: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+    let note_id: str = field_str(args.clone(), "noteId")
+    if note_id.is_empty() { return .Err("AI_NOTE_NOT_FOUND") }
+    let path: str = omega_notes.notes.note_path(directory.clone(), note_id.clone())
+    let note_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(path)?) } catch { omega_notes.notes.NoteError { .. } => .None }
+    if note_opt is .None { return .Err("AI_NOTE_NOT_FOUND") }
+    let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
+    let segment_opt: Option<u64> = field_value(args.clone(), "segmentId").as_u64()
+    if segment_opt is .None { return .Err("AI_INVALID_ARGUMENTS") }
+    let segment_id: u64 = segment_opt ?? 0u64
+    let contents: str = omega_notes.notes.document_text(note.document.clone())
+    let segments: Vec<AiSegment> = ai_markdown_segments(contents.clone())
+    let chosen_opt: Option<AiSegment> = .None
+    for segment in segments {
+        if segment.id == segment_id { chosen_opt = .Some(segment.clone()) }
+    }
+    if chosen_opt is .None { return .Err("AI_SEGMENT_NOT_FOUND") }
+    let seg: AiSegment = chosen_opt ?? AiSegment { id: 0u64, kind: "text", title: "", heading_path_json: "[]", start: 0u64, end: 0u64 }
+    let seg_text: str = contents[seg.start..seg.end].clone()
+    let total: u64 = ai_char_count(seg_text.clone())
+    if seg_text.trim().is_empty() { return .Err("AI_CONTENT_EMPTY") }
+    let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
+    let limit: u64 = match field_value(args.clone(), "limit").as_u64() { .Some(v) => v, .None => 16000 }
+    if offset >= total { return .Err("AI_OFFSET_OUT_OF_RANGE") }
+    let excerpt: str = ai_slice_chars(seg_text, offset, limit)
+    let end_pos: u64 = offset + ai_char_count(excerpt.clone())
+    let next_json: str = if end_pos < total { "${end_pos}" } else { "null" }
+    let descriptor: str = ai_segment_descriptor_json(contents.clone(), seg)
+    let ref_text: str = "[[${note.id}]]"
+    let json_text: str = "{\"text\":${std.json.encode<str>(excerpt)},\"totalCharacters\":${total},\"nextOffset\":${next_json},\"id\":${std.json.encode<str>(note.id)},\"title\":${std.json.encode<str>(note.title)},\"reference\":${std.json.encode<str>(ref_text)},\"updatedAt\":${note.updated_at},\"segment\":${descriptor}}"
+    try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR") }
+}
+
+priv fn tool_get_kanban_board(app: omega_notes.app.runtime.AppContext, vault_id: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+    let data_opt: Option<omega_notes.vaults.kanban.KanbanData> = try { .Some(omega_notes.vaults.kanban.read_kanban(app, vault_id.clone())?) } catch {
+        omega_notes.app.runtime.RuntimeError { .. } => .None,
+    }
+    if data_opt is .None { return .Err("KANBAN_STORAGE_FAILED") }
+    let data: omega_notes.vaults.kanban.KanbanData = data_opt ?? omega_notes.vaults.kanban.KanbanData { items: [], wip_limits: Map.new<str, u64>() }
+    let column_filter: str = field_str(args.clone(), "column")
+    let priority_filter: str = field_str(args.clone(), "priority")
+    let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
+    let limit: u64 = match field_value(args.clone(), "limit").as_u64() { .Some(v) => v, .None => 50 }
+    let count: u64 = data.items.len()
+    let positions: Vec<u64> = Vec.new()
+    let prior_cols: Vec<str> = Vec.new()
+    let prior_pos: Vec<u64> = Vec.new()
+    let i: u64 = 0
+    while i < count {
+        let col: str = ai_kanban_status_name(data.items[i].status)
+        let explicit: Option<u64> = data.items[i].position
+        let display: u64 = match explicit {
+            .Some(value) => value,
+            .None => {
+                let candidate: u64 = 0
+                let searching: bool = true
+                while searching {
+                    let conflict: bool = false
+                    let j: u64 = 0
+                    while j < count {
+                        if data.items[j].status == data.items[i].status {
+                            match data.items[j].position {
+                                .Some(pos) => if pos == candidate { conflict = true },
+                                .None => {},
+                            }
+                        }
+                        j += 1
+                    }
+                    let k: u64 = 0
+                    while k < prior_cols.len() {
+                        if prior_cols[k] == col && prior_pos[k] == candidate {
+                            conflict = true
+                        }
+                        k += 1
+                    }
+                    if conflict {
+                        candidate += 1
+                    } else {
+                        searching = false
+                    }
+                }
+                candidate
+            },
+        }
+        positions.push(display)
+        prior_cols.push(col)
+        prior_pos.push(display)
+        i += 1
+    }
+    let cards: Vec<AiKanbanCard> = Vec.new()
+    let idx: u64 = 0
+    while idx < count {
+        let col_name: str = ai_kanban_status_name(data.items[idx].status)
+        let pri_name: str = ai_kanban_priority_name(data.items[idx].priority)
+        let col_ok: bool = column_filter.is_empty() || column_filter == col_name
+        let pri_ok: bool = priority_filter.is_empty() || priority_filter == pri_name
+        if col_ok && pri_ok {
+            cards.push(AiKanbanCard {
+                col_index: ai_kanban_column_index(data.items[idx].status),
+                display_pos: positions[idx],
+                orig_index: idx,
+                id: data.items[idx].id.clone(),
+                title: data.items[idx].title.clone(),
+                column_name: col_name,
+                priority_name: pri_name,
+                labels_json: std.json.encode<Vec<str>>(data.items[idx].labels.clone()),
+                due_json: ai_optional_str_json(data.items[idx].due_date.clone()),
+                note_json: ai_optional_str_json(data.items[idx].note_id.clone()),
+            })
+        }
+        idx += 1
+    }
+    cards.sort_by { a, b => if a.col_index != b.col_index { a.col_index.cmp(b.col_index) } else if a.display_pos != b.display_pos { a.display_pos.cmp(b.display_pos) } else { a.orig_index.cmp(b.orig_index) } }
+    let total: u64 = cards.len()
+    if offset > 0 && offset >= total { return .Err("AI_OFFSET_OUT_OF_RANGE") }
+    let card_json: Vec<str> = Vec.new()
+    let ci: u64 = 0
+    while ci < total {
+        if ci >= offset && card_json.len() < limit {
+            let card: AiKanbanCard = cards[ci].clone()
+            card_json.push("{\"id\":${std.json.encode<str>(card.id)},\"title\":${std.json.encode<str>(card.title)},\"column\":${std.json.encode<str>(card.column_name)},\"priority\":${std.json.encode<str>(card.priority_name)},\"labels\":${card.labels_json},\"dueDate\":${card.due_json},\"noteId\":${card.note_json}}")
+        }
+        ci += 1
+    }
+    let end: u64 = offset + card_json.len()
+    let next_json: str = if end < total { "${end}" } else { "null" }
+    let columns_json: Vec<str> = Vec.new()
+    for status in [omega_notes.vaults.kanban.Status.Backlog, omega_notes.vaults.kanban.Status.ToDo, omega_notes.vaults.kanban.Status.InProgress, omega_notes.vaults.kanban.Status.Review, omega_notes.vaults.kanban.Status.Finish] {
+        let name: str = ai_kanban_status_name(status)
+        let card_count: u64 = 0
+        let j: u64 = 0
+        while j < count {
+            if data.items[j].status == status { card_count += 1 }
+            j += 1
+        }
+        let wip_json: str = match data.wip_limits.lookup(name.clone()) {
+            .Some(value) => "${value}",
+            .None => "null",
+        }
+        columns_json.push("{\"status\":${std.json.encode<str>(name)},\"wipLimit\":${wip_json},\"cardCount\":${card_count}}")
+    }
+    let cards_joined: str = std.text.join(card_json, ",")
+    let columns_joined: str = std.text.join(columns_json, ",")
+    let json_text: str = "{\"columns\":[${columns_joined}],\"cards\":[${cards_joined}],\"total\":${total},\"offset\":${offset},\"limit\":${limit},\"nextOffset\":${next_json}}"
+    try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR") }
+}
+
+priv fn tool_get_note_outline(directory: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+    let note_id: str = field_str(args.clone(), "noteId")
+    if note_id.is_empty() { return .Err("AI_NOTE_NOT_FOUND") }
+    let path: str = omega_notes.notes.note_path(directory.clone(), note_id.clone())
+    let note_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(path)?) } catch { omega_notes.notes.NoteError { .. } => .None }
+    if note_opt is .None { return .Err("AI_NOTE_NOT_FOUND") }
+    let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
+    let contents: str = omega_notes.notes.document_text(note.document.clone())
+    let headings: AiHeadings = ai_headings(contents.clone())
+    let total: u64 = headings.levels.len()
+    let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
+    let entries: Vec<str> = Vec.new()
+    let idx: u64 = offset
+    while idx < total && entries.len() < 100u64 {
+        let got_bounds = ai_section_bounds(contents.clone(), headings, idx + 1u64)
+        match got_bounds {
+            .Ok(bounds) => {
+                let start: u64 = bounds.0
+                let end: u64 = bounds.1
+                let start_line: u64 = bounds.2
+                let end_line: u64 = bounds.3
+                let section_text: str = contents[start..end].clone()
+                let level: u64 = headings.levels[idx]
+                let title_full: str = headings.titles[idx].clone()
+                let title_chars: u64 = ai_char_count(title_full.clone())
+                let title_text: str = ai_slice_chars(title_full, 0u64, 600u64)
+                let truncated: bool = title_chars > 600u64
+                let chars: u64 = ai_char_count(section_text)
+                entries.push("{\"sectionId\":${idx + 1u64},\"level\":${level},\"title\":${std.json.encode<str>(title_text)},\"titleTruncated\":${truncated},\"startLine\":${start_line},\"endLine\":${end_line},\"totalCharacters\":${chars}}")
+            },
+            .Err(code) => return .Err(code),
+        }
+        idx += 1u64
+    }
+    let intro = ai_section_bounds(contents.clone(), headings, 0u64)
+    let introduction_json: str = match intro {
+        .Ok(bounds) => {
+            let start: u64 = bounds.0
+            let end: u64 = bounds.1
+            let start_line: u64 = bounds.2
+            let end_line: u64 = bounds.3
+            let section_text: str = contents[start..end].clone()
+            let chars: u64 = ai_char_count(section_text)
+            "{\"sectionId\":0,\"startLine\":${start_line},\"endLine\":${end_line},\"totalCharacters\":${chars}}"
+        },
+        .Err(_) => "{\"sectionId\":0,\"startLine\":1,\"endLine\":1,\"totalCharacters\":0}",
+    }
+    let end_offset: u64 = offset + entries.len()
+    let next_json: str = if end_offset < total { "${end_offset}" } else { "null" }
+    let joined: str = std.text.join(entries, ",")
+    let ref_text: str = "[[${note.id}]]"
+    let json_text: str = "{\"id\":${std.json.encode<str>(note.id)},\"title\":${std.json.encode<str>(note.title)},\"reference\":${std.json.encode<str>(ref_text)},\"updatedAt\":${note.updated_at},\"headings\":[${joined}],\"total\":${total},\"introduction\":${introduction_json},\"nextOffset\":${next_json}}"
+    try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR") }
+}
+
+priv fn tool_read_note_section(directory: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+    let note_id: str = field_str(args.clone(), "noteId")
+    if note_id.is_empty() { return .Err("AI_NOTE_NOT_FOUND") }
+    let path: str = omega_notes.notes.note_path(directory.clone(), note_id.clone())
+    let note_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(path)?) } catch { omega_notes.notes.NoteError { .. } => .None }
+    if note_opt is .None { return .Err("AI_NOTE_NOT_FOUND") }
+    let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
+    let section_opt: Option<u64> = field_value(args.clone(), "sectionId").as_u64()
+    if section_opt is .None { return .Err("AI_INVALID_ARGUMENTS") }
+    let section: u64 = section_opt ?? 0u64
+    let contents: str = omega_notes.notes.document_text(note.document.clone())
+    let headings: AiHeadings = ai_headings(contents.clone())
+    let got_bounds = ai_section_bounds(contents.clone(), headings, section)
+    let bounds: (u64, u64, u64, u64) = match got_bounds {
+        .Ok(value) => value,
+        .Err(code) => return .Err(code),
+    }
+    let start: u64 = bounds.0
+    let end: u64 = bounds.1
+    let start_line: u64 = bounds.2
+    let end_line: u64 = bounds.3
+    let section_text: str = contents[start..end].clone()
+    let total: u64 = ai_char_count(section_text.clone())
+    if section_text.trim().is_empty() { return .Err("AI_CONTENT_EMPTY") }
+    let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
+    let limit: u64 = match field_value(args.clone(), "limit").as_u64() { .Some(v) => v, .None => 16000 }
+    if offset >= total { return .Err("AI_OFFSET_OUT_OF_RANGE") }
+    let excerpt: str = ai_slice_chars(section_text, offset, limit)
+    let end_pos: u64 = offset + ai_char_count(excerpt.clone())
+    let next_json: str = if end_pos < total { "${end_pos}" } else { "null" }
+    let ref_text: str = "[[${note.id}]]"
+    let json_text: str = "{\"text\":${std.json.encode<str>(excerpt)},\"totalCharacters\":${total},\"nextOffset\":${next_json},\"id\":${std.json.encode<str>(note.id)},\"title\":${std.json.encode<str>(note.title)},\"reference\":${std.json.encode<str>(ref_text)},\"updatedAt\":${note.updated_at},\"sectionId\":${section},\"startLine\":${start_line},\"endLine\":${end_line}}"
+    try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR") }
+}
+
+priv fn tool_get_recent_notes(directory: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+    let (paths, _) = try { omega_notes.notes.note_paths(directory.clone())? } catch {
+        omega_notes.notes.NoteError { .. } => return .Err("AI_INVALID_VAULT"),
+    }
+    let notes: Vec<omega_notes.notes.StudyNote> = Vec.new()
+    for path in paths {
+        if omega_notes.notes.note_file_extension(path) != .Some("omega") { continue }
+        let note_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(path)?) } catch { omega_notes.notes.NoteError { .. } => .None }
+        match note_opt {
+            .Some(note) => notes.push(note),
+            .None => {},
+        }
+    }
+    notes.sort_by { a, b => if a.updated_at != b.updated_at { b.updated_at.cmp(a.updated_at) } else { a.id.cmp(b.id) } }
+    let total: u64 = notes.len()
+    let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
+    let limit: u64 = match field_value(args.clone(), "limit").as_u64() { .Some(v) => v, .None => 20 }
+    if offset > 0 && offset >= total { return .Err("AI_OFFSET_OUT_OF_RANGE") }
+    let items: Vec<str> = Vec.new()
+    let idx: u64 = 0
+    for note in notes {
+        if idx >= offset && items.len() < limit {
+            let content: str = omega_notes.notes.document_text(note.document.clone())
+            let ref_text: str = "[[${note.id}]]"
+            items.push("{\"id\":${std.json.encode<str>(note.id)},\"title\":${std.json.encode<str>(note.title)},\"reference\":${std.json.encode<str>(ref_text)},\"updatedAt\":${note.updated_at},\"contentAvailable\":${!content.trim().is_empty()}}")
+        }
+        idx += 1
+    }
+    let end: u64 = offset + items.len()
+    let next_json: str = if end < total { "${end}" } else { "null" }
+    let message: str = if total == 0 { "The vault contains no readable notes." } else { "" }
+    let joined: str = std.text.join(items, ",")
+    let json_text: str = "{\"notes\":[${joined}],\"total\":${total},\"offset\":${offset},\"limit\":${limit},\"nextOffset\":${next_json},\"unreadableNotes\":0,\"message\":${if message.is_empty() { "null" } else { std.json.encode<str>(message) }}}"
+    try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR") }
+}
+
+priv fn tool_read_notes(directory: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+    let ids_val: std.json.Value = field_value(args.clone(), "noteIds")
+    let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
+    let limit: u64 = match field_value(args.clone(), "limit").as_u64() { .Some(v) => v, .None => 4000 }
+    let notes_out: Vec<str> = Vec.new()
+    let errors_out: Vec<str> = Vec.new()
+    match ids_val {
+        std.json.Value.List { items } => {
+            let idx: u64 = 0
+            let count: u64 = items.len()
+            while idx < count {
+                let id_val: std.json.Value = items.get(idx)
+                idx += 1
+                let id: str = match id_val.as_str() {
+                    .Some(v) => v,
+                    .None => "",
+                }
+                let id_json: str = std.json.encode<str>(id.clone())
+                if id.is_empty() {
+                    errors_out.push("{\"id\":${id_json},\"error\":\"AI_NOTE_NOT_FOUND\"}")
+                    continue
+                }
+                let path: str = omega_notes.notes.note_path(directory.clone(), id.clone())
+                let note_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(path)?) } catch { omega_notes.notes.NoteError { .. } => .None }
+                if note_opt is .None {
+                    errors_out.push("{\"id\":${id_json},\"error\":\"AI_NOTE_NOT_FOUND\"}")
+                    continue
+                }
+                let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
+                let content: str = omega_notes.notes.document_text(note.document.clone())
+                let out_opt: Option<str> = tool_excerpt_json(content.clone(), offset, limit, note.id.clone(), note.title.clone(), "[[${note.id}]]", note.updated_at, ai_note_revision(note.clone()))
+                match out_opt {
+                    .Some(out) => notes_out.push(out),
+                    .None => {
+                        let err: str = if content.trim().is_empty() { "AI_CONTENT_EMPTY" } else { "AI_OFFSET_OUT_OF_RANGE" };
+                        errors_out.push("{\"id\":${id_json},\"error\":${std.json.encode<str>(err)}}")
+                    },
+                }
+            }
+        },
+        _ => return .Err("AI_INVALID_ARGUMENTS"),
+    }
+    let notes_joined: str = std.text.join(notes_out, ",")
+    let errors_joined: str = std.text.join(errors_out, ",")
+    let json_text: str = "{\"notes\":[${notes_joined}],\"errors\":[${errors_joined}]}"
+    try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR") }
+}
+
+priv fn tool_read_note(directory: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+    let note_id: str = field_str(args.clone(), "noteId")
+    if note_id.is_empty() { return .Err("AI_INVALID_ARGUMENTS") }
+    let path: str = omega_notes.notes.note_path(directory, note_id.clone())
+    let note_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(path)?) } catch { omega_notes.notes.NoteError { .. } => .None }
+    if note_opt is .None { return .Err("AI_NOTE_NOT_FOUND") }
+    let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
+    let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
+    let limit: u64 = match field_value(args, "limit").as_u64() { .Some(v) => v, .None => 16000 }
+    let text: str = omega_notes.notes.document_text(note.document.clone())
+    let out_opt: Option<str> = tool_excerpt_json(text, offset, limit, note.id.clone(), note.title.clone(), "[[${note.id}]]", note.updated_at, ai_note_revision(note.clone()))
+    if out_opt is .None {
+        if text.trim().is_empty() { return .Err("AI_CONTENT_EMPTY") }
+        return .Err("AI_OFFSET_OUT_OF_RANGE")
+    }
+    try { .Ok(std.json.Value.parse(out_opt ?? "null")?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR") }
+}
+
+pub fn run_note_tool(app: omega_notes.app.runtime.AppContext, vault_id: str, tool: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+    let directory_opt: Option<str> = resolve_vault_dir_for_ai(app, vault_id.clone())
+    if directory_opt is .None { return .Err("AI_INVALID_VAULT") }
+    let directory: str = directory_opt ?? ""
+    if tool == "list_notes" || tool == "search_notes" { return tool_list_or_search_notes(directory, tool, args) }
+    if tool == "list_note_connections" { return tool_list_note_connections(directory, args) }
+    if tool == "get_vault_overview" { return tool_get_vault_overview(directory) }
+    if tool == "find_unresolved_links" { return tool_find_unresolved_links(directory, args) }
+    if tool == "find_connection_path" { return tool_find_connection_path(directory, args) }
+    if tool == "get_note_segments" { return tool_get_note_segments(directory, args) }
+    if tool == "read_note_segment" { return tool_read_note_segment(directory, args) }
+    if tool == "link_note_mentions" { return ai_prepare_link_mentions(directory, args) }
+    if tool == "get_kanban_board" { return tool_get_kanban_board(app, vault_id, args) }
+    if tool == "get_note_outline" { return tool_get_note_outline(directory, args) }
+    if tool == "read_note_section" { return tool_read_note_section(directory, args) }
+    if tool == "get_recent_notes" { return tool_get_recent_notes(directory, args) }
+    if tool == "read_notes" { return tool_read_notes(directory, args) }
+    if tool == "read_note" { return tool_read_note(directory, args) }
+    .Err("AI_UNKNOWN_TOOL")
+}

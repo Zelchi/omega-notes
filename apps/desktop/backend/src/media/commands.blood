@@ -13,7 +13,7 @@ pub fn delete_note_media(
     app: omega_notes.app.runtime.AppContext,
     media_id: str,
     media_type: str,
-) -> u64 needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+) -> u64 needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     let app_directory: str = omega_notes.app.runtime.app_directory(app)?
     omega_notes.images.delete_media_from_all_vaults(app_directory, media_type, media_id)?
 }
@@ -59,7 +59,7 @@ pub fn music_stream_url(
     mut app: omega_notes.app.runtime.AppContext,
     radio_sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>>,
     source_url: str,
-) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+) -> str needs { std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
     let source: str = omega_notes.web.parse_public_https_url(source_url)?
     let stream = ensure_stream(mut app)?
     let url_opt: Option<str> = try { omega_notes.media.stream.remote_url(mut stream, source)? } catch { std.os.Errno { .. } => fail omega_notes.app.runtime.error("Não foi possível preparar a estação.") }

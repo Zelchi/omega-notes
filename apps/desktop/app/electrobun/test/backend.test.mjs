@@ -11,7 +11,7 @@ const directory = dirname(fileURLToPath(import.meta.url));
 const executable = process.env.OMEGA_BACKEND || join(directory, '../../../backend', `omega-notes-backend${process.platform === 'win32' ? '.exe' : ''}`);
 
 test('Electrobun backend allowlist matches shared backend commands', async () => {
-    const commands = JSON.parse(await readFile(join(directory, '../../backend-commands.json'), 'utf8'));
+    const commands = JSON.parse(await readFile(join(directory, '../../commands.json'), 'utf8'));
     for (const command of ['read_pdf_documents', 'import_pdf_document', 'delete_note_media']) {
         assert.ok(commands.includes(command), `Missing Electrobun backend command: ${command}`);
     }

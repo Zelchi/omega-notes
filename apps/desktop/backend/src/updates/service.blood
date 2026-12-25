@@ -50,20 +50,19 @@ pub struct InstallResult {
     pub installed: bool
 }
 
-fn uerr(message: str) -> omega_notes.app.runtime.RuntimeError {
+pub fn uerr(message: str) -> omega_notes.app.runtime.RuntimeError {
     omega_notes.app.runtime.error(message)
 }
 
-fn config() -> Config {
+pub fn config() -> Config {
     Config {
         endpoint: omega_notes.updater_config.ENDPOINT.clone(),
         pubkey: omega_notes.updater_config.PUBKEY.clone(),
     }
 }
 
-fn installed_format() -> Option<str> needs { std.sys.Process, std.sys.Env } {
-    // Under Tauri on Windows, Tauri's plugin owns updates so this returns .None unless the host
-    // explicitly opts into backend-managed Windows NSIS updates via OMEGA_WINDOWS_UPDATER=1.
+priv fn installed_format() -> Option<str> needs { std.sys.Process, std.sys.Env } {
+    // On Windows, the Electrobun host opts into backend-managed NSIS updates via OMEGA_WINDOWS_UPDATER=1.
     if std.os.target() is .Windows {
         let enabled: bool = match std.sys.Env.var("OMEGA_WINDOWS_UPDATER") {
             .Some(v) => v == "1" || v == "true",
@@ -102,106 +101,7 @@ pub fn ready(dev_mode: bool) -> bool needs { std.sys.Process, std.sys.Env } {
     }
 }
 
-pub struct Semver {
-    pub major: u64
-    pub minor: u64
-    pub patch: u64
-    pub prerelease: Option<str>
-}
-
-fn parse_semver(raw: str) -> Option<Semver> {
-    let base: str = raw.trim().clone()
-    let trimmed: str = if base.starts_with("v") { base[1..].clone() } else { base }
-    let without_build: str = trimmed.split("+").get_cloned(0) ?? trimmed
-    let dash_opt: Option<u64> = try { .Some(without_build.find_from("-", 0u64)?) } catch { NotFound { .. } => .None }
-    let core: str = match dash_opt { .Some(dash) => without_build[0..dash].clone(), .None => without_build.clone() }
-    let prerelease: Option<str> = match dash_opt {
-        .Some(dash) => {
-            let pre: str = without_build[dash + 1u64..].clone()
-            if pre.is_empty() { return .None }
-            .Some(pre)
-        },
-        .None => .None,
-    }
-    let parts: Vec<str> = core.split(".")
-    if parts.len() < 3 {
-        return .None
-    }
-    let major: u64 = std.num.parse_u64(parts[0]) catch { _ => return .None }
-    let minor: u64 = std.num.parse_u64(parts[1]) catch { _ => return .None }
-    let patch: u64 = std.num.parse_u64(parts[2]) catch { _ => return .None }
-    .Some(Semver { major, minor, patch, prerelease })
-}
-
-fn numeric_identifier(value: str) -> Option<u64> {
-    if value.is_empty() { return .None }
-    let all_digits: bool = true
-    for i in 0..value.len() {
-        let b: u8 = value.byte(i)
-        if b < '0' || b > '9' {
-            all_digits = false
-            break
-        }
-    }
-    if !all_digits { return .None }
-    try { .Some(std.num.parse_u64(value)?) } catch { _ => .None }
-}
-
-fn compare_prerelease(left: str, right: str) -> i32 {
-    let lp: Vec<str> = left.split(".")
-    let rp: Vec<str> = right.split(".")
-    let max_len: u64 = if lp.len() > rp.len() { lp.len() } else { rp.len() }
-    let mut_i: u64 = 0u64
-    while mut_i < max_len {
-        if mut_i >= lp.len() && mut_i >= rp.len() {
-            return 0i32
-        }
-        if mut_i >= lp.len() {
-            return -1i32
-        }
-        if mut_i >= rp.len() {
-            return 1i32
-        }
-        let a: str = lp[mut_i].clone()
-        let b: str = rp[mut_i].clone()
-        let an: Option<u64> = numeric_identifier(a.clone())
-        let bn: Option<u64> = numeric_identifier(b.clone())
-        match (an, bn) {
-            (.Some(av), .Some(bv)) => if av != bv { return if av < bv { -1i32 } else { 1i32 } },
-            (.Some(_), .None) => return -1i32,
-            (.None, .Some(_)) => return 1i32,
-            (.None, .None) => {
-                if a != b {
-                    if a < b { return -1i32 } else { return 1i32 }
-                }
-            },
-        }
-        mut_i += 1u64
-    }
-    0i32
-}
-
-fn semver_gt(left: Semver, right: Semver) -> bool {
-    if left.major != right.major { return left.major > right.major }
-    if left.minor != right.minor { return left.minor > right.minor }
-    if left.patch != right.patch { return left.patch > right.patch }
-    match (left.prerelease, right.prerelease) {
-        (.None, .None) => false,
-        (.None, .Some(_)) => true,
-        (.Some(_), .None) => false,
-        (.Some(a), .Some(b)) => compare_prerelease(a, b) > 0i32,
-    }
-}
-
-fn semver_text(version: Semver) -> str {
-    let base: str = "${version.major}.${version.minor}.${version.patch}"
-    match version.prerelease {
-        .Some(pre) => "${base}-${pre}",
-        .None => base,
-    }
-}
-
-fn platform_string() -> Option<str> {
+priv fn platform_string() -> Option<str> {
     let os_name: str = match std.os.target() {
         .Linux => "linux",
         .MacOs => "macos",
@@ -247,201 +147,13 @@ pub fn select_package_for(manifest: Manifest, platform: str, format: str) -> Opt
     .Some(Pending { version: version_text, package, format: format.clone(), staged_path: .None })
 }
 
-fn select_package(manifest: Manifest, format: str) -> Option<Pending> {
+priv fn select_package(manifest: Manifest, format: str) -> Option<Pending> {
     let platform: str = platform_string() ?? ""
     select_package_for(manifest, platform, format)
 }
 
-fn decode_key_or_signature(value: str) -> Option<str> {
-    let bytes: [u8] = std.bytes.of_str(value.trim())
-    let decoded: Vec<u8> = std.enc.base64_decode_vec(bytes, .Standard) catch { std.Malformed { .. } => return .None }
-    try { .Some(std.text.from_utf8(decoded)?) } catch { std.Malformed { .. } => .None }
-}
-
-fn decode_minisign_line(text: str, line_index: u64) -> Option<Vec<u8>> {
-    let lines: Vec<str> = text.lines()
-    if lines.len() <= line_index {
-        return .None
-    }
-    let line: str = lines[line_index].trim()
-    let decoded: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(line), .Standard) catch { std.Malformed { .. } => return .None }
-    .Some(decoded)
-}
-
-pub struct MinisignParsed {
-    pub public_key: [u8; 32]
-    pub signature: [u8; 64]
-    pub global_signature: [u8; 64]
-    pub trusted_body: str
-    pub prehashed: bool
-    pub legacy: bool
-}
-
-fn parse_minisign(signature_b64: str, public_key_b64: str) -> Option<MinisignParsed> {
-    let key_text_opt: Option<str> = decode_key_or_signature(public_key_b64)
-    let sig_text_opt: Option<str> = decode_key_or_signature(signature_b64)
-    if key_text_opt is .None || sig_text_opt is .None {
-        return .None
-    }
-    let key_text: str = key_text_opt ?? ""
-    let sig_text: str = sig_text_opt ?? ""
-    let key_lines: Vec<str> = key_text.lines()
-    let sig_lines: Vec<str> = sig_text.lines()
-    if key_lines.len() < 2 || sig_lines.len() < 4 {
-        return .None
-    }
-    let trusted_line: str = sig_lines[2].clone()
-    if !trusted_line.starts_with("trusted comment: ") {
-        return .None
-    }
-    let trusted_body: str = trusted_line[17..].clone()
-    let key_data_opt: Option<Vec<u8>> = decode_minisign_line(key_text, 1u64)
-    let sig_data_opt: Option<Vec<u8>> = decode_minisign_line(sig_text, 1u64)
-    let global_data_opt: Option<Vec<u8>> = decode_minisign_line(sig_text, 3u64)
-    if key_data_opt is .None || sig_data_opt is .None || global_data_opt is .None {
-        return .None
-    }
-    let kd: Vec<u8> = key_data_opt ?? []
-    let sd: Vec<u8> = sig_data_opt ?? []
-    let global_sig: Vec<u8> = global_data_opt ?? []
-    if kd.len() != 42 || sd.len() != 74 || global_sig.len() != 64 {
-        return .None
-    }
-    if !(kd[0] == 0x45u8 && (kd[1] == 0x64u8 || kd[1] == 0x44u8)) {
-        return .None
-    }
-    for i in 0..8u64 {
-        if kd[2u64 + i] != sd[2u64 + i] {
-            return .None
-        }
-    }
-    let public_key: [u8; 32] = [0u8; 32]
-    for i in 0..32u64 {
-        public_key[i] = kd[10u64 + i]
-    }
-    let signature: [u8; 64] = [0u8; 64]
-    for i in 0..64u64 {
-        signature[i] = sd[10u64 + i]
-    }
-    let global_signature: [u8; 64] = [0u8; 64]
-    for i in 0..64u64 {
-        global_signature[i] = global_sig[i]
-    }
-    let prehashed: bool = sd[0] == 0x45u8 && sd[1] == 0x44u8
-    let legacy: bool = sd[0] == 0x45u8 && sd[1] == 0x64u8
-    if !prehashed && !legacy {
-        return .None
-    }
-    .Some(MinisignParsed { public_key, signature, global_signature, trusted_body, prehashed, legacy })
-}
-
-fn verify_minisign_global(parsed: MinisignParsed) -> bool {
-    let global_message: Vec<u8> = Vec.new()
-    for i in 0..64u64 {
-        global_message.push(parsed.signature[i])
-    }
-    let body_bytes: Vec<u8> = std.bytes.of_str(parsed.trusted_body.clone())
-    for i in 0..body_bytes.len() {
-        global_message.push(body_bytes[i])
-    }
-    std.crypto.ed25519_verify_bytes(parsed.public_key, global_message.view_of(), parsed.global_signature) is .Valid
-}
-
-/// Verifies an in-memory payload using pure Blood `std.crypto` (BLAKE2b-512 + Ed25519).
-pub fn verify_minisign(bytes: [u8], signature_b64: str, public_key_b64: str) -> bool {
-    let parsed_opt: Option<MinisignParsed> = parse_minisign(signature_b64, public_key_b64)
-    if parsed_opt is .None {
-        return false
-    }
-    let parsed: MinisignParsed = parsed_opt ?? MinisignParsed { public_key: [0u8; 32], signature: [0u8; 64], global_signature: [0u8; 64], trusted_body: "", prehashed: false, legacy: false }
-    let message_ok: bool = if parsed.prehashed {
-        let digest: [u8; 64] = std.crypto.blake2b_512(bytes)
-        std.crypto.ed25519_verify_bytes(parsed.public_key, digest, parsed.signature) is .Valid
-    } else if parsed.legacy {
-        std.crypto.ed25519_verify_bytes(parsed.public_key, bytes, parsed.signature) is .Valid
-    } else {
-        false
-    }
-    if !message_ok {
-        return false
-    }
-    verify_minisign_global(parsed)
-}
-
-/// Verifies a package on disk in pure Blood. Pre-hashed signatures (`ED`) stream 64 KiB chunks
-/// through an incremental `std.crypto.Blake2b` hasher so large packages never need to fit in RAM.
-pub fn verify_minisign_file(path: str, signature_b64: str, public_key_b64: str) -> bool needs { std.sys.Fs } {
-    let parsed_opt: Option<MinisignParsed> = parse_minisign(signature_b64, public_key_b64)
-    if parsed_opt is .None {
-        return false
-    }
-    let parsed: MinisignParsed = parsed_opt ?? MinisignParsed { public_key: [0u8; 32], signature: [0u8; 64], global_signature: [0u8; 64], trusted_body: "", prehashed: false, legacy: false }
-    let message_ok: bool = if parsed.prehashed {
-        let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path.clone())?) } catch { std.sys.IoError { .. } => .None }
-        if st_opt is .None {
-            return false
-        }
-        let st: std.sys.Stat = st_opt ?? std.sys.Stat { kind: .Other, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 }
-        if !(st.kind is .File) {
-            return false
-        }
-        let fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(path.clone(), std.sys.OpenHow.Read)?) } catch { std.sys.IoError { .. } => .None }
-        match fd_opt {
-            .None => false,
-            .Some(fd) => {
-                let hasher: std.crypto.Blake2b = std.crypto.Blake2b.new()
-                let offset: u64 = 0u64
-                let failed: bool = false
-                while offset < st.len && !failed {
-                    let remaining: u64 = st.len - offset
-                    let want: u64 = if remaining > 65_536u64 { 65_536u64 } else { remaining }
-                    let chunk_opt: Option<Vec<u8>> = try { .Some(std.sys.Fs.read_exact_at(fd, offset, want)?) } catch { std.sys.IoError { .. } => .None }
-                    match chunk_opt {
-                        .None => failed = true,
-                        .Some(chunk) => if chunk.len() == 0u64 {
-                            failed = true
-                        } else {
-                            hasher.update(chunk.view_of())
-                            offset += chunk.len()
-                        },
-                    }
-                }
-                let closed: bool = try { std.sys.Fs.close(fd)?; true } catch { std.sys.IoError { .. } => false }
-                if failed || !closed {
-                    false
-                } else {
-                    let digest: [u8; 64] = hasher.finish()
-                    std.crypto.ed25519_verify_bytes(parsed.public_key, digest, parsed.signature) is .Valid
-                }
-            },
-        }
-    } else if parsed.legacy {
-        let bytes: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .None }
-        match bytes {
-            .Some(data) => std.crypto.ed25519_verify_bytes(parsed.public_key, data.view_of(), parsed.signature) is .Valid,
-            .None => false,
-        }
-    } else {
-        false
-    }
-    if !message_ok {
-        return false
-    }
-    verify_minisign_global(parsed)
-}
-
-pub fn verify_release(path: str, signature_path: str) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
-    let sig: str = try { std.sys.Fs.read_text(signature_path)? } catch {
-        std.sys.IoError { .. } => fail uerr("Não foi possível ler a assinatura da atualização."),
-        std.Malformed { .. } => fail uerr("Não foi possível ler a assinatura da atualização."),
-    }
-    if !verify_minisign_file(path, sig, config().pubkey) {
-        fail uerr("Invalid update signature")
-    }
-}
-
 pub fn check(mut app: omega_notes.app.runtime.AppContext) -> Option<UpdateInfo>
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.TlsRoots, http.Client, http.ClientFetchCtrl }
+    needs { std.sys.Process, std.sys.Env, http.Client }
     fails { omega_notes.app.runtime.RuntimeError }
 {
     if !ready(app.dev_mode) {
@@ -483,7 +195,7 @@ priv fn emit_update_event(payload_json: str) -> () needs { std.sys.Stdio, std.sy
 }
 
 pub fn download(mut app: omega_notes.app.runtime.AppContext, version: str) -> ()
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.Client, http.ClientFetchCtrl, std.sys.Stdio, std.sys.Env }
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, http.Client, std.sys.Stdio, std.sys.Env }
     fails { omega_notes.app.runtime.RuntimeError }
 {
     let pending: Option<Pending> = match app.updates.pending {

@@ -209,7 +209,7 @@ pub fn opencode_session_loop(
     link_answers: std.sync.Channel<str>,
     bridge_token: str,
     stop: Shared<Mutex<u64>>,
-) -> std.os.Fd needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net, http.Client, http.ClientFetchCtrl, std.sys.Env } {
+) -> std.os.Fd needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net, std.sys.Env } {
     let active: bool = true
     let busy: bool = false
     let active_request: str = first_request.clone()
@@ -436,7 +436,7 @@ pub fn spawn_opencode_session(
     bridge_port: u16,
     bridge_token: str,
     stop: Shared<Mutex<u64>>,
-) -> std.os.Fd needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net, http.Client, http.ClientFetchCtrl, std.sys.Env } {
+) -> std.os.Fd needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net, std.sys.Env } {
     let tmp_listener: std.os.Fd = try { std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})? } catch { std.sys.IoError { .. } => return listener }
     let port: u16 = std.sys.Net.local_port(tmp_listener) catch { std.sys.IoError { .. } => 0u16 }
     std.sys.Net.close_quiet(move tmp_listener)

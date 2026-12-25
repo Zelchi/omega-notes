@@ -337,7 +337,7 @@ priv fn difference_set(left: Set<str>, right: Set<str>) -> Set<str> {
 }
 
 pub fn delete_note(notes_directory: str, backups_directory: str, note_id: str) -> Vec<omega_notes.notes.NoteLoadIssue>
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.notes.NoteError }
+    needs { std.sys.Fs } fails { omega_notes.notes.NoteError }
 {
     omega_notes.notes.validate_note_id(note_id)?
     let note: omega_notes.notes.StudyNote = match omega_notes.notes.existing_note(notes_directory, note_id)? {

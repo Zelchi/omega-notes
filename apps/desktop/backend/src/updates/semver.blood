@@ -1,0 +1,100 @@
+namespace omega_notes.updates
+
+pub struct Semver {
+    pub major: u64
+    pub minor: u64
+    pub patch: u64
+    pub prerelease: Option<str>
+}
+
+pub fn parse_semver(raw: str) -> Option<Semver> {
+    let base: str = raw.trim().clone()
+    let trimmed: str = if base.starts_with("v") { base[1..].clone() } else { base }
+    let without_build: str = trimmed.split("+").get_cloned(0) ?? trimmed
+    let dash_opt: Option<u64> = try { .Some(without_build.find_from("-", 0u64)?) } catch { NotFound { .. } => .None }
+    let core: str = match dash_opt { .Some(dash) => without_build[0..dash].clone(), .None => without_build.clone() }
+    let prerelease: Option<str> = match dash_opt {
+        .Some(dash) => {
+            let pre: str = without_build[dash + 1u64..].clone()
+            if pre.is_empty() { return .None }
+            .Some(pre)
+        },
+        .None => .None,
+    }
+    let parts: Vec<str> = core.split(".")
+    if parts.len() < 3 {
+        return .None
+    }
+    let major: u64 = std.num.parse_u64(parts[0]) catch { _ => return .None }
+    let minor: u64 = std.num.parse_u64(parts[1]) catch { _ => return .None }
+    let patch: u64 = std.num.parse_u64(parts[2]) catch { _ => return .None }
+    .Some(Semver { major, minor, patch, prerelease })
+}
+
+priv fn numeric_identifier(value: str) -> Option<u64> {
+    if value.is_empty() { return .None }
+    let all_digits: bool = for i in 0..value.len() {
+        let b: u8 = value.byte(i)
+        if b < '0' || b > '9' {
+            break false
+        }
+    } else {
+        true
+    }
+    if !all_digits { return .None }
+    try { .Some(std.num.parse_u64(value)?) } catch { _ => .None }
+}
+
+priv fn compare_prerelease(left: str, right: str) -> i32 {
+    let lp: Vec<str> = left.split(".")
+    let rp: Vec<str> = right.split(".")
+    let max_len: u64 = if lp.len() > rp.len() { lp.len() } else { rp.len() }
+    let mut_i: u64 = 0u64
+    while mut_i < max_len {
+        if mut_i >= lp.len() && mut_i >= rp.len() {
+            return 0i32
+        }
+        if mut_i >= lp.len() {
+            return -1i32
+        }
+        if mut_i >= rp.len() {
+            return 1i32
+        }
+        let a: str = lp[mut_i].clone()
+        let b: str = rp[mut_i].clone()
+        let an: Option<u64> = numeric_identifier(a.clone())
+        let bn: Option<u64> = numeric_identifier(b.clone())
+        match (an, bn) {
+            (.Some(av), .Some(bv)) => if av != bv { return if av < bv { -1i32 } else { 1i32 } },
+            (.Some(_), .None) => return -1i32,
+            (.None, .Some(_)) => return 1i32,
+            (.None, .None) => {
+                if a != b {
+                    if a < b { return -1i32 } else { return 1i32 }
+                }
+            },
+        }
+        mut_i += 1u64
+    }
+    0i32
+}
+
+pub fn semver_gt(left: Semver, right: Semver) -> bool {
+    if left.major != right.major { return left.major > right.major }
+    if left.minor != right.minor { return left.minor > right.minor }
+    if left.patch != right.patch { return left.patch > right.patch }
+    match (left.prerelease, right.prerelease) {
+        (.None, .None) => false,
+        (.None, .Some(_)) => true,
+        (.Some(_), .None) => false,
+        (.Some(a), .Some(b)) => compare_prerelease(a, b) > 0i32,
+    }
+}
+
+pub fn semver_text(version: Semver) -> str {
+    let base: str = "${version.major}.${version.minor}.${version.patch}"
+    match version.prerelease {
+        .Some(pre) => "${base}-${pre}",
+        .None => base,
+    }
+}

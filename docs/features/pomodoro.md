@@ -20,6 +20,6 @@ Configurações do timer ficam no armazenamento local da instalação, estado do
 
 - [Controlador](../../apps/desktop/frontend/src/features/pomodoro/model/controller.ts)
 - [Armazenamento de tarefas](../../apps/desktop/frontend/src/features/pomodoro/api/tasks.repository.ts)
-- [Estado nativo do timer](../../apps/desktop/backend/src/pomodoro.blood)
+- [Estado nativo do timer](../../apps/desktop/backend/src/pomodoro/pomodoro.blood)
 - [Tarefas por vault](../../apps/desktop/backend/src/vaults/pomodoro_tasks.blood)
 - [Acesso pela bandeja Electrobun](../../apps/desktop/app/electrobun/src/bun/tray.ts) e [janela do app](../../apps/desktop/app/electrobun/src/bun/index.ts)

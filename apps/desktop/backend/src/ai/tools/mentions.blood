@@ -1,0 +1,403 @@
+namespace omega_notes.ai
+
+pub struct AiMention {
+    pub start: u64
+    pub end: u64
+    pub text: str
+    pub target_id: str
+}
+
+pub fn ai_find_before(text: str, needle: str, from: u64, limit: u64) -> Option<u64> {
+    let found: Option<u64> = try { .Some(text.find_from(needle, from)?) } catch { NotFound { .. } => .None }
+    match found {
+        .Some(pos) => if pos < limit { .Some(pos) } else { .None },
+        .None => .None,
+    }
+}
+
+pub fn ai_ascii_lower_byte(b: u8) -> u8 {
+    if b >= 'A' && b <= 'Z' { b + 32u8 } else { b }
+}
+
+pub fn ai_starts_url_ci(text: str, pos: u64, limit: u64) -> bool {
+    let tail: str = text[pos..limit].clone()
+    if tail.len() < 4u64 { return false }
+    let a: u8 = ai_ascii_lower_byte(tail.byte(0))
+    let b: u8 = ai_ascii_lower_byte(tail.byte(1))
+    let c: u8 = ai_ascii_lower_byte(tail.byte(2))
+    let d: u8 = ai_ascii_lower_byte(tail.byte(3))
+    if a == 'w' && b == 'w' && c == 'w' && d == '.' { return true }
+    if tail.len() < 7u64 { return false }
+    let e: u8 = ai_ascii_lower_byte(tail.byte(4))
+    let f: u8 = ai_ascii_lower_byte(tail.byte(5))
+    let g: u8 = ai_ascii_lower_byte(tail.byte(6))
+    if a == 'h' && b == 't' && c == 't' && d == 'p' && e == ':' && f == '/' && g == '/' { return true }
+    if tail.len() < 8u64 { return false }
+    let h: u8 = ai_ascii_lower_byte(tail.byte(7))
+    a == 'h' && b == 't' && c == 't' && d == 'p' && e == 's' && f == ':' && g == '/' && h == '/'
+}
+
+pub fn ai_protected(text: str) -> (Vec<u8>, Vec<(u64, u64)>) {
+    let len: u64 = text.len()
+    let mask: Vec<u8> = Vec.new()
+    let z: u64 = 0u64
+    while z < len { mask.push(0u8); z += 1u64 }
+    let wiki: Vec<(u64, u64)> = Vec.new()
+    let line_start: u64 = 0u64
+    let fence_marker: u8 = 0u8
+    let fence_len: u64 = 0u64
+    while line_start < len {
+        let nl_opt: Option<u64> = try { .Some(text.find_from("\n", line_start)?) } catch { NotFound { .. } => .None }
+        let line_end: u64 = match nl_opt { .Some(v) => v + 1u64, .None => len }
+        let line: str = text[line_start..line_end].clone()
+        let trim_off: u64 = 0u64
+        while trim_off < line.len() && (line.byte(trim_off) == ' ' || line.byte(trim_off) == '\t') { trim_off += 1u64 }
+        let trimmed: str = line[trim_off..].clone()
+        let marker: u8 = if trimmed.len() > 0u64 { trimmed.byte(0) } else { 0u8 }
+        let mut_flen_check = 0u64
+        if (marker == '`' || marker == '~') && trimmed.len() > 0u64 {
+            while mut_flen_check < trimmed.len() && trimmed.byte(mut_flen_check) == marker { mut_flen_check += 1u64 }
+        }
+        let is_fence: bool = (marker == '`' || marker == '~') && mut_flen_check >= 3u64
+        let fenced: bool = fence_len > 0u64 || is_fence
+        if fence_len > 0u64 {
+            if is_fence && marker == fence_marker && mut_flen_check >= fence_len && trimmed[mut_flen_check..].trim().is_empty() {
+                fence_marker = 0u8
+                fence_len = 0u64
+            }
+        } else if is_fence {
+            fence_marker = marker
+            fence_len = mut_flen_check
+        }
+        let indented: bool = line.starts_with("    ") || (line.len() > 0u64 && line.byte(0) == '\t')
+        if fenced || indented {
+            let mk: u64 = line_start
+            while mk < line_end && mk < mask.len() {
+                mask[mk] = 1u8
+                mk += 1u64
+            }
+        } else {
+            let line_len: u64 = line.len()
+            let i: u64 = 0u64
+            while i < line_len {
+                let pos: u64 = line_start + i
+                let b: u8 = line.byte(i)
+                let end_pos: u64 = if b == '`' {
+                    let ticks: u64 = 0u64
+                    while i + ticks < line_len && line.byte(i + ticks) == '`' { ticks += 1u64 }
+                    let marker_str: str = line[i..i + ticks].clone()
+                    let close_opt: Option<u64> = ai_find_before(text, marker_str, pos + ticks, line_end)
+                    match close_opt {
+                        .Some(close) => close + ticks,
+                        .None => line_end,
+                    }
+                } else if b == '[' {
+                    let tail: str = text[pos..line_end].clone()
+                    if tail.starts_with("[[") {
+                        let close_opt: Option<u64> = ai_find_before(text, "]]", pos + 2u64, line_end)
+                        match close_opt {
+                            .Some(close) => {
+                                let body: str = text[pos + 2u64..close].clone()
+                                if !body.contains("[") && !body.contains("]") && !body.contains("\r") && !body.contains("\n") {
+                                    wiki.push((pos, close + 2u64))
+                                }
+                                close + 2u64
+                            },
+                            .None => line_end,
+                        }
+                    } else {
+                        let close_opt: Option<u64> = ai_find_before(text, "]", pos + 1u64, line_end)
+                        match close_opt {
+                            .Some(close) => {
+                                let endp: u64 = close + 1u64
+                                if endp < line_end && text.byte(endp) == '(' {
+                                    let depth: u64 = 0u64
+                                    let scan: u64 = endp
+                                    while scan < line_end {
+                                        let cb: u8 = text.byte(scan)
+                                        if cb == '(' { depth += 1u64 }
+                                        if cb == ')' {
+                                            if depth > 0u64 { depth -= 1u64 }
+                                            if depth == 0u64 { scan += 1u64; endp = scan; break }
+                                        }
+                                        scan += 1u64
+                                        endp = scan
+                                    }
+                                }
+                                endp
+                            },
+                            .None => line_end,
+                        }
+                    }
+                } else if ai_starts_url_ci(text, pos, line_end) {
+                    let endp: u64 = pos
+                    let tail: str = text[pos..line_end].clone()
+                    let off: u64 = 0u64
+                    for ch in tail.chars() {
+                        if std.text.is_whitespace(ch) { break }
+                        off += ai_char_utf8_len(ch)
+                    }
+                    endp = pos + off
+                    endp
+                } else if b == '<' {
+                    match ai_find_before(text, ">", pos + 1u64, line_end) {
+                        .Some(close) => close + 1u64,
+                        .None => line_end,
+                    }
+                } else if b == '\\' {
+                    let next_pos: u64 = pos + 1u64
+                    if next_pos < line_end {
+                        let tail: str = text[next_pos..line_end].clone()
+                        let first_opt: Option<std.text.Char> = .None
+                        for ch in tail.chars() { first_opt = .Some(ch); break }
+                        match first_opt {
+                            .Some(ch) => next_pos + ai_char_utf8_len(ch),
+                            .None => line_end,
+                        }
+                    } else { line_end }
+                } else {
+                    let tail: str = text[pos..line_end].clone()
+                    let first_opt: Option<std.text.Char> = .None
+                    for ch in tail.chars() { first_opt = .Some(ch); break }
+                    let clen: u64 = match first_opt { .Some(ch) => ai_char_utf8_len(ch), .None => 1u64 }
+                    i += clen
+                    continue
+                };
+                let mk: u64 = pos
+                while mk < end_pos && mk < mask.len() {
+                    mask[mk] = 1u8
+                    mk += 1u64
+                }
+                i = end_pos - line_start
+            }
+        }
+        line_start = line_end
+    }
+    (mask, wiki)
+}
+
+pub fn ai_boundaries(text: str) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new()
+    out.push(0u64)
+    let total: u64 = 0u64
+    for ch in text.chars() {
+        total += ai_char_utf8_len(ch)
+        out.push(total)
+    }
+    out
+}
+
+pub fn ai_mention_has_forbidden(text: str) -> bool {
+    text.contains("[") || text.contains("]") || text.contains("|") || text.contains("`")
+        || text.contains("\\") || text.contains("\r") || text.contains("\n") || text.contains("<") || text.contains(">")
+}
+
+pub fn ai_prev_is_alnum(text: str, pos: u64) -> bool {
+    let prefix: str = text[0..pos].clone()
+    let last: Option<std.text.Char> = .None
+    for ch in prefix.chars() { last = .Some(ch) }
+    match last { .Some(ch) => std.text.is_alphanumeric(ch), .None => false }
+}
+
+pub fn ai_next_is_alnum(text: str, pos: u64) -> bool {
+    if pos >= text.len() { return false }
+    let suffix: str = text[pos..].clone()
+    let first: Option<std.text.Char> = .None
+    for ch in suffix.chars() { first = .Some(ch); break }
+    match first { .Some(ch) => std.text.is_alphanumeric(ch), .None => false }
+}
+
+pub fn ai_first_char(text: str) -> Option<std.text.Char> {
+    for ch in text.chars() { return .Some(ch) }
+    .None
+}
+
+pub fn ai_last_char(text: str) -> Option<std.text.Char> {
+    let last: Option<std.text.Char> = .None
+    for ch in text.chars() { last = .Some(ch) }
+    last
+}
+
+pub fn ai_mention_range(
+    text: str,
+    boundaries: Vec<u64>,
+    mention: AiMention,
+    base: u64,
+    unlink: bool,
+    mask: Vec<u8>,
+    wiki_links: Vec<(u64, u64)>,
+) -> Result<(u64, u64), str> {
+    let count: u64 = boundaries.len() - 1u64
+    let mention_len: u64 = ai_char_count(mention.text.clone())
+    if mention.end <= mention.start || mention.start < base || mention.start >= base + count || mention.end > base + count
+        || mention.text.trim().is_empty() || (!unlink && mention_len > 300u64) || (!unlink && ai_mention_has_forbidden(mention.text.clone())) {
+        return .Err("AI_INVALID_MENTION_RANGE")
+    }
+    let start: u64 = boundaries[mention.start - base]
+    let end: u64 = boundaries[mention.end - base]
+    if text[start..end] != mention.text {
+        return .Err("AI_MENTION_TEXT_MISMATCH: The selected range does not exactly match mention.text. Read the current note and recompute the text and offsets.")
+    }
+    if unlink {
+        let found: bool = false
+        for pair in wiki_links {
+            if pair.0 == start && pair.1 == end { found = true }
+        }
+        if !found {
+            return .Err("AI_INVALID_LINK_RANGE: Unlink requires one complete existing internal link.")
+        }
+    } else {
+        let idx: u64 = start
+        while idx < end {
+            if mask[idx] != 0u8 {
+                return .Err("AI_PROTECTED_TEXT: The selected text overlaps code, an existing link, a URL, or other protected markup. Choose a different plain-text span.")
+            }
+            idx += 1u64
+        }
+    }
+    if !unlink {
+        let first_alnum: bool = match ai_first_char(mention.text.clone()) { .Some(ch) => std.text.is_alphanumeric(ch), .None => false }
+        let last_alnum: bool = match ai_last_char(mention.text.clone()) { .Some(ch) => std.text.is_alphanumeric(ch), .None => false }
+        if (first_alnum && ai_prev_is_alnum(text.clone(), start)) || (last_alnum && ai_next_is_alnum(text.clone(), end)) {
+            return .Err("AI_PARTIAL_WORD")
+        }
+    }
+    .Ok((start, end))
+}
+
+pub fn ai_prepare_link_mentions(directory: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+    let note_id: str = field_str(args.clone(), "noteId")
+    let revision: str = field_str(args.clone(), "revision")
+    let operation_raw: str = field_str(args.clone(), "operation")
+    let operation: str = if operation_raw.is_empty() { "link" } else { operation_raw }
+    if note_id.is_empty() || revision.is_empty() || (operation != "link" && operation != "unlink") {
+        return .Err("AI_INVALID_ARGUMENTS")
+    }
+    let unlink: bool = operation == "unlink"
+    let mentions_val: std.json.Value = field_value(args.clone(), "mentions")
+    let mentions: Vec<AiMention> = Vec.new()
+    match mentions_val {
+        std.json.Value.List { items } => {
+            let idx: u64 = 0u64
+            let count: u64 = items.len()
+            while idx < count {
+                let item: std.json.Value = items.get(idx)
+                idx += 1u64
+                let start_opt: Option<u64> = field_value(item.clone(), "start").as_u64()
+                let end_opt: Option<u64> = field_value(item.clone(), "end").as_u64()
+                let text_val: std.json.Value = field_value(item.clone(), "text")
+                let target_val: std.json.Value = field_value(item.clone(), "targetId")
+                let text_opt: Option<str> = text_val.as_str()
+                let target_opt: Option<str> = target_val.as_str()
+                if start_opt is .None || end_opt is .None || text_opt is .None || target_opt is .None {
+                    return .Err("AI_INVALID_ARGUMENTS")
+                }
+                mentions.push(AiMention { start: start_opt ?? 0u64, end: end_opt ?? 0u64, text: text_opt ?? "", target_id: target_opt ?? "" })
+            }
+        },
+        _ => return .Err("AI_INVALID_ARGUMENTS"),
+    }
+    let path: str = omega_notes.notes.note_path(directory.clone(), note_id.clone())
+    let note_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(path)?) } catch { omega_notes.notes.NoteError { .. } => .None }
+    if note_opt is .None { return .Err("AI_NOTE_NOT_FOUND") }
+    let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
+    if ai_note_revision(note.clone()) != revision {
+        return .Err("AI_NOTE_REVISION_MISMATCH: The note revision differs from the one read. Read the current note and recompute all mention text and offsets.")
+    }
+    mentions.sort_by { a, b => a.start.cmp(b.start) }
+    let mention_count: u64 = mentions.len()
+    if mention_count == 0u64 || mention_count > 100u64 {
+        return .Err("AI_INVALID_MENTIONS")
+    }
+    let oi: u64 = 1u64
+    while oi < mention_count {
+        if mentions[oi - 1u64].end > mentions[oi].start {
+            return .Err("AI_INVALID_MENTIONS")
+        }
+        oi += 1u64
+    }
+    let doc_for_match = note.document.clone()
+    let document_opt: Option<omega_notes.notes.NoteDocument> = match doc_for_match {
+        omega_notes.notes.NoteDocument.Text { .. } => .Some(note.document.clone()),
+        _ => .None,
+    }
+    if document_opt is .None { return .Err("AI_NOTE_HAS_NO_TEXT") }
+    let elements: Vec<omega_notes.notes.NoteElement> = match note.document.clone() {
+        omega_notes.notes.NoteDocument.Text { elements, .. } => elements,
+        _ => Vec.new(),
+    }
+    let out_elements: Vec<omega_notes.notes.NoteElement> = Vec.new()
+    let base: u64 = 0u64
+    let applied: u64 = 0u64
+    let links_json: Vec<str> = Vec.new()
+    for element in elements {
+        match element.clone() {
+            omega_notes.notes.NoteElement.Text { id, x, y, width, height, text, alignment, paragraph_alignments } => {
+                let boundaries: Vec<u64> = ai_boundaries(text.clone())
+                let count: u64 = boundaries.len() - 1u64
+                let (mask, wiki) = ai_protected(text.clone())
+                let edits: Vec<(u64, u64, str)> = Vec.new()
+                let mi: u64 = 0u64
+                while mi < mention_count {
+                    let mention: AiMention = mentions[mi].clone()
+                    if mention.start < base || mention.start >= base + count {
+                        mi += 1u64
+                        continue
+                    }
+                    let range_res = ai_mention_range(text.clone(), boundaries.clone(), mention.clone(), base, unlink, mask.clone(), wiki.clone())
+                    let range: (u64, u64) = match range_res { .Ok(v) => v, .Err(code) => return .Err(code) }
+                    let start: u64 = range.0
+                    let end: u64 = range.1
+                    let target_path: str = omega_notes.notes.note_path(directory.clone(), mention.target_id.clone())
+                    let target_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(target_path)?) } catch { omega_notes.notes.NoteError { .. } => .None }
+                    if target_opt is .None { return .Err("AI_NOTE_NOT_FOUND") }
+                    let target: omega_notes.notes.StudyNote = target_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
+                    let replacement: str = if unlink {
+                        let body: str = mention.text[2..mention.text.len() - 2].clone()
+                        let pipe_opt: Option<u64> = try { .Some(body.find_from("|", 0u64)?) } catch { NotFound { .. } => .None }
+                        let id_part: str = match pipe_opt { .Some(p) => body[0..p].clone(), .None => body.clone() }
+                        let label_opt: Option<str> = match pipe_opt { .Some(p) => .Some(body[p + 1u64..].clone()), .None => .None }
+                        if id_part != target.id { return .Err("AI_INVALID_LINK_TARGET") }
+                        if label_opt is .Some(label) && label.trim().is_empty() {
+                            return .Err("AI_EMPTY_LINK_LABEL")
+                        }
+                        match label_opt { .Some(label) => label, .None => target.title.clone() }
+                    } else if mention.text == target.title {
+                        "[[${target.id}]]"
+                    } else {
+                        "[[${target.id}|${mention.text}]]"
+                    };
+                    edits.push((start, end, replacement))
+                    links_json.push("{\"id\":${std.json.encode<str>(target.id)},\"title\":${std.json.encode<str>(target.title)},\"reference\":${std.json.encode<str>("[[${target.id}]]")},\"label\":${std.json.encode<str>(mention.text)}}")
+                    mi += 1u64
+                }
+                base += count + 1u64
+                applied += edits.len()
+                let mutated: str = text.clone()
+                let ei: u64 = edits.len()
+                while ei > 0u64 {
+                    let e = edits[ei - 1u64].clone()
+                    let start: u64 = e.0
+                    let end: u64 = e.1
+                    let replacement: str = e.2
+                    mutated = "${mutated[0..start].clone()}${replacement}${mutated[end..].clone()}"
+                    ei -= 1u64
+                }
+                out_elements.push(omega_notes.notes.NoteElement.Text { id, x, y, width, height, text: mutated, alignment, paragraph_alignments })
+            },
+            other => out_elements.push(other.clone()),
+        }
+    }
+    if applied != mention_count {
+        return .Err("AI_INVALID_MENTION_RANGE")
+    }
+    let updated_document: omega_notes.notes.NoteDocument = match note.document.clone() {
+        omega_notes.notes.NoteDocument.Text { version, page, .. } => omega_notes.notes.NoteDocument.Text { version, page, elements: out_elements },
+        omega_notes.notes.NoteDocument.Canvas { version, background, grid, .. } => omega_notes.notes.NoteDocument.Canvas { version, background, grid, elements: [] },
+    }
+    let expected_json: str = std.json.encode<omega_notes.notes.NoteDocument>(note.document.clone())
+    let updated_json: str = std.json.encode<omega_notes.notes.NoteDocument>(updated_document)
+    let links_joined: str = std.text.join(links_json, ",")
+    let json_text: str = "{\"operation\":${std.json.encode<str>(operation)},\"noteId\":${std.json.encode<str>(note.id)},\"title\":${std.json.encode<str>(note.title)},\"expectedDocument\":${expected_json},\"document\":${updated_json},\"links\":[${links_joined}]}"
+    try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR") }
+}

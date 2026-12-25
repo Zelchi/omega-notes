@@ -1,0 +1,79 @@
+namespace omega_notes.updates_tests
+
+test "minisign verification checks key id, prehash, trusted comment and global signature" {
+    let seed: [u8; 32] = [7u8; 32]
+    let public_key_arr: [u8; 32] = std.crypto.ed25519_public(seed)
+    let key_id: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8]
+    let kd: Vec<u8> = Vec.new()
+    kd.push(0x45u8); kd.push(0x64u8)
+    for i in 0..8u64 { kd.push(key_id[i]) }
+    for i in 0..32u64 { kd.push(public_key_arr[i]) }
+    let key_b64: str = std.enc.base64_str(std.bytes.of_str("untrusted comment: minisign public key\n${std.enc.base64_str(kd.view_of(), .Standard)}\n"), .Standard)
+    let message: [u8] = std.bytes.of_str("pacote de teste")
+    let digest: [u8; 64] = std.crypto.blake2b_512(message)
+    let msg_sig: [u8; 64] = std.crypto.ed25519_sign_bytes(seed, digest)
+    let sd: Vec<u8> = Vec.new()
+    sd.push(0x45u8); sd.push(0x44u8)
+    for i in 0..8u64 { sd.push(key_id[i]) }
+    for i in 0..64u64 { sd.push(msg_sig[i]) }
+    let trusted_body: str = "timestamp:1700000000\tfile:test.bin"
+    let trusted_line: str = "trusted comment: ${trusted_body}"
+    let global_msg: Vec<u8> = Vec.new()
+    for i in 0..64u64 { global_msg.push(msg_sig[i]) }
+    let trusted_bytes: Vec<u8> = std.bytes.of_str(trusted_body.clone())
+    for i in 0..trusted_bytes.len() { global_msg.push(trusted_bytes[i]) }
+    let global_sig: [u8; 64] = std.crypto.ed25519_sign_bytes(seed, global_msg.view_of())
+    let sig_b64: str = std.enc.base64_str(std.bytes.of_str("untrusted comment: signature\n${std.enc.base64_str(sd.view_of(), .Standard)}\n${trusted_line}\n${std.enc.base64_str(global_sig, .Standard)}\n"), .Standard)
+    assert omega_notes.updates.verify_minisign(message, sig_b64.clone(), key_b64.clone())
+    let bad_message: [u8] = std.bytes.of_str("pacote alterado")
+    assert !omega_notes.updates.verify_minisign(bad_message, sig_b64.clone(), key_b64.clone())
+    let bad_trusted_sig: str = std.enc.base64_str(std.bytes.of_str("untrusted comment: signature\n${std.enc.base64_str(sd.view_of(), .Standard)}\ntrusted comment: tampered\n${std.enc.base64_str(global_sig, .Standard)}\n"), .Standard)
+    assert !omega_notes.updates.verify_minisign(message, bad_trusted_sig, key_b64.clone())
+    assert !omega_notes.updates.verify_minisign(message, sig_b64.clone(), "invalid")
+    let platforms: Map<str, omega_notes.updates.Package> = Map.new<str, omega_notes.updates.Package>()
+    platforms.insert("windows-x86_64", omega_notes.updates.Package { url: "https://example.com/Omega.Notes_9.0.0_x64-setup.exe", signature: sig_b64.clone() })
+    let win_manifest = omega_notes.updates.Manifest { version: "9.0.0", notes: "win", packages: Map.new<str, Map<str, omega_notes.updates.Package>>(), platforms }
+    let selected_win = omega_notes.updates.select_package_for(win_manifest, "windows-x86_64", "exe")
+    assert selected_win is .Some(_)
+    let bad_platforms: Map<str, omega_notes.updates.Package> = Map.new<str, omega_notes.updates.Package>()
+    bad_platforms.insert("windows-x86_64", omega_notes.updates.Package { url: "http://example.com/Omega.Notes_9.0.0_x64-setup.exe", signature: sig_b64 })
+    let insecure_win = omega_notes.updates.Manifest { version: "9.0.0", notes: "win", packages: Map.new<str, Map<str, omega_notes.updates.Package>>(), platforms: bad_platforms }
+    assert omega_notes.updates.select_package_for(insecure_win, "windows-x86_64", "exe") is .None
+}
+
+test "minisign file verification streams prehashed packages in chunks" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-minisign-file")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let seed: [u8; 32] = [9u8; 32]
+        let public_key_arr: [u8; 32] = std.crypto.ed25519_public(seed)
+        let key_id: [u8; 8] = [11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8]
+        let kd: Vec<u8> = Vec.new()
+        kd.push(0x45u8); kd.push(0x64u8)
+        for i in 0..8u64 { kd.push(key_id[i]) }
+        for i in 0..32u64 { kd.push(public_key_arr[i]) }
+        let key_b64: str = std.enc.base64_str(std.bytes.of_str("untrusted comment: minisign public key\n${std.enc.base64_str(kd.view_of(), .Standard)}\n"), .Standard)
+        let big: Vec<u8> = Vec.new()
+        for i in 0..200_000u64 { big.push((i % 251u64).to_u8()) }
+        let digest: [u8; 64] = std.crypto.blake2b_512(big.view_of())
+        let msg_sig: [u8; 64] = std.crypto.ed25519_sign_bytes(seed, digest)
+        let sd: Vec<u8> = Vec.new()
+        sd.push(0x45u8); sd.push(0x44u8)
+        for i in 0..8u64 { sd.push(key_id[i]) }
+        for i in 0..64u64 { sd.push(msg_sig[i]) }
+        let trusted_body: str = "timestamp:1700000001\tfile:big.bin"
+        let global_msg: Vec<u8> = Vec.new()
+        for i in 0..64u64 { global_msg.push(msg_sig[i]) }
+        let trusted_bytes: Vec<u8> = std.bytes.of_str(trusted_body.clone())
+        for i in 0..trusted_bytes.len() { global_msg.push(trusted_bytes[i]) }
+        let global_sig: [u8; 64] = std.crypto.ed25519_sign_bytes(seed, global_msg.view_of())
+        let sig_b64: str = std.enc.base64_str(std.bytes.of_str("untrusted comment: signature\n${std.enc.base64_str(sd.view_of(), .Standard)}\ntrusted comment: ${trusted_body}\n${std.enc.base64_str(global_sig, .Standard)}\n"), .Standard)
+        let package_path: str = std.path.join(base, "big.bin")
+        try { std.sys.Fs.write(package_path.clone(), big.clone())? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        assert omega_notes.updates.verify_minisign_file(package_path.clone(), sig_b64.clone(), key_b64.clone())
+        big[big.len() - 1u64] = 0xFEu8
+        try { std.sys.Fs.write(package_path.clone(), big.clone())? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        assert !omega_notes.updates.verify_minisign_file(package_path, sig_b64, key_b64)
+    }
+}

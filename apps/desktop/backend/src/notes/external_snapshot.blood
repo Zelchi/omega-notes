@@ -140,7 +140,7 @@ pub fn external_snapshot_diff(
     observer_id: str,
     directory: str,
     current: std.SecureMap<str, ExternalFileStamp>,
-) -> Option<(Vec<str>, Vec<str>, bool)> needs { std.sys.Clock, std.sys.Random } {
+) -> Option<(Vec<str>, Vec<str>, bool)> needs { std.sys.Clock } {
     let now_ns: u64 = std.sys.Clock.now()
     prune_expired(mut state, now_ns)
     let previous_opt: Option<ExternalSnapshot> = state.snapshots.get_cloned(observer_id.clone())
@@ -242,7 +242,7 @@ pub fn acknowledge_external_snapshot(
     mut state: ExternalObserverState,
     observer_id: str,
     token: str,
-) needs { std.sys.Clock, std.sys.Random } {
+) needs { std.sys.Clock } {
     let now_ns: u64 = std.sys.Clock.now()
     let snapshot_opt: Option<ExternalSnapshot> = state.snapshots.get_cloned(observer_id.clone())
     let snapshot: ExternalSnapshot = match snapshot_opt {

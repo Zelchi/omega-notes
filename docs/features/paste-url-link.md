@@ -13,5 +13,5 @@ A consulta de título é assíncrona e pode falhar por rede, redirecionamento ou
 ## Código
 
 - [Reconhecimento e resolução](../../apps/desktop/frontend/src/features/paste-url-link/model/pasted-link.ts)
-- [Busca do título no backend](../../apps/desktop/backend/src/web.blood)
+- [Busca do título no backend](../../apps/desktop/backend/src/web/web.blood)
 - [Integração no editor](../../apps/desktop/frontend/src/pages/notes/ui/note-text-node/controller.ts)

@@ -1,4 +1,4 @@
-import backendCommands from "../../../backend-commands.json";
+import backendCommands from "../../../commands.json";
 
 export const ALLOWED_BACKEND_COMMANDS: ReadonlySet<string> = new Set<string>(backendCommands as string[]);
 export const MAX_MESSAGE_BYTES = 256 * 1024 * 1024;

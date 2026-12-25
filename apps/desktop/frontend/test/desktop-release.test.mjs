@@ -26,14 +26,14 @@ test('release signing builds a Windows manifest from the EXE and its own signatu
 	const desktop = join(directory, 'apps/desktop');
 	const scripts = join(directory, 'scripts');
 	const assets = join(directory, 'release-assets');
-	for (const path of [scripts, assets, join(desktop, 'app/electrobun'), join(desktop, 'backend/src')]) await mkdir(path, { recursive: true });
+	for (const path of [scripts, assets, join(desktop, 'app/electrobun'), join(desktop, 'backend/src/updates')]) await mkdir(path, { recursive: true });
 	for (const name of ['release.mjs', 'release-assets.mjs']) {
 		await copyFile(new URL('../../../../scripts/' + name, import.meta.url), join(scripts, name));
 	}
 	await writeFile(join(desktop, 'package.json'), JSON.stringify({ version: '0.5.7' }));
 	await writeFile(join(desktop, 'app/electrobun/electrobun.config.ts'), 'export default { app: { version: "0.5.7" } };\n');
 	await writeFile(join(desktop, 'backend/package.blood'), 'Package {\n    version: "0.5.7"\n}\n');
-	await writeFile(join(desktop, 'backend/src/updater_config.blood'), 'old\n');
+	await writeFile(join(desktop, 'backend/src/updates/config.blood'), 'old\n');
 	await writeFile(join(desktop, 'app/key.txt'), 'fixture-public-key');
 	await writeFile(join(directory, 'changelog.md'), '## v0.5.7\n\nFixture release.\n');
 	for (const name of ['omega.deb', 'omega.rpm', 'Ômega Notes_0.5.7_x64-setup.exe']) await writeFile(join(assets, name), name);
@@ -82,12 +82,12 @@ test('release prepare synchronizes Electrobun and Blood updater configs', async 
 	t.after(() => rm(directory, { recursive: true, force: true }));
 	const desktop = join(directory, 'apps/desktop');
 	const scripts = join(directory, 'scripts');
-	for (const path of [scripts, join(desktop, 'app/electrobun'), join(desktop, 'backend/src')]) await mkdir(path, { recursive: true });
+	for (const path of [scripts, join(desktop, 'app/electrobun'), join(desktop, 'backend/src/updates')]) await mkdir(path, { recursive: true });
 	for (const name of ['release.mjs', 'release-assets.mjs']) await copyFile(new URL('../../../../scripts/' + name, import.meta.url), join(scripts, name));
 	await writeFile(join(desktop, 'package.json'), JSON.stringify({ version: '0.9.0' }));
 	await writeFile(join(desktop, 'app/electrobun/electrobun.config.ts'), 'export default { app: { version: "0.8.15" } };\n');
 	await writeFile(join(desktop, 'backend/package.blood'), 'Package {\n    version: "0.8.15"\n}\n');
-	await writeFile(join(desktop, 'backend/src/updater_config.blood'), 'old\n');
+	await writeFile(join(desktop, 'backend/src/updates/config.blood'), 'old\n');
 	await writeFile(join(desktop, 'app/key.txt'), 'fixture-public-key\n');
 	const result = spawnSync(process.execPath, [join(scripts, 'release.mjs'), 'prepare'], {
 		cwd: directory,
@@ -97,7 +97,7 @@ test('release prepare synchronizes Electrobun and Blood updater configs', async 
 	assert.equal(result.status, 0, result.stderr);
 	assert.match(await readFile(join(desktop, 'app/electrobun/electrobun.config.ts'), 'utf8'), /version: "0.9.0"/);
 	assert.match(await readFile(join(desktop, 'backend/package.blood'), 'utf8'), /version: "0.9.0"/);
-	const blood = await readFile(join(desktop, 'backend/src/updater_config.blood'), 'utf8');
+	const blood = await readFile(join(desktop, 'backend/src/updates/config.blood'), 'utf8');
 	assert.match(blood, /fixture-public-key/);
 	assert.match(blood, /"0.9.0"/);
 	assert.match(blood, /native-latest\.json/);
@@ -105,7 +105,7 @@ test('release prepare synchronizes Electrobun and Blood updater configs', async 
 
 test('packaging preserves upgrade compatibility for Electron Linux and Electrobun Windows', async () => {
 	const builder = await readFile(new URL('../../app/electron/electron-builder.yml', import.meta.url), 'utf8');
-	const nsis = await readFile(new URL('../../packaging/windows/installer.nsi', import.meta.url), 'utf8');
+	const nsis = await readFile(new URL('../../app/electrobun/packaging/installer.nsi', import.meta.url), 'utf8');
 	assert.match(builder, /packageName: omega-notes/);
 	assert.match(builder, /executableName: omega-notes/);
 	assert.match(builder, /desktopName: com\.omegastudy\.app\.desktop/);

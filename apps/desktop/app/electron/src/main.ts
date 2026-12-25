@@ -39,7 +39,7 @@ const pdfjsPackageRoot = process.env['OMEGA_DEV_URL']
 	? dirname(createRequire(join(desktop, 'package.json')).resolve('pdfjs-dist/package.json'))
 	: undefined;
 process.env['VITE_DESKTOP_RUNTIME'] = 'electron';
-const commands = new Set<string>(JSON.parse(await readFile(join(appRoot, 'backend-commands.json'), 'utf8')) as string[]);
+const commands = new Set<string>(JSON.parse(await readFile(join(appRoot, 'commands.json'), 'utf8')) as string[]);
 const development = !app.isPackaged;
 const devUrl = development ? process.env['OMEGA_DEV_URL'] : undefined;
 if (development) app.setPath('userData', process.env['OMEGA_DEV_PROFILE'] || join(app.getPath('appData'), 'omega-notes-dev'));

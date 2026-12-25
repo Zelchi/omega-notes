@@ -8,51 +8,35 @@ priv struct SessionRequest {
 }
 
 priv fn queue_push(sink: std.sync.Sink<str>, move value: str) -> () {
-    let _ = sink.send(move value)
+    omega_notes.ai.sessions.queue_push(sink, move value)
 }
 
 priv fn queue_pop(ch: std.sync.Channel<str>) -> Option<str> {
-    match ch.try_recv() {
-        .Ok(value) => .Some(value),
-        .Err(_) => .None,
-    }
+    omega_notes.ai.sessions.queue_pop(ch)
 }
 
 priv fn queue_wait(ch: std.sync.Channel<str>) -> Option<str> {
-    let outcome: Result<str, str> = try { .Ok(ch.recv()?) } catch { _ => .Err("closed") }
-    match outcome {
-        .Ok(value) => .Some(value),
-        .Err(_) => .None,
-    }
+    omega_notes.ai.sessions.queue_wait(ch)
 }
 
 priv fn stop_requested(stop: Shared<Mutex<u64>>) -> bool {
-    let value: u64 = std.sync.Shared.with_mutex(stop, { mut flag => flag })
-    value != 0u64
+    omega_notes.ai.sessions.stop_requested(stop)
 }
 
 priv fn request_line(id: u64, result_json: str) -> str {
-    "{\"id\":${id},\"result\":${result_json}}"
+    omega_notes.ai.sessions.request_line(id, result_json)
 }
 
 priv fn error_line(id: u64, message: str) -> str {
-    "{\"id\":${id},\"error\":${std.json.encode<str>(message)}}"
+    omega_notes.ai.sessions.error_line(id, message)
 }
 
 priv fn option_str_json(value: Option<str>) -> str {
-    match value {
-        .Some(text) => std.json.encode<str>(text),
-        .None => "null",
-    }
+    omega_notes.ai.sessions.option_str_json(value)
 }
 
 priv fn write_proc_line(mut proc: std.sys.PipeChild, line: str) -> bool needs { std.sys.Process } {
-    try {
-        proc.write_all(std.bytes.of_str(line))?
-        true
-    } catch {
-        std.sys.IoError { .. } => false,
-    }
+    omega_notes.ai.sessions.write_proc_line(mut proc, line)
 }
 
 priv fn emit_event(connection_id: str, vault_id: str, request_id: str, kind: str, extra_json: str) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
@@ -69,20 +53,7 @@ priv fn emit_completed(connection_id: str, vault_id: str, request_id: str, statu
 }
 
 priv fn take_line(move pending: std.bytes.Bytes) -> (Option<str>, std.bytes.Bytes) {
-    let view: [u8] = pending.view_of()
-    let nl: Option<u64> = .None
-    for i in 0..view.len() {
-        if view[i] == '\n' { nl = .Some(i); break }
-    }
-    match nl {
-        .None => (.None, pending),
-        .Some(cut) => {
-            let line_text: str = std.text.from_utf8_lossy(view[0..cut])
-            let tail: std.bytes.Bytes = std.bytes.Bytes.new()
-            if cut + 1u64 < view.len() { tail.push_bytes(view[cut + 1u64..]) }
-            (.Some(line_text), tail)
-        },
-    }
+    omega_notes.ai.sessions.take_line(move pending)
 }
 
 priv fn agy_tool_names() -> Vec<str> {
@@ -220,7 +191,7 @@ priv fn configure_antigravity(
     purpose: str,
     model_opt: Option<str>,
     profile_base: Option<str>,
-) -> bool needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+) -> bool needs { std.sys.Fs } {
     let state: str = std.path.join(root.clone(), "state")
     let config: str = std.path.join(state.clone(), "config")
     let cli: str = std.path.join(state.clone(), "antigravity-cli")
@@ -371,48 +342,7 @@ pub fn antigravity_error_code(message: str) -> str {
 }
 
 priv fn previous_transcript(app: omega_notes.app.runtime.AppContext, vault_id: str, provider: str, request_id: str) -> Option<str> needs { std.sys.Fs } {
-    let chat: std.json.Value = try { omega_notes.ai.read_ai_chat(app, vault_id, provider)? } catch {
-        omega_notes.app.runtime.RuntimeError { .. } => return .None,
-    }
-    let messages_val: std.json.Value = omega_notes.ai.field_value(chat, "messages")
-    match messages_val {
-        std.json.Value.List { items } => {
-            let len: u64 = items.len()
-            let found_end: Option<u64> = .None
-            let idx: u64 = 0u64
-            while idx < len && found_end is .None {
-                let msg: std.json.Value = items.get(idx)
-                let mid: str = omega_notes.ai.field_str(msg, "id")
-                if mid == request_id {
-                    found_end = .Some(if idx > 0u64 { idx - 1u64 } else { 0u64 })
-                }
-                idx += 1u64
-            }
-            let end: u64 = match found_end {
-                .Some(value) => value,
-                .None => len,
-            }
-            let collected: Vec<str> = Vec.new()
-            let characters: u64 = 0u64
-            let i: u64 = end
-            while i > 0u64 && collected.len() < 40u64 {
-                i -= 1u64
-                let msg: std.json.Value = items.get(i)
-                let text: str = omega_notes.ai.field_str(msg.clone(), "text")
-                if text.is_empty() { continue }
-                let count: u64 = 0u64
-                for _c in text.chars() { count += 1u64 }
-                if characters + count > 60_000u64 { break }
-                characters += count
-                collected.push(std.json.Value.encode(msg))
-            }
-            if collected.len() == 0u64 { return .None }
-            collected.reverse()
-            let joined: str = std.text.join(collected, ",")
-            .Some("[${joined}]")
-        },
-        _ => .None,
-    }
+    omega_notes.ai.sessions.previous_transcript(app, vault_id, provider, request_id)
 }
 
 priv fn prompt_with_history(app: omega_notes.app.runtime.AppContext, vault_id: str, provider: str, request_id: str, purpose: str, text: str) -> str needs { std.sys.Fs } {
@@ -443,7 +373,7 @@ priv fn handle_bridge_connection(
     connection_id: str,
     link_answers: std.sync.Channel<str>,
     bridge_token: str,
-) -> () needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process, std.sys.Env } {
+) -> () needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Env } {
     try { std.sys.Net.set_nonblocking(fd, true)? } catch { std.sys.IoError { .. } => {} }
     let data: std.bytes.Bytes = std.bytes.Bytes.new()
     let start_ns: u64 = std.sys.Clock.now()
@@ -478,7 +408,7 @@ priv fn handle_bridge_connection(
                         if active_purpose != "chat" && !active_purpose.is_empty() {
                             .Err("AI_UNKNOWN_TOOL")
                         } else {
-                            omega_notes.ai_session.link_tool_approval(app, vault_id, active_request, connection_id, true, false, args, link_answers)
+                            omega_notes.ai_session.link_tool_approval(app, vault_id, active_request, connection_id, omega_notes.ai_session.ApprovalGate { active: true, cancelled: false }, args, link_answers)
                         }
                     } else if tool == "read_study_context" && active_purpose != "chat" && !active_purpose.is_empty() {
                         omega_notes.ai.read_study_context_tool(app, vault_id, active_request, args)
@@ -761,7 +691,7 @@ pub fn cli_worker(
     responses: std.sync.Sink<str>,
     link_answers: std.sync.Channel<str>,
     stop: Shared<Mutex<u64>>,
-) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net, http.Client, http.ClientFetchCtrl, std.sys.Env } {
+) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net, std.sys.Env } {
     let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context_mode(documents, cache, dev_mode)
     let listener: std.os.Fd = try { std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})? } catch {
         std.sys.IoError { .. } => return,

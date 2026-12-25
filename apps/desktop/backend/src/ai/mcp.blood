@@ -147,7 +147,7 @@ priv fn handle_message(
     let id_text: str = std.json.Value.encode(id_val)
     let method: str = field_str(message.clone(), "method")
     if method == "initialize" {
-        return .Some(json_line(id_text, "{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"omega-notes\",\"version\":\"0.8.15\"}}"))
+        return .Some(json_line(id_text, "{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"omega-notes\",\"version\":\"${omega_notes.updater_config.CURRENT_VERSION}\"}}"))
     }
     if method == "ping" {
         return .Some(json_line(id_text, "{}"))

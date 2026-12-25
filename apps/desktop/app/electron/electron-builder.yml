@@ -13,7 +13,7 @@ files:
   - app/electron/dist/**
   - "!app/electron/dist/smoke.mjs"
   - app/icons/**
-  - app/backend-commands.json
+  - app/commands.json
   - package.json
   - "!node_modules/**"
 extraMetadata:

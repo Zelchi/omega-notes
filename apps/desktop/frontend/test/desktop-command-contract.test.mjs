@@ -26,14 +26,16 @@ const extractBloodArgs = body => new Set([
 ].map(match => match[1]));
 
 test('backend commands match the shared allowlist, Blood dispatch, frontend consumers, Electron and Electrobun bridges', async () => {
-	const [allowlistText, dispatch, mainBlood, electron, electrobun, electrobunApi] = await Promise.all([
-		source('../../app/backend-commands.json'),
-		source('../../backend/src/dispatch.blood'),
-		source('../../backend/src/main.blood'),
+	const [allowlistText, dispatch, longCommands, protocolServer, electron, electrobun, electrobunApi] = await Promise.all([
+		source('../../app/commands.json'),
+		source('../../backend/src/protocol/dispatch.blood'),
+		source('../../backend/src/protocol/long_commands.blood'),
+		source('../../backend/src/protocol/server.blood'),
 		source('../../app/electron/src/main.ts'),
 		source('../../app/electrobun/src/bun/index.ts'),
 		source('../src/shared/lib/desktop-electrobun.ts'),
 	]);
+	const mainBlood = `${longCommands}\n${protocolServer}`;
 	const allowedCommands = JSON.parse(allowlistText);
 	const allDispatched = [...dispatch.matchAll(/^\s*if command == "([^"]+)"\s*\{/gm)].map(match => match[1]);
 	const hostInternalCommands = new Set(['resolve_note_image_path']);

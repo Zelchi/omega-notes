@@ -207,13 +207,13 @@ Desativar Recursos de IA remove esse estado de desfazer, mas mantém os links j�
 
 ## Ferramentas de consulta
 
-O catálogo e as descrições ficam em `apps/desktop/backend/src/ai/tools.blood`.
+O catálogo e as descrições ficam em `apps/desktop/backend/src/ai/tools/catalog.blood`.
 Codex recebe esse catálogo como ferramentas dinâmicas; Claude, OpenCode e Antigravity o consultam
 pelo MCP. As permissões desses dois provedores são geradas a partir do catálogo.
 Todas as consultas são de leitura e usam somente o vault autorizado.
 Resultados que identificam notas também incluem `reference`, com o link `[[ID]]`
 pronto para copiar na resposta; fontes de links sem destino usam `sourceReference`.
-As instruções compartilhadas em `ai/tools.blood` orientam os três provedores
+As instruções compartilhadas em `ai/tools/catalog.blood` orientam os três provedores
 a usar esses links também em listas, resumos e confirmações, em vez de apenas nomes em negrito.
 
 | Ferramenta | Consulta e limites |
@@ -283,11 +283,11 @@ exigirá um fluxo próprio de revisão e confirmação das alterações.
 - `apps/desktop/frontend/src/features/chat-with-ai/api/providers/codex.ts`: adaptador específico do Codex.
 - `apps/desktop/frontend/src/features/chat-with-ai/api/chat.repository.ts`: armazenamento comum dos dados do Chat.
 - `apps/desktop/frontend/src/app`: compõe a feature com o vault ativo e o salvamento pendente.
-- `apps/desktop/backend/src/ai_session.blood`: comandos AI, estado, provedores Codex/Claude/OpenCode/Antigravity e eventos.
-- `apps/desktop/backend/src/cli_session.blood` e `opencode_session.blood`: sessões CLI persistentes e streaming.
-- `apps/desktop/backend/src/mcp.blood`: servidor MCP e consulta de notas por ferramentas.
+- `apps/desktop/backend/src/ai/sessions/codex.blood`: sessão persistente Codex e eventos.
+- `apps/desktop/backend/src/ai/sessions/{common,cli,opencode}.blood`: sessões CLI persistentes, helpers compartilhados e streaming.
+- `apps/desktop/backend/src/ai/mcp.blood`: servidor MCP e consulta de notas por ferramentas.
 - `apps/desktop/backend/src/ai/chat.blood`: leitura e gravação atômica dos dados de IA por vault.
-- `apps/desktop/backend/src/ai/tools.blood`: catálogo, validação e despacho das consultas.
+- `apps/desktop/backend/src/ai/tools/{catalog,graph,mentions,runner}.blood`: catálogo, grafo, menções, validação e despacho das consultas.
 - `apps/desktop/backend/src/ai/study_context.blood` e `studies.blood`: contexto de estudo, geração e progresso.
 
 Na integração Codex, não é aberto um servidor HTTP. As ferramentas são registradas diretamente no

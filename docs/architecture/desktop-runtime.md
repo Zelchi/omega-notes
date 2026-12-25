@@ -9,13 +9,13 @@ O frontend consome uma API comum em `apps/desktop/frontend/src/shared/lib/deskto
 - No Windows (Electrobun), `desktop-electrobun.ts` implementa `window.omegaDesktop` sobre `electrobun/view` (RPC + servidor loopback tokenizado para imagens/drag-drop e `./pdfjs/`).
 - No navegador (dev/web), as implementações `browser-*.repository.ts` mantêm fallbacks locais.
 
-Ambos os hosts validam comandos contra a allowlist compartilhada `apps/desktop/app/backend-commands.json`, argumentos e URLs, e conversam com o backend Blood por `stdin`/`stdout` JSON-lines. O WebView não recebe acesso Node. Navegação externa, seletores de arquivo, comandos de janela e bandeja ficam no host.
+Ambos os hosts validam comandos contra a allowlist compartilhada `apps/desktop/app/commands.json`, argumentos e URLs, e conversam com o backend Blood por `stdin`/`stdout` JSON-lines. O WebView não recebe acesso Node. Navegação externa, seletores de arquivo, comandos de janela e bandeja ficam no host.
 
 Os canais de `stream_note_summaries` e `read_studies` podem continuar emitindo eventos depois da resposta RPC; `shared/lib/desktop.ts` os mantém registrados até o evento `exit`.
 
 ## Backend Blood
 
-`apps/desktop/backend` implementa o protocolo JSON-lines (`ready`, `id`/`result`/`error`, `protocolError`), o dispatch dos comandos, armazenamento local, vaults, mídia, IA, estudos e updater. Os nomes e campos de argumentos são conferidos entre os consumidores do frontend, `backend/src/dispatch.blood`/`main.blood` e `app/backend-commands.json` pelos testes de contrato `desktop-command-contract.test.mjs` e `desktop-channel-contract.test.mjs`.
+`apps/desktop/backend` implementa o protocolo JSON-lines (`ready`, `id`/`result`/`error`, `protocolError`) em `src/protocol/`, o dispatch dos comandos (`src/protocol/dispatch.blood`), armazenamento local (`src/storage/`), vaults (`src/vaults/`), mídia (`src/media/`), IA (`src/ai/`), estudos e updater (`src/updates/`). Os nomes e campos de argumentos são conferidos entre os consumidores do frontend, `backend/src/protocol/{dispatch,long_commands,server}.blood` e `app/commands.json` pelos testes de contrato `desktop-command-contract.test.mjs` e `desktop-channel-contract.test.mjs`.
 
 ## Mídia e drag-and-drop
 
@@ -29,12 +29,12 @@ Os canais de `stream_note_summaries` e `read_studies` podem continuar emitindo e
 
 ## Updater
 
-Linux e Windows compartilham o updater em `apps/desktop/backend/src/updates.blood`, consultando `native-latest.json` com assinatura Minisign (`apps/desktop/app/key.txt`):
+Linux e Windows compartilham o updater em `apps/desktop/backend/src/updates/` (`service.blood`, `minisign.blood`, `semver.blood`, `config.blood`), consultando `native-latest.json` com assinatura Minisign (`apps/desktop/app/key.txt`):
 
 - Linux: baixa `.deb`/`.rpm` (`packages.linux-x86_64`), valida Minisign e instala via APT/DNF com Polkit.
 - Windows: com `OMEGA_WINDOWS_UPDATER=1` (ativado pelo Electrobun), baixa `platforms["windows-x86_64"]` (`.exe`), valida Minisign e executa o NSIS com `/P /R`, mantendo compatibilidade com instalações Tauri `≤ v0.8.15`.
 
-`scripts/release.mjs prepare` sincroniza versão e chave em `electrobun.config.ts`, `package.blood` e `updater_config.blood`; `sign` assina e verifica os instaladores e monta o manifesto.
+`scripts/release.mjs prepare` sincroniza versão e chave em `electrobun.config.ts`, `package.blood` e `src/updates/config.blood`; `sign` assina e verifica os instaladores e monta o manifesto.
 
 ## Segurança
 

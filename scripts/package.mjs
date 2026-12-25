@@ -9,7 +9,7 @@ const root = resolve(here, '..');
 const desktop = join(root, 'apps/desktop');
 const app = join(desktop, 'app/electrobun');
 const release = join(desktop, 'release');
-const packaging = join(desktop, 'packaging');
+const packaging = join(app, 'packaging');
 const mode = process.argv[2] || (process.platform === 'win32' ? 'windows' : 'linux');
 
 if (!['linux', 'windows'].includes(mode)) {
@@ -135,7 +135,7 @@ try {
     await mkdir(release, { recursive: true });
     const output = join(release, `Omega.Notes_${version}_x64-setup.exe`);
     const makensis = process.env.MAKENSIS || 'makensis';
-    run(makensis, [`-DVERSION=${version}`, `-DSTAGE_DIR=${stageRoot}`, `-DOUT_FILE=${output}`, `-DLAUNCHER_REL=${launcherRelative}`, join(packaging, 'windows/installer.nsi')]);
+    run(makensis, [`-DVERSION=${version}`, `-DSTAGE_DIR=${stageRoot}`, `-DOUT_FILE=${output}`, `-DLAUNCHER_REL=${launcherRelative}`, join(packaging, 'installer.nsi')]);
     console.log(`Instalador Windows gerado: ${output}`);
 } finally {
     await rm(stageRoot, { recursive: true, force: true });

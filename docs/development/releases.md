@@ -17,7 +17,7 @@ Ambos os sistemas consultam o mesmo `native-latest.json` com a mesma chave Minis
 
 Ao enviar uma tag `vX.Y.Z`, o GitHub Actions compila Electron + Blood no Linux (`.deb`/`.rpm`) e Electrobun + Blood no Windows (NSIS `.exe`), assina os 3 instaladores, verifica todas as assinaturas com `omega-notes-backend --verify-update`, gera `native-latest.json` e publica a release.
 
-Atualize a versão em `apps/desktop/package.json`; `make release-prepare` (ou `bun scripts/release.mjs prepare`) sincroniza `app/electrobun/electrobun.config.ts`, `backend/package.blood` e `backend/src/updater_config.blood`. Acrescente `## vX.Y.Z` em `changelog.md` e envie a tag. O workflow:
+Atualize a versão em `apps/desktop/package.json`; `make release-prepare` (ou `bun scripts/release.mjs prepare`) sincroniza `app/electrobun/electrobun.config.ts`, `backend/package.blood` e `backend/src/updates/config.blood`. Acrescente `## vX.Y.Z` em `changelog.md` e envie a tag. O workflow:
 
 1. Compila e empacota Electron + Blood no Linux (`electron-builder` → `.deb`/`.rpm`) e Electrobun + Blood no Windows (`makensis` → `Omega.Notes_<ver>_x64-setup.exe`).
 2. Assina `.deb`, `.rpm` e `.exe` com `cargo packager signer sign` (usando `UPDATER_PRIVATE_KEY` / `UPDATER_PRIVATE_PASSWORD`) e verifica as 3 assinaturas com o binário Blood (`--verify-update`).

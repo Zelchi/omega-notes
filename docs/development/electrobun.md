@@ -1,6 +1,6 @@
 # Apps desktop: Electron (Linux) e Electrobun (Windows)
 
-O desktop usa **Electron** no Linux (`apps/desktop/app/electron`, empacotado com `electron-builder` em `.deb`/`.rpm`) e **Electrobun** no Windows (`apps/desktop/app/electrobun`, Edge WebView2 nativo + instalador NSIS em `apps/desktop/packaging/windows/installer.nsi`), ambos falando com o mesmo backend **Blood** (`apps/desktop/backend/`). A compatibilidade de atualização in-place para instalações `≤ v0.8.15` (Electron Linux e Tauri Windows) é mantida integralmente.
+O desktop usa **Electron** no Linux (`apps/desktop/app/electron`, empacotado com `electron-builder` em `.deb`/`.rpm`) e **Electrobun** no Windows (`apps/desktop/app/electrobun`, Edge WebView2 nativo + instalador NSIS em `apps/desktop/app/electrobun/packaging/installer.nsi`), ambos falando com o mesmo backend **Blood** (`apps/desktop/backend/`). A compatibilidade de atualização in-place para instalações `≤ v0.8.15` (Electron Linux e Tauri Windows) é mantida integralmente.
 
 ## Componentes
 
@@ -10,12 +10,12 @@ O desktop usa **Electron** no Linux (`apps/desktop/app/electron`, empacotado com
   - `src/bun/single-instance.ts`: Unix socket (`$XDG_RUNTIME_DIR` ou `/tmp`) no Linux; arquivo de lock + TCP loopback autenticado no Windows.
   - `src/bun/storage-migration.ts`: leitura de LevelDB legado (Electron Linux e WebView2 Tauri Windows, log/WriteBatch + tabelas `.ldb`/Snappy) com validação `validateStorageSnapshot`, backup `0600` e marcador idempotente `migrated-storage-v1.json`; mantém `--import-settings`. O teste `storage-migration.test.mjs` inclui um arquivo `.log` real produzido pelo Electron 45 (`test/fixtures/electron-leveldb/000003.log`).
   - `src/bun/tray.ts`: 4 ícones/labels dinâmicos e ações `omega-tray-action`.
-  - `src/bun/index.ts`: janela frameless/transparente, RPC `Electroview.defineRPC`, 19 comandos de host (+ `get_image_base_url`), allowlist compartilhada `app/backend-commands.json`, updater unificado e limpeza de instaladores.
-- `apps/desktop/app/backend-commands.json` — allowlist compartilhada dos comandos.
+  - `src/bun/index.ts`: janela frameless/transparente, RPC `Electroview.defineRPC`, 19 comandos de host (+ `get_image_base_url`), allowlist compartilhada `app/commands.json`, updater unificado e limpeza de instaladores.
+- `apps/desktop/app/commands.json` — allowlist compartilhada dos comandos.
 - `apps/desktop/frontend/src/shared/lib/desktop-electrobun.ts` — adaptador `window.omegaDesktop` sobre `electrobun/view` (RPC + staging de drag-drop).
 - `apps/desktop/backend/` — backend em Blood, compilado para `omega-notes-backend`.
 - `apps/desktop/app/electron/` — host Electron (Linux) e `electron-builder.yml` (`.deb`/`.rpm`).
-- `apps/desktop/packaging/windows/installer.nsi` — NSIS compatível com `/P /S /R /UPDATE /D=`, upgrade in-place do Tauri e chave Uninstall reutilizada.
+- `apps/desktop/app/electrobun/packaging/installer.nsi` — NSIS compatível com `/P /S /R /UPDATE /D=`, upgrade in-place do Tauri e chave Uninstall reutilizada.
 
 ## Comandos
 

@@ -95,7 +95,6 @@ pub fn dispatch(
     std.sys.Stdio,
     std.sys.TlsRoots,
     http.Client,
-    http.ClientFetchCtrl,
     http.HostLookup,
 }
     fails { DispatchError }

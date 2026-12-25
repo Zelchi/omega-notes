@@ -1,0 +1,449 @@
+namespace omega_notes.ai.ai_tests
+
+test "cli versions and antigravity errors map like the Rust provider" {
+    assert omega_notes.ai.cli_version_error("claude", "2.1.248 (Claude Code)") is .None
+    assert omega_notes.ai.cli_version_error("claude", "2.1.247") == .Some("AI_CLAUDE_VERSION_REQUIRED")
+    assert omega_notes.ai.cli_version_error("opencode", "2.0.1") is .None
+    assert omega_notes.ai.cli_version_error("opencode", "1.9.0") == .Some("AI_OPENCODE_V2_REQUIRED")
+    assert omega_notes.ai.cli_version_error("antigravity", "1.4.2") is .None
+    assert omega_notes.ai.cli_version_error("antigravity", "1.4.1") == .Some("AI_ANTIGRAVITY_VERSION_REQUIRED")
+    assert omega_notes.cli_session.antigravity_error_code("invalid utf-8 output") == "AI_ANTIGRAVITY_ENCODING_FAILED"
+    assert omega_notes.cli_session.antigravity_error_code("MCP server failed to start") == "AI_ANTIGRAVITY_MCP_FAILED"
+    assert omega_notes.cli_session.antigravity_error_code("HTTP 429 quota exceeded") == "AI_ANTIGRAVITY_LIMIT_REACHED"
+    assert omega_notes.cli_session.antigravity_error_code("401 unauthenticated") == "AI_ANTIGRAVITY_AUTH_FAILED"
+    assert omega_notes.cli_session.antigravity_error_code("403 permission denied") == "AI_ANTIGRAVITY_ACCESS_DENIED"
+    assert omega_notes.cli_session.antigravity_error_code("model not available") == "AI_ANTIGRAVITY_MODEL_UNAVAILABLE"
+    assert omega_notes.cli_session.antigravity_error_code("network connection refused") == "AI_ANTIGRAVITY_CONNECTION_FAILED"
+    assert omega_notes.cli_session.antigravity_error_code("something else") == "AI_ANTIGRAVITY_REQUEST_FAILED"
+}
+
+test "cli workspace resolution and antigravity cleanup stay isolated" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-cli-ws")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "CLI")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+        let app_dir: str = omega_notes.app.runtime.app_directory(app)?
+        let claude_path: str = match omega_notes.cli_session.resolve_cli_workspace(app_dir.clone(), vault_id.clone(), "claude", "chat", "") {
+            .Some(path) => path,
+            .None => fail omega_notes.app.runtime.error("claude workspace"),
+        }
+        assert claude_path.ends_with("/ia/claude-workspace") && omega_notes.storage.is_safe_directory(claude_path)
+        let agy_path: str = match omega_notes.cli_session.resolve_cli_workspace(app_dir.clone(), vault_id.clone(), "antigravity", "chat", "") {
+            .Some(path) => path,
+            .None => fail omega_notes.app.runtime.error("antigravity workspace"),
+        }
+        assert agy_path.ends_with("/.key/antigravity/${vault_id}") && omega_notes.storage.is_safe_directory(agy_path)
+        let request_id: str = std.Uuid.v7()?.text()
+        let study_path: str = match omega_notes.cli_session.resolve_cli_workspace(app_dir.clone(), vault_id.clone(), "claude", "study", request_id.clone()) {
+            .Some(path) => path,
+            .None => fail omega_notes.app.runtime.error("study workspace"),
+        }
+        assert study_path.ends_with("/study-sessions/${request_id}") && omega_notes.storage.is_safe_directory(study_path)
+        assert omega_notes.cli_session.resolve_cli_workspace(app_dir.clone(), vault_id.clone(), "claude", "study", "not-a-uuid") is .None
+        let open_path: str = match omega_notes.cli_session.resolve_cli_workspace(app_dir, vault_id, "opencode", "chat", "") {
+            .Some(path) => path,
+            .None => fail omega_notes.app.runtime.error("opencode workspace"),
+        }
+        assert open_path.ends_with("/ia/opencode-workspace")
+        let marker: str = std.path.join(agy_path.clone(), "marker.txt")
+        try { std.sys.Fs.write(marker.clone(), std.bytes.of_str("x"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        assert omega_notes.cli_session.clean_antigravity_root(agy_path.clone())
+        assert !omega_notes.storage.file_exists(marker)
+        assert omega_notes.storage.is_safe_directory(agy_path)
+    }
+}
+
+test "windows login command quoting and stdout lock path are portable" {
+    provide { std.sys.Host } {
+        let claude_cmd = omega_notes.ai.windows_login_command("powershell.exe", "C:\\Program Files\\Claude\\claude.exe", "claude")
+        assert claude_cmd.program == "powershell.exe"
+        assert (claude_cmd.args.get_cloned(0) ?? "") == "-NoProfile"
+        assert (claude_cmd.args.get_cloned(1) ?? "") == "-NoExit"
+        assert (claude_cmd.args.get_cloned(2) ?? "") == "-Command"
+        assert (claude_cmd.args.get_cloned(3) ?? "") == "& 'C:\\Program Files\\Claude\\claude.exe' auth login"
+        let agy_cmd = omega_notes.ai.windows_login_command("powershell.exe", "C:\\O'Brien\\agy.exe", "antigravity")
+        assert (agy_cmd.args.get_cloned(3) ?? "") == "& 'C:\\O''Brien\\agy.exe'"
+        let lock_path: str = omega_notes.protocol_io.stdout_lock_path(4321u32)
+        assert lock_path.ends_with("omega-notes-4321-stdout.lock")
+        assert !lock_path.contains("/tmp/") || std.os.target() is .Linux
+    }
+}
+
+test "ai installed providers and cli connection validation work" {
+    provide { std.sys.Host } {
+        let installed: std.json.Value = omega_notes.ai.ai_installed_providers()
+        assert installed.is_object()
+        let text: str = std.json.Value.encode(installed)
+        assert text.contains("codex") && text.contains("claude") && text.contains("opencode") && text.contains("antigravity")
+        let app = omega_notes.app.runtime.new_app_context("/tmp/opencode/ai-docs", "/tmp/opencode/ai-cache")
+        let invalid: bool = try { let _ = omega_notes.ai.ai_cli_connect(mut app, "codex")?; false } catch { omega_notes.app.runtime.RuntimeError { message } => message == "AI_INVALID_PROVIDER" }
+        assert invalid
+        let status_err: bool = try { let _ = omega_notes.ai.ai_cli_status(app, "claude")?; false } catch { omega_notes.app.runtime.RuntimeError { message } => message == "AI_DISCONNECTED" }
+        assert status_err
+    }
+}
+
+test "ai note tools list recent and read many with per-note errors" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-ai-tools")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+        let note: omega_notes.notes.StudyNote = omega_notes.notes.commands.create_note(app, "Ferramenta", .None)?
+        let empty_args: std.json.Value = std.json.Value.parse("{}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let recent_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "get_recent_notes", empty_args)
+        let recent: std.json.Value = match recent_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let recent_text: str = std.json.Value.encode(recent)
+        assert recent_text.contains(note.id.clone()) && recent_text.contains("Ferramenta")
+        let ids_args: std.json.Value = std.json.Value.parse("{\"noteIds\":[\"${note.id}\",\"00000000-0000-7000-8000-000000000000\"]}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let many_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "read_notes", ids_args)
+        let many: std.json.Value = match many_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let many_text: str = std.json.Value.encode(many)
+        assert many_text.contains("AI_CONTENT_EMPTY") && many_text.contains("AI_NOTE_NOT_FOUND")
+        let missing_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"00000000-0000-7000-8000-000000000000\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let missing_res = omega_notes.ai.run_note_tool(app, vault_id, "read_note", missing_args)
+        let missing_code: str = match missing_res { .Ok(_) => "", .Err(code) => code }
+        assert missing_code == "AI_NOTE_NOT_FOUND"
+    }
+}
+
+test "ai note tools outline and read note section" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-ai-structure")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+        let (notes_dir, backups_dir) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+        let markup: str = "Antes\n# Título\ncorpo\n## Sub\nmais\n```\n# não título\n```\nfim"
+        let doc: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+            version: 1,
+            page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
+            elements: [omega_notes.notes.NoteElement.Text {
+                id: std.Uuid.v7()?.text(),
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 100.0,
+                text: markup,
+                alignment: .Left,
+            }],
+        }
+        let note_id: str = std.Uuid.v7()?.text()
+        let _ = omega_notes.notes.write_note(notes_dir, backups_dir, note_id.clone(), "Estruturada", doc)?
+        let outline_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let outline_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "get_note_outline", outline_args)
+        let outline: std.json.Value = match outline_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let outline_text: str = std.json.Value.encode(outline)
+        assert outline_text.contains("\"total\":2")
+        assert outline_text.contains("Título") && outline_text.contains("Sub")
+        let section_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\",\"sectionId\":1}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let section_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "read_note_section", section_args)
+        let section: std.json.Value = match section_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let section_text: str = std.json.Value.encode(section)
+        assert section_text.contains("corpo") && section_text.contains("## Sub") && section_text.contains("não título")
+        let missing_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\",\"sectionId\":99}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let missing_res = omega_notes.ai.run_note_tool(app, vault_id, "read_note_section", missing_args)
+        let missing_code: str = match missing_res { .Ok(_) => "", .Err(code) => code }
+        assert missing_code == "AI_SECTION_NOT_FOUND"
+    }
+}
+
+test "ai note tool reads kanban board with filters and positions" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-ai-kanban")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+        let item: omega_notes.vaults.kanban.Item = omega_notes.vaults.kanban.Item {
+            id: std.Uuid.v7()?.text(),
+            title: "Cartão IA",
+            status: .ToDo,
+            priority: .High,
+            labels: ["ia", "teste"],
+            due_date: .Some("2026-01-01"),
+        }
+        let limits: Map<str, u64> = Map.new<str, u64>()
+        limits.insert("toDo", 3u64)
+        omega_notes.vaults.kanban.save_kanban(app, vault_id.clone(), [item], limits)?
+        let args: std.json.Value = std.json.Value.parse("{\"column\":\"toDo\",\"priority\":\"high\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let result = omega_notes.ai.run_note_tool(app, vault_id.clone(), "get_kanban_board", args)
+        let board: std.json.Value = match result { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let text: str = std.json.Value.encode(board)
+        assert text.contains("Cartão IA") && text.contains("\"column\":\"toDo\"") && text.contains("\"priority\":\"high\"")
+        assert text.contains("2026-01-01") && text.contains("\"wipLimit\":3") && text.contains("\"total\":1")
+        let bad_args: std.json.Value = std.json.Value.parse("{\"offset\":5}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let bad_res = omega_notes.ai.run_note_tool(app, vault_id, "get_kanban_board", bad_args)
+        let bad_code: str = match bad_res { .Ok(_) => "", .Err(code) => code }
+        assert bad_code == "AI_OFFSET_OUT_OF_RANGE"
+    }
+}
+
+test "ai note tools connections overview unresolved and path" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-ai-connections")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+        let (notes_dir, backups_dir) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+        let id_a: str = std.Uuid.v7()?.text()
+        let id_b: str = std.Uuid.v7()?.text()
+        let doc_a: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+            version: 1,
+            page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
+            elements: [omega_notes.notes.NoteElement.Text {
+                id: std.Uuid.v7()?.text(),
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 100.0,
+                text: "Ver [[${id_b}]] e [[missing-target]]",
+                alignment: .Left,
+            }],
+        }
+        let doc_b: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+            version: 1,
+            page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
+            elements: [omega_notes.notes.NoteElement.Text {
+                id: std.Uuid.v7()?.text(),
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 100.0,
+                text: "fim",
+                alignment: .Left,
+            }],
+        }
+        let _ = omega_notes.notes.write_note(notes_dir.clone(), backups_dir.clone(), id_a.clone(), "Origem", doc_a)?
+        let _ = omega_notes.notes.write_note(notes_dir, backups_dir, id_b.clone(), "Destino", doc_b)?
+        let overview_args: std.json.Value = std.json.Value.parse("{}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let overview_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "get_vault_overview", overview_args)
+        let overview: std.json.Value = match overview_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let overview_text: str = std.json.Value.encode(overview)
+        assert overview_text.contains("\"noteCount\":2") && overview_text.contains("\"directedReferences\":1")
+        assert overview_text.contains("\"connectionCount\":1") && overview_text.contains("\"unresolvedLinkCount\":1")
+        let conn_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${id_a}\",\"direction\":\"outgoing\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let conn_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "list_note_connections", conn_args)
+        let conn: std.json.Value = match conn_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let conn_text: str = std.json.Value.encode(conn)
+        assert conn_text.contains(id_b.clone()) && conn_text.contains("\"outgoing\":true")
+        let unresolved_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${id_a}\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let unresolved_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "find_unresolved_links", unresolved_args)
+        let unresolved: std.json.Value = match unresolved_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let unresolved_text: str = std.json.Value.encode(unresolved)
+        assert unresolved_text.contains("missing-target") && unresolved_text.contains("\"total\":1")
+        let path_args: std.json.Value = std.json.Value.parse("{\"sourceId\":\"${id_a}\",\"targetId\":\"${id_b}\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let path_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "find_connection_path", path_args)
+        let path: std.json.Value = match path_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let path_text: str = std.json.Value.encode(path)
+        assert path_text.contains("\"found\":true") && path_text.contains("\"distance\":1")
+        let rev_args: std.json.Value = std.json.Value.parse("{\"sourceId\":\"${id_b}\",\"targetId\":\"${id_a}\",\"direction\":\"outgoing\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let rev_res = omega_notes.ai.run_note_tool(app, vault_id, "find_connection_path", rev_args)
+        let rev: std.json.Value = match rev_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let rev_text: str = std.json.Value.encode(rev)
+        assert rev_text.contains("\"found\":false")
+    }
+}
+
+test "ai note tools index and read markdown segments" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-ai-segments")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+        let (notes_dir, backups_dir) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+        let markup: str = "# Seção\nparágrafo\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n```\n# não título\n```\nfim"
+        let doc: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+            version: 1,
+            page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
+            elements: [omega_notes.notes.NoteElement.Text {
+                id: std.Uuid.v7()?.text(),
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 100.0,
+                text: markup,
+                alignment: .Left,
+            }],
+        }
+        let note_id: str = std.Uuid.v7()?.text()
+        let _ = omega_notes.notes.write_note(notes_dir, backups_dir, note_id.clone(), "Segmentos", doc)?
+        let segs_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let segs_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "get_note_segments", segs_args)
+        let segs: std.json.Value = match segs_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let segs_text: str = std.json.Value.encode(segs)
+        assert segs_text.contains("\"total\":3") && segs_text.contains("\"kind\":\"table\"")
+        assert segs_text.contains("Seção") && segs_text.contains("Tabela 1")
+        let read_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\",\"segmentId\":2}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let read_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "read_note_segment", read_args)
+        let read: std.json.Value = match read_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let read_text: str = std.json.Value.encode(read)
+        assert read_text.contains("| 1 | 2 |") && read_text.contains("\"segmentId\":2")
+        let bad_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\",\"segmentId\":99}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let bad_res = omega_notes.ai.run_note_tool(app, vault_id, "read_note_segment", bad_args)
+        let bad_code: str = match bad_res { .Ok(_) => "", .Err(code) => code }
+        assert bad_code == "AI_SEGMENT_NOT_FOUND"
+    }
+}
+
+test "ai link note mentions prepares patches, validates revision and protection, and unlinks" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-ai-link")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+        let (notes_dir, backups_dir) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+        let id_a: str = std.Uuid.v7()?.text()
+        let id_b: str = std.Uuid.v7()?.text()
+        let doc_a: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+            version: 1,
+            page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
+            elements: [omega_notes.notes.NoteElement.Text { id: std.Uuid.v7()?.text(), x: 0.0, y: 0.0, width: 100.0, height: 100.0, text: "Ver agente confiável", alignment: .Left }],
+        }
+        let doc_b: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+            version: 1,
+            page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
+            elements: [omega_notes.notes.NoteElement.Text { id: std.Uuid.v7()?.text(), x: 0.0, y: 0.0, width: 100.0, height: 100.0, text: "Destino", alignment: .Left }],
+        }
+        let note_a = omega_notes.notes.write_note(notes_dir.clone(), backups_dir.clone(), id_a.clone(), "Origem", doc_a)?
+        let _ = omega_notes.notes.write_note(notes_dir.clone(), backups_dir.clone(), id_b.clone(), "Destino", doc_b)?
+        let rev: str = omega_notes.ai.ai_note_revision(note_a.clone())
+        let args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${id_a}\",\"revision\":\"${rev}\",\"mentions\":[{\"start\":4,\"end\":10,\"text\":\"agente\",\"targetId\":\"${id_b}\"}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let patch_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "link_note_mentions", args)
+        let patch: std.json.Value = match patch_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let patch_text: str = std.json.Value.encode(patch)
+        assert patch_text.contains("[[${id_b}|agente]]") && patch_text.contains("\"label\":\"agente\"") && patch_text.contains("\"operation\":\"link\"")
+        let stale_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${id_a}\",\"revision\":\"stale\",\"mentions\":[{\"start\":4,\"end\":10,\"text\":\"agente\",\"targetId\":\"${id_b}\"}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let stale_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "link_note_mentions", stale_args)
+        let stale_code: str = match stale_res { .Ok(_) => "", .Err(code) => code }
+        assert stale_code.starts_with("AI_NOTE_REVISION_MISMATCH")
+        let doc_link: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+            version: 1,
+            page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
+            elements: [omega_notes.notes.NoteElement.Text { id: std.Uuid.v7()?.text(), x: 0.0, y: 0.0, width: 100.0, height: 100.0, text: "Ver [[${id_b}|agente]] fim", alignment: .Left }],
+        }
+        let note_c = omega_notes.notes.write_note(notes_dir, backups_dir, std.Uuid.v7()?.text(), "Com link", doc_link)?
+        let rev_c: str = omega_notes.ai.ai_note_revision(note_c.clone())
+        let protected_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_c.id}\",\"revision\":\"${rev_c}\",\"mentions\":[{\"start\":${4 + 2 + id_b.len() + 1},\"end\":${4 + 2 + id_b.len() + 1 + 6},\"text\":\"agente\",\"targetId\":\"${id_b}\"}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let protected_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "link_note_mentions", protected_args)
+        let protected_code: str = match protected_res { .Ok(_) => "", .Err(code) => code }
+        assert protected_code.starts_with("AI_PROTECTED_TEXT")
+        let link_text: str = "[[${id_b}|agente]]"
+        let unlink_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_c.id}\",\"revision\":\"${rev_c}\",\"operation\":\"unlink\",\"mentions\":[{\"start\":4,\"end\":${4 + link_text.len()},\"text\":\"[[${id_b}|agente]]\",\"targetId\":\"${id_b}\"}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let unlink_res = omega_notes.ai.run_note_tool(app, vault_id, "link_note_mentions", unlink_args)
+        let unlink: std.json.Value = match unlink_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let unlink_text: str = std.json.Value.encode(unlink)
+        assert unlink_text.contains("\"operation\":\"unlink\"") && unlink_text.contains("Ver agente fim")
+    }
+}
+
+test "ai study context prepare validate read and release lifecycle" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-ai-study")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+        let (notes_dir, backups_dir) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+        let text: str = "Linha um com muitas palavras para estudar e revisar o conteúdo com calma agora.\nLinha dois com muitas palavras para estudar e revisar o conteúdo com calma agora.\nLinha três com muitas palavras para estudar e revisar o conteúdo com calma agora.\nLinha quatro com muitas palavras para estudar e revisar o conteúdo com calma agora."
+        let doc: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+            version: 1,
+            page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
+            elements: [omega_notes.notes.NoteElement.Text { id: std.Uuid.v7()?.text(), x: 0.0, y: 0.0, width: 100.0, height: 100.0, text: text.clone(), alignment: .Left }],
+        }
+        let note_id: str = std.Uuid.v7()?.text()
+        let _ = omega_notes.notes.write_note(notes_dir.clone(), backups_dir.clone(), note_id.clone(), "Estudo", doc.clone())?
+        let request_id: str = std.Uuid.v7()?.text()
+        let items: std.json.Value = std.json.Value.parse("[{\"itemId\":\"item-1\",\"candidateId\":\"${note_id}\",\"noteId\":\"${note_id}\",\"sourceIds\":[\"${note_id}\"],\"supportingNoteIds\":[]}]") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let prepared: std.json.Value = omega_notes.ai.prepare_study_context(app, vault_id.clone(), request_id.clone(), items)?
+        assert prepared.is_null()
+        let validated: std.json.Value = omega_notes.ai.validate_study_context(app, vault_id.clone(), request_id.clone())?
+        assert validated.is_null()
+        let list_args: std.json.Value = std.json.Value.parse("{\"itemId\":\"item-1\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let listed_res = omega_notes.ai.read_study_context_tool(app, vault_id.clone(), request_id.clone(), list_args)
+        let listed: std.json.Value = match listed_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let listed_text: str = std.json.Value.encode(listed)
+        assert listed_text.contains("prepared-study-context") && listed_text.contains("\"sourceId\":\"N1\"")
+        assert listed_text.contains("\"primarySourceId\":\"N1\"") && listed_text.contains("\"totalNotes\":1")
+        let source_args: std.json.Value = std.json.Value.parse("{\"itemId\":\"item-1\",\"sourceId\":\"N1\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let source_res = omega_notes.ai.read_study_context_tool(app, vault_id.clone(), request_id.clone(), source_args)
+        let source: std.json.Value = match source_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let source_text: str = std.json.Value.encode(source)
+        assert source_text.contains("Linha um com muitas palavras") && source_text.contains("\"totalSegments\"")
+        let segment_args: std.json.Value = std.json.Value.parse("{\"itemId\":\"item-1\",\"sourceId\":\"N1\",\"segmentId\":1}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let segment_res = omega_notes.ai.read_study_context_tool(app, vault_id.clone(), request_id.clone(), segment_args)
+        let segment: std.json.Value = match segment_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let segment_text: str = std.json.Value.encode(segment)
+        assert segment_text.contains("\"segmentId\":1") && segment_text.contains("Linha um")
+        let doc_changed: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+            version: 1,
+            page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
+            elements: [omega_notes.notes.NoteElement.Text { id: std.Uuid.v7()?.text(), x: 0.0, y: 0.0, width: 100.0, height: 100.0, text: "${text} mudou", alignment: .Left }],
+        }
+        let _ = omega_notes.notes.write_note(notes_dir, backups_dir, note_id, "Estudo", doc_changed)?
+        let changed_code: str = try { let _ = omega_notes.ai.validate_study_context(app, vault_id.clone(), request_id.clone())?; "" } catch { omega_notes.app.runtime.RuntimeError { message } => message }
+        assert changed_code == "STUDY_SOURCES_CHANGED"
+        omega_notes.ai.release_study_context(app, request_id.clone())
+        let missing_code: str = try { let _ = omega_notes.ai.validate_study_context(app, vault_id, request_id)?; "" } catch { omega_notes.app.runtime.RuntimeError { message } => message }
+        assert missing_code == "AI_STUDY_CONTEXT_UNAVAILABLE"
+    }
+}
+
+test "studies streaming events and progress save validate and round trip" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-ai-studies")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let study_id: str = std.Uuid.v7()?.text()
+        let source_id: str = std.Uuid.v7()?.text()
+        let deck: std.json.Value = std.json.Value.parse("{\"id\":\"${study_id}\",\"kind\":\"flashcards\",\"title\":\"Deck\",\"createdAt\":1700000000000,\"sourceNoteId\":\"${source_id}\",\"items\":[{\"question\":\"Pergunta?\",\"answer\":\"Resposta\",\"options\":[],\"correctIndex\":null,\"explanation\":\"\",\"sources\":[\"${source_id}\"]}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        omega_notes.ai.save_study(app, vault_id.clone(), deck)?
+        let progress: std.json.Value = std.json.Value.parse("{\"items\":[{\"itemIndex\":0,\"attempts\":1,\"correct\":1,\"timeouts\":0,\"lastOutcome\":\"correct\",\"lastReviewedAt\":1700000000000,\"dueAt\":1700086400000,\"intervalDays\":1,\"streak\":1}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        omega_notes.ai.save_study_progress(app, vault_id.clone(), study_id.clone(), "flashcards", progress)?
+        let read: std.json.Value = omega_notes.ai.read_study(app, vault_id.clone(), study_id.clone(), "flashcards")?
+        let read_text: str = std.json.Value.encode(read)
+        assert read_text.contains("\"attempts\":1") && read_text.contains("\"intervalDays\":1")
+        let (events, total) = omega_notes.ai.read_studies_events(app, vault_id.clone())?
+        assert total == 1u64
+        let joined: str = std.text.join(events, ",")
+        assert joined.contains("\"kind\":\"item\"") && joined.contains("\"hasReport\":false") && joined.contains("\"attempts\":1")
+        let invalid_progress: std.json.Value = std.json.Value.parse("{\"items\":[{\"itemIndex\":0,\"attempts\":0,\"correct\":0,\"timeouts\":0,\"lastOutcome\":\"correct\",\"lastReviewedAt\":1700000000000,\"dueAt\":1700086400000,\"intervalDays\":1,\"streak\":0}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let invalid_code: str = try { omega_notes.ai.save_study_progress(app, vault_id, study_id, "flashcards", invalid_progress)?; "" } catch { omega_notes.app.runtime.RuntimeError { message } => message }
+        assert invalid_code == "STUDY_STORAGE_FAILED"
+    }
+}

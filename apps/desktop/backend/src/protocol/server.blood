@@ -1,0 +1,336 @@
+namespace omega_notes.protocol
+
+@derive(std.Json)
+pub struct Request {
+    pub id: u64
+    pub command: str
+    pub args: std.json.Value = std.json.Value.Null
+}
+
+pub fn channel_id(args: std.json.Value, key: str) -> Option<str> {
+    let value_opt: Option<std.json.Value> = try { .Some(args.get(key)?) } catch { NotFound { .. } => .None }
+    match value_opt {
+        .Some(value) => match value.get_view("__omegaChannel") {
+            .Some(channel) => channel.as_str(),
+            .None => .None,
+        },
+        .None => .None,
+    }
+}
+
+pub fn valid_uuid_text(value: str) -> bool {
+    try {
+        let _ = std.Uuid.parse(value)?
+        true
+    } catch {
+        std.Malformed { .. } => false,
+    }
+}
+
+pub fn arg_str_result(args: std.json.Value, key: str) -> Result<str, str> {
+    match args.get_view(key) {
+        .Some(value) => match value.as_str() {
+            .Some(text) => .Ok(text),
+            .None => .Err("Invalid argument ${key}".clone()),
+        },
+        .None => .Err("Invalid argument ${key}".clone()),
+    }
+}
+
+pub fn arg_opt_str_result(args: std.json.Value, key: str) -> Result<Option<str>, str> {
+    match args.get_view(key) {
+        .Some(value) => if value.is_null() {
+            .Ok(.None)
+        } else {
+            match value.as_str() {
+                .Some(text) => .Ok(.Some(text)),
+                .None => .Err("Invalid argument ${key}".clone()),
+            }
+        },
+        .None => .Ok(.None),
+    }
+}
+
+pub fn arg_bool_result(args: std.json.Value, key: str) -> Result<bool, str> {
+    match args.get_view(key) {
+        .Some(value) => match value.as_bool() {
+            .Some(flag) => .Ok(flag),
+            .None => .Err("Invalid argument ${key}".clone()),
+        },
+        .None => .Err("Invalid argument ${key}".clone()),
+    }
+}
+
+pub fn json_from<T: std.Json>(value: T) -> std.json.Value {
+    let text: str = std.json.encode<T>(value)
+    try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => std.json.Value.Null }
+}
+
+priv fn is_ai_codex_command(command: str) -> bool {
+    command == "ai_connect"
+        || command == "ai_status"
+        || command == "ai_login"
+        || command == "ai_models"
+        || command == "ai_send"
+        || command == "ai_steer"
+        || command == "ai_cancel"
+        || command == "ai_disconnect"
+}
+
+priv fn dispatch_to_worker(
+    requests: std.sync.Sink<str>,
+    responses: std.sync.Channel<str>,
+    move line: str,
+) -> str {
+    let _ = requests.send(move line)
+    let outcome: Result<str, str> = try { .Ok(responses.recv()?) } catch { _ => .Err("closed") }
+    match outcome {
+        .Ok(response) => response,
+        .Err(_) => "",
+    }
+}
+
+priv fn process_line(
+    state: std.sync.Shared<std.sync.Mutex<omega_notes.app.runtime.AppContext>>,
+    line: str,
+    ai_requests: std.sync.Sink<str>,
+    ai_responses: std.sync.Channel<str>,
+    codex_link_answers: std.sync.Sink<str>,
+    cli_link_answers: std.sync.Sink<str>,
+    cli_requests: std.sync.Sink<str>,
+    cli_responses: std.sync.Channel<str>,
+    long_requests: std.sync.Sink<str>,
+    radio_sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>>,
+) -> () needs {
+    std.sys.Fs,
+    std.sys.Env,
+    std.sys.Process,
+    std.sys.Random,
+    std.sys.Clock,
+    std.sys.Net,
+    std.sys.Poll,
+    std.sys.Stdio,
+    std.sys.TlsRoots,
+    http.Client,
+    http.HostLookup,
+} {
+    let trimmed: str = line.trim()
+    if trimmed.is_empty() {
+        return
+    }
+    let request: Request = try {
+        std.json.decode<Request>(trimmed)?
+    } catch {
+        std.json.Bad { .. } => {
+            omega_notes.protocol_io.write_protocol_error("Invalid backend request")
+            return
+        },
+    }
+    if is_long_command(request.command.clone()) {
+        let payload: str = trimmed.clone()
+        let _ = long_requests.send(move payload)
+        return
+    }
+    if request.command == "ai_cli_send" || request.command == "ai_cli_cancel" || request.command == "ai_cli_disconnect" {
+        let provider: str = omega_notes.ai.field_str(request.args.clone(), "providerId")
+        if provider == "claude" || provider == "antigravity" || provider == "opencode" {
+            if request.command == "ai_cli_send" {
+                let conn_opt: Option<str> = std.sync.Shared.with_mutex(state, { app => app.ai.cli_connections.lookup(provider.clone()) })
+                if conn_opt is .None {
+                    omega_notes.protocol_io.write_error(request.id, "AI_DISCONNECTED") catch { std.sys.IoError { .. } => {} }
+                    return
+                }
+                let connection_id: str = conn_opt ?? ""
+                let vault_id: str = omega_notes.ai.field_str(request.args.clone(), "vaultId")
+                let request_id: str = omega_notes.ai.field_str(request.args.clone(), "requestId")
+                let text: str = omega_notes.ai.field_str(request.args.clone(), "text")
+                let model_val: std.json.Value = omega_notes.ai.field_value(request.args.clone(), "model")
+                let effort_val: std.json.Value = omega_notes.ai.field_value(request.args.clone(), "effort")
+                let purpose: str = omega_notes.ai.field_str(request.args.clone(), "purpose")
+                let forwarded_line: str = "{\"id\":${request.id},\"command\":\"ai_cli_send\",\"args\":{\"providerId\":${std.json.encode<str>(provider)},\"vaultId\":${std.json.encode<str>(vault_id)},\"requestId\":${std.json.encode<str>(request_id)},\"text\":${std.json.encode<str>(text)},\"model\":${std.json.Value.encode(model_val)},\"effort\":${std.json.Value.encode(effort_val)},\"purpose\":${std.json.encode<str>(purpose)},\"connectionId\":${std.json.encode<str>(connection_id)}}}"
+                let response: str = dispatch_to_worker(cli_requests, cli_responses, forwarded_line)
+                omega_notes.protocol_io.write_line("${response}\n") catch { std.sys.IoError { .. } => {} }
+                return
+            }
+            if request.command == "ai_cli_disconnect" {
+                std.sync.Shared.with_mutex(state, { mut app => { let _ = app.ai.cli_connections.remove(provider.clone()) } })
+            }
+            let response: str = dispatch_to_worker(cli_requests, cli_responses, trimmed.clone())
+            omega_notes.protocol_io.write_line("${response}\n") catch { std.sys.IoError { .. } => {} }
+            return
+        }
+    }
+    if request.command == "complete_ai_link_request" {
+        let valid: bool = true
+        for key in ["ticket", "connectionId", "vaultId", "requestId"] {
+            match arg_str_result(request.args.clone(), key.clone()) {
+                .Ok(_) => {},
+                .Err(message) => {
+                    omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }
+                    valid = false
+                },
+            }
+        }
+        if valid {
+            match arg_bool_result(request.args.clone(), "approved") {
+                .Ok(_) => {},
+                .Err(message) => {
+                    omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }
+                    valid = false
+                },
+            }
+        }
+        if valid {
+            match request.args.get_view("error") {
+                .Some(value) if !value.is_null() => match value.as_str() {
+                    .Some(_) => {},
+                    .None => {
+                        omega_notes.protocol_io.write_error(request.id, "Invalid argument error") catch { std.sys.IoError { .. } => {} }
+                        valid = false
+                    },
+                },
+                _ => {},
+            }
+        }
+        if valid {
+            let connection_id: str = match arg_str_result(request.args.clone(), "connectionId") {
+                .Ok(value) => value,
+                .Err(_) => "",
+            }
+            let routing: (bool, bool) = std.sync.Shared.with_mutex(state, { app =>
+                let is_codex: bool = match app.ai.codex_connection_id {
+                    .Some(id) => id == connection_id,
+                    .None => false,
+                }
+                let mut_is_cli: bool = false
+                for key in app.ai.cli_connections.keys_view() {
+                    match app.ai.cli_connections.lookup(key.clone()) {
+                        .Some(id) => if id == connection_id { mut_is_cli = true },
+                        .None => {},
+                    }
+                }
+                (is_codex, mut_is_cli)
+            })
+            let is_codex: bool = routing.0
+            let mut_is_cli: bool = routing.1
+            let payload: str = trimmed.clone()
+            if is_codex {
+                let _ = codex_link_answers.send(move payload)
+            } else if mut_is_cli {
+                let _ = cli_link_answers.send(move payload)
+            }
+            omega_notes.protocol_io.write_result(request.id, std.json.Value.Null) catch { std.sys.IoError { .. } => {} }
+        }
+        return
+    }
+    if is_ai_codex_command(request.command.clone()) {
+        let payload: str = trimmed.clone()
+        let _ = ai_requests.send(move payload)
+        let outcome: Result<str, str> = try { .Ok(ai_responses.recv()?) } catch { _ => .Err("closed") }
+        match outcome {
+            .Ok(response) => {
+                omega_notes.protocol_io.write_line("${response}\n") catch { std.sys.IoError { .. } => {} }
+                if request.command == "ai_connect" || request.command == "ai_status" {
+                    let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(response.clone())?) } catch { std.json.Bad { .. } => .None }
+                    match parsed {
+                        .Some(message) => {
+                            let result_val: std.json.Value = omega_notes.ai.field_value(message, "result")
+                            let connection_id: str = omega_notes.ai.field_str(result_val, "connectionId")
+                            if !connection_id.is_empty() {
+                                std.sync.Shared.with_mutex(state, { mut app => {
+                                    app.ai.codex_connection_id = .Some(connection_id.clone())
+                                    app.ai.connected = true
+                                } })
+                            }
+                        },
+                        .None => {},
+                    }
+                } else if request.command == "ai_disconnect" {
+                    std.sync.Shared.with_mutex(state, { mut app => {
+                        app.ai.connected = false
+                        app.ai.codex_connection_id = .None
+                    } })
+                }
+            },
+            .Err(_) => {},
+        }
+        return
+    }
+    let outcome: Result<std.json.Value, str> = std.sync.Shared.with_mutex(state, { mut app =>
+        try { .Ok(omega_notes.dispatch.dispatch(mut app, radio_sources, request.command.clone(), request.args.clone())?) } catch {
+            omega_notes.dispatch.DispatchError { message } => .Err(message),
+        }
+    })
+    match outcome {
+        .Ok(result) => omega_notes.protocol_io.write_result(request.id, result) catch { std.sys.IoError { .. } => {} },
+        .Err(message) => omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} },
+    }
+}
+
+pub fn run_protocol(
+    state: std.sync.Shared<std.sync.Mutex<omega_notes.app.runtime.AppContext>>,
+    ai_requests: std.sync.Sink<str>,
+    ai_responses: std.sync.Channel<str>,
+    codex_link_answers: std.sync.Sink<str>,
+    cli_link_answers: std.sync.Sink<str>,
+    cli_requests: std.sync.Sink<str>,
+    cli_responses: std.sync.Channel<str>,
+    long_requests: std.sync.Sink<str>,
+    radio_sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>>,
+) -> () needs {
+    std.sys.Fs,
+    std.sys.Env,
+    std.sys.Process,
+    std.sys.Random,
+    std.sys.Clock,
+    std.sys.Net,
+    std.sys.Poll,
+    std.sys.Stdio,
+    std.sys.TlsRoots,
+    http.Client,
+    http.HostLookup,
+} fails { std.sys.IoError } {
+    omega_notes.protocol_io.write_line("{\"ready\":true}\n")?
+    let pending: std.bytes.Bytes = std.bytes.Bytes.new()
+    let chunk: std.bytes.Bytes = std.bytes.Bytes.new()
+    let stop: bool = false
+    while !stop {
+        chunk.clear()
+        let read_res: Option<u64> = try { .Some(std.sys.Stdio.read_in(mut chunk)?) } catch { std.sys.IoError { .. } => .None }
+        if read_res is .None {
+            stop = true
+        } else if (read_res ?? 0) == 0 {
+            let rest: str = pending.to_str() catch { std.Malformed { .. } => "" }
+            if !rest.trim().is_empty() {
+                process_line(state, rest.clone(), ai_requests, ai_responses, codex_link_answers, cli_link_answers, cli_requests, cli_responses, long_requests, radio_sources)
+            }
+            stop = true
+        } else {
+            pending.push_bytes(chunk.view_of())
+            let inner_stop: bool = false
+            while !inner_stop {
+                let view: [u8] = pending.view_of()
+                let newline_at: Option<u64> = .None
+                for i in 0..view.len() {
+                    if view[i] == '\n' {
+                        newline_at = .Some(i)
+                        break
+                    }
+                }
+                if newline_at is .None {
+                    inner_stop = true
+                } else {
+                    let cut: u64 = newline_at ?? 0
+                    let line: str = std.text.from_utf8_lossy(view[0..cut])
+                    let tail: std.bytes.Bytes = std.bytes.Bytes.new()
+                    if cut + 1 < view.len() {
+                        tail.push_bytes(view[cut + 1..])
+                    }
+                    pending.clear()
+                    pending.push_bytes(tail.view_of())
+                    process_line(state, line.clone(), ai_requests, ai_responses, codex_link_answers, cli_link_answers, cli_requests, cli_responses, long_requests, radio_sources)
+                }
+            }
+        }
+    }
+}

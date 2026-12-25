@@ -78,7 +78,7 @@ priv fn remove_media_references_from_note_directory(
     directory: str,
     media_type: str,
     media_id: str,
-) -> Vec<omega_notes.notes.StudyNote> needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+) -> Vec<omega_notes.notes.StudyNote> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     let (paths, errors) = try { omega_notes.notes.note_paths(directory)? } catch {
         omega_notes.notes.NoteError { message } => fail ierr("Não foi possível ler as notas do vault: ${message}"),
     }
@@ -116,7 +116,7 @@ priv fn remove_media_references_from_directory(
     backups_directory: str,
     media_type: str,
     media_id: str,
-) -> u64 needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+) -> u64 needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     let changed: Vec<omega_notes.notes.StudyNote> = remove_media_references_from_note_directory(notes_directory, media_type, media_id)?
     let archive: str = omega_notes.notes.deleted_notes_directory(notes_directory)
     if safe_directory_exists(archive)? {
@@ -167,7 +167,7 @@ pub fn delete_media_from_all_vaults(
     app_directory: str,
     media_type: str,
     media_id: str,
-) -> u64 needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+) -> u64 needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     if media_type != "image" && media_type != "audio" && media_type != "video" {
         fail ierr("Tipo de mídia inválido.")
     }

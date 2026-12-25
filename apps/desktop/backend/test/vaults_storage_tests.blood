@@ -1,0 +1,53 @@
+namespace omega_notes.vaults.storage_tests
+
+test "kanban and pomodoro tasks validate storage" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-core")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let id: str = std.Uuid.v7()?.text()
+        let item: omega_notes.vaults.kanban.Item = omega_notes.vaults.kanban.Item {
+            id,
+            title: "Tarefa",
+            status: .Backlog,
+        }
+        omega_notes.vaults.kanban.save_kanban(app, vault_id.clone(), [item], Map.new<str, u64>())?
+        let data = omega_notes.vaults.kanban.read_kanban(app, vault_id.clone())?
+        assert data.items.len() == 1 && data.items[0].title == "Tarefa"
+        let task_id: str = std.Uuid.v7()?.text()
+        let task: omega_notes.vaults.pomodoro_tasks.Task = omega_notes.vaults.pomodoro_tasks.Task { id: task_id, title: "Ler", completed: false, position: 0 }
+        omega_notes.vaults.pomodoro_tasks.save_pomodoro_tasks(app, vault_id.clone(), [task])?
+        let tasks = omega_notes.vaults.pomodoro_tasks.read_pomodoro_tasks(app, vault_id)?
+        assert tasks.len() == 1 && tasks[0].title == "Ler"
+    }
+}
+
+test "pdf import progress and highlights" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-pdf")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let source: str = std.path.join(base, "book.pdf")
+        try { std.sys.Fs.write(source.clone(), std.bytes.of_str("%PDF-1.7\nminimal fixture"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        let doc: omega_notes.vaults.pdfs.PdfDocument = omega_notes.vaults.pdfs.import_pdf_document(app, vault_id.clone(), source, "  Meu livro  ")?
+        assert doc.title == "Meu livro" && doc.size_bytes > 0
+        omega_notes.vaults.pdfs.save_pdf_progress(app, vault_id.clone(), doc.id.clone(), 2, 10)?
+        let highlight: omega_notes.vaults.pdfs.PdfHighlight = omega_notes.vaults.pdfs.PdfHighlight {
+            id: std.Uuid.v7()?.text(),
+            page: 2,
+            text: "trecho",
+            rects: [omega_notes.vaults.pdfs.PdfHighlightRect { x: 0.1, y: 0.2, width: 0.3, height: 0.04 }],
+        }
+        let saved = omega_notes.vaults.pdfs.add_pdf_highlight(app, vault_id.clone(), doc.id.clone(), highlight)?
+        assert saved.len() == 1
+        assert omega_notes.vaults.pdfs.read_pdf_documents(app, vault_id.clone())?[0].last_page == 2
+    }
+}

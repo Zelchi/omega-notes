@@ -48,7 +48,7 @@ pub fn codex_call(
     app: omega_notes.app.runtime.AppContext,
     method: str,
     params: std.json.Value,
-) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
     let program: Option<str> = std.sys.which("codex", .BinaryOnly)
     if program is .None {
         fail aerr("AI_NOT_FOUND")
@@ -69,7 +69,7 @@ pub fn codex_call(
     let proc: std.sys.PipeChild = try { std.sys.spawn_stdin(command)? } catch {
         std.sys.IoError { .. } => fail aerr("AI_START_FAILED"),
     }
-    let init_line: str = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"omega_notes\",\"title\":\"Ômega Notes\",\"version\":\"0.8.15\"},\"capabilities\":{\"experimentalApi\":true}}}\n"
+    let init_line: str = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"omega_notes\",\"title\":\"Ômega Notes\",\"version\":\"${omega_notes.updater_config.CURRENT_VERSION}\"},\"capabilities\":{\"experimentalApi\":true}}}\n"
     let ready_line: str = "{\"method\":\"initialized\",\"params\":{}}\n"
     let params_text: str = std.json.Value.encode(params)
     let request_line: str = "{\"id\":2,\"method\":\"${method}\",\"params\":${params_text}}\n"
@@ -132,7 +132,7 @@ pub fn codex_call(
     reply_opt ?? std.json.Value.Null
 }
 
-pub fn codex_status(app: omega_notes.app.runtime.AppContext) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+pub fn codex_status(app: omega_notes.app.runtime.AppContext) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
     let connection_id: str = match app.ai.codex_connection_id {
         .Some(id) => id,
         .None => fail aerr("AI_DISCONNECTED"),
@@ -166,13 +166,13 @@ pub fn ai_connect(
 
 pub fn ai_status(
     app: omega_notes.app.runtime.AppContext,
-) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
     codex_status(app)?
 }
 
 pub fn ai_login(
     app: omega_notes.app.runtime.AppContext,
-) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
     let result: std.json.Value = codex_call(app, "account/login/start", std.json.Value.parse("{\"type\":\"chatgpt\"}") catch { std.json.Bad { .. } => std.json.Value.Null })?
     let url: str = field_str(result, "authUrl")
     if !url.starts_with("https://auth.openai.com/") && !url.starts_with("https://chatgpt.com/") {
@@ -183,7 +183,7 @@ pub fn ai_login(
 
 pub fn ai_models(
     app: omega_notes.app.runtime.AppContext,
-) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
     if app.ai.codex_connection_id is .None {
         fail aerr("AI_DISCONNECTED")
     }
@@ -226,7 +226,7 @@ pub fn ai_send(
     effort: Option<str>,
     fast: bool,
     _purpose: Option<str>,
-) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random } fails { omega_notes.app.runtime.RuntimeError } {
+) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { omega_notes.app.runtime.RuntimeError } {
     if text.trim().is_empty() || text.len() > 32_000 || !canonical_uuid(request_id.clone()) {
         fail aerr("AI_INVALID_MESSAGE")
     }
@@ -239,7 +239,7 @@ pub fn ai_send(
     }
     let vault_root: str = try { std.path.parent(vault_dir)? } catch { NotFound { .. } => "" }
     let proc: std.sys.PipeChild = codex_spawn(app)?
-    let init_line: str = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"omega_notes\",\"title\":\"Ômega Notes\",\"version\":\"0.8.15\"},\"capabilities\":{\"experimentalApi\":true}}}\n"
+    let init_line: str = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"omega_notes\",\"title\":\"Ômega Notes\",\"version\":\"${omega_notes.updater_config.CURRENT_VERSION}\"},\"capabilities\":{\"experimentalApi\":true}}}\n"
     let ready_line: str = "{\"method\":\"initialized\",\"params\":{}}\n"
     let model_json: str = match model { .Some(m) => std.json.encode<str>(m), .None => "null" }
     let effort_json: str = match effort { .Some(e) => std.json.encode<str>(e), .None => "null" }

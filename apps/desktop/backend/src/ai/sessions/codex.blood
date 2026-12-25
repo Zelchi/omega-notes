@@ -8,30 +8,23 @@ priv struct SessionRequest {
 }
 
 priv fn queue_push(sink: std.sync.Sink<str>, move value: str) -> () {
-    let _ = sink.send(move value)
+    omega_notes.ai.sessions.queue_push(sink, move value)
 }
 
 priv fn queue_pop(ch: std.sync.Channel<str>) -> Option<str> {
-    match ch.try_recv() {
-        .Ok(value) => .Some(value),
-        .Err(_) => .None,
-    }
+    omega_notes.ai.sessions.queue_pop(ch)
 }
 
 pub fn queue_wait(ch: std.sync.Channel<str>) -> Option<str> {
-    let outcome: Result<str, str> = try { .Ok(ch.recv()?) } catch { _ => .Err("closed") }
-    match outcome {
-        .Ok(value) => .Some(value),
-        .Err(_) => .None,
-    }
+    omega_notes.ai.sessions.queue_wait(ch)
 }
 
 priv fn request_line(id: u64, result_json: str) -> str {
-    "{\"id\":${id},\"result\":${result_json}}"
+    omega_notes.ai.sessions.request_line(id, result_json)
 }
 
 priv fn error_line(id: u64, message: str) -> str {
-    "{\"id\":${id},\"error\":${std.json.encode<str>(message)}}"
+    omega_notes.ai.sessions.error_line(id, message)
 }
 
 priv fn bool_arg(args: std.json.Value, key: str) -> bool {
@@ -52,10 +45,7 @@ priv fn optional_str_arg(args: std.json.Value, key: str) -> Option<str> {
 }
 
 priv fn option_str_json(value: Option<str>) -> str {
-    match value {
-        .Some(text) => std.json.encode<str>(text),
-        .None => "null",
-    }
+    omega_notes.ai.sessions.option_str_json(value)
 }
 
 priv fn model_value(value: std.json.Value) -> str {
@@ -84,39 +74,15 @@ priv fn account_status_json(connection_id: str, account: std.json.Value) -> str 
 }
 
 priv fn write_proc_line(mut proc: std.sys.PipeChild, line: str) -> bool needs { std.sys.Process } {
-    try {
-        proc.write_all(std.bytes.of_str(line))?
-        true
-    } catch {
-        std.sys.IoError { .. } => false,
-    }
+    omega_notes.ai.sessions.write_proc_line(mut proc, line)
 }
 
 priv fn stop_requested(stop: Shared<Mutex<u64>>) -> bool {
-    let value: u64 = std.sync.Shared.with_mutex(stop, { mut flag => flag })
-    value != 0u64
+    omega_notes.ai.sessions.stop_requested(stop)
 }
 
 priv fn take_line(move pending: std.bytes.Bytes) -> (Option<str>, std.bytes.Bytes) {
-    let view: [u8] = pending.view_of()
-    let nl: Option<u64> = .None
-    for i in 0..view.len() {
-        if view[i] == '\n' {
-            nl = .Some(i)
-            break
-        }
-    }
-    match nl {
-        .None => (.None, pending),
-        .Some(cut) => {
-            let line_text: str = std.text.from_utf8_lossy(view[0..cut])
-            let tail: std.bytes.Bytes = std.bytes.Bytes.new()
-            if cut + 1 < view.len() {
-                tail.push_bytes(view[cut + 1..])
-            }
-            (.Some(line_text), tail)
-        },
-    }
+    omega_notes.ai.sessions.take_line(move pending)
 }
 
 priv fn event_payload(kind: str, connection_id: str, vault_id: str, request_id: str, extra: str) -> str {
@@ -167,7 +133,7 @@ priv fn tool_call_response(
     active_vault: str,
     tool_name: str,
     tool_args: std.json.Value,
-) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+) -> str needs { std.sys.Fs } {
     if !active_busy || active_cancelled {
         return "{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":\"AI_CANCELLED\"}]}"
     }
@@ -226,48 +192,13 @@ priv fn build_codex_config(effective: std.json.Value) -> Result<str, str> {
 
 
 priv fn previous_transcript(app: omega_notes.app.runtime.AppContext, vault_id: str, request_id: str) -> Option<str> needs { std.sys.Fs } {
-    let chat: std.json.Value = try { omega_notes.ai.read_ai_chat(app, vault_id, "codex")? } catch {
-        omega_notes.app.runtime.RuntimeError { .. } => return .None,
-    }
-    let messages_val: std.json.Value = omega_notes.ai.field_value(chat, "messages")
-    match messages_val {
-        std.json.Value.List { items } => {
-            let len: u64 = items.len()
-            let found_end: Option<u64> = .None
-            let idx: u64 = 0u64
-            while idx < len && found_end is .None {
-                let msg: std.json.Value = items.get(idx)
-                let mid: str = omega_notes.ai.field_str(msg, "id")
-                if mid == request_id {
-                    found_end = .Some(if idx > 0u64 { idx - 1u64 } else { 0u64 })
-                }
-                idx += 1u64
-            }
-            let end: u64 = match found_end {
-                .Some(value) => value,
-                .None => len,
-            }
-            let collected: Vec<str> = Vec.new()
-            let characters: u64 = 0u64
-            let i: u64 = end
-            while i > 0u64 && collected.len() < 40u64 {
-                i -= 1u64
-                let msg: std.json.Value = items.get(i)
-                let text: str = omega_notes.ai.field_str(msg.clone(), "text")
-                if text.is_empty() { continue }
-                let count: u64 = 0u64
-                for _c in text.chars() { count += 1u64 }
-                if characters + count > 60_000u64 { break }
-                characters += count
-                collected.push(std.json.Value.encode(msg))
-            }
-            if collected.len() == 0u64 { return .None }
-            collected.reverse()
-            let joined: str = std.text.join(collected, ",")
-            .Some("[${joined}]")
-        },
-        _ => .None,
-    }
+    omega_notes.ai.sessions.previous_transcript(app, vault_id, "codex", request_id)
+}
+
+@derive(Copy)
+pub struct ApprovalGate {
+    pub active: bool
+    pub cancelled: bool
 }
 
 pub fn link_tool_approval(
@@ -275,12 +206,11 @@ pub fn link_tool_approval(
     vault_id: str,
     request_id: str,
     connection_id: str,
-    active_busy: bool,
-    active_cancelled: bool,
+    gate: ApprovalGate,
     tool_args: std.json.Value,
     link_answers: std.sync.Channel<str>,
-) -> Result<std.json.Value, str> needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Env } {
-    if !active_busy || active_cancelled { return .Err("AI_CANCELLED") }
+) -> Result<std.json.Value, str> needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
+    if !gate.active || gate.cancelled { return .Err("AI_CANCELLED") }
     let patch_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "link_note_mentions", tool_args)
     let patch: std.json.Value = match patch_res { .Ok(v) => v, .Err(code) => return .Err(code) }
     let ticket_opt: Option<str> = try { .Some(std.Uuid.v7()?.text()) } catch { std.os.Errno { .. } => .None }
@@ -622,7 +552,7 @@ pub fn codex_event_loop(
                                             let tool_name: str = omega_notes.ai.field_str(params_val.clone(), "tool")
                                             let tool_args: std.json.Value = omega_notes.ai.field_value(params_val.clone(), "arguments")
                                             let tool_result: str = if tool_name == "link_note_mentions" {
-                                                let link_res = link_tool_approval(app.clone(), active_vault.clone(), active_request.clone(), connection_id.clone(), active_busy, active_cancelled, tool_args, link_answers)
+                                                let link_res = link_tool_approval(app.clone(), active_vault.clone(), active_request.clone(), connection_id.clone(), ApprovalGate { active: active_busy, cancelled: active_cancelled }, tool_args, link_answers)
                                                 match link_res {
                                                     .Ok(data) => {
                                                         let text_json: str = std.json.encode<str>(std.json.Value.encode(data))
@@ -1002,7 +932,7 @@ pub fn codex_worker(
                                     queue_push(responses, error_line(request.id, "AI_START_FAILED"))
                                 },
                                 .Some(proc) => {
-                                let init_line: str = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"omega_notes\",\"title\":\"Ômega Notes\",\"version\":\"0.8.15\"},\"capabilities\":{\"experimentalApi\":true}}}\n"
+                                let init_line: str = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"omega_notes\",\"title\":\"Ômega Notes\",\"version\":\"${omega_notes.updater_config.CURRENT_VERSION}\"},\"capabilities\":{\"experimentalApi\":true}}}\n"
                                 let ready_line: str = "{\"method\":\"initialized\",\"params\":{}}\n"
                                 let acct_line: str = "{\"id\":2,\"method\":\"account/read\",\"params\":{\"refreshToken\":false}}\n"
                                 let wrote: bool = try {

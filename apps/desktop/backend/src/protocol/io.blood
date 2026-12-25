@@ -1,0 +1,63 @@
+namespace omega_notes.protocol_io
+
+/// Serializes one JSON-lines write with the other workers of this process.
+pub fn stdout_lock_path(pid: u32) -> str needs { std.sys.Env } {
+    std.path.join(std.sys.temp_dir(), "omega-notes-${pid}-stdout.lock")
+}
+
+pub fn write_line(line: str) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let payload: Vec<u8> = std.bytes.of_str(line.clone())
+    let pid: u32 = std.os.current_pid()
+    let lock_path: str = stdout_lock_path(pid)
+    let ok: bool = try {
+        std.sys.Fs.with_lock(lock_path, std.os.FlockMode.Exclusive, || -> bool {
+            try {
+                std.sys.Stdio.write_out(payload.view_of())?
+                true
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+        })?
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !ok {
+        fail std.sys.io(std.sys.IoKind.BrokenPipe, "stdout")
+    }
+}
+
+pub fn write_result(id: u64, result: std.json.Value) -> () needs {
+    std.sys.Stdio,
+    std.sys.Fs,
+    std.sys.Env,
+} fails { std.sys.IoError } {
+    let body: str = std.json.Value.encode(result)
+    write_line("{\"id\":${id},\"result\":${body}}\n")?
+}
+
+pub fn write_error(id: u64, message: str) -> () needs {
+    std.sys.Stdio,
+    std.sys.Fs,
+    std.sys.Env,
+} fails { std.sys.IoError } {
+    let encoded_message: str = std.json.encode<str>(message)
+    write_line("{\"id\":${id},\"error\":${encoded_message}}\n")?
+}
+
+pub fn write_channel_line(channel: str, payload_json: str) -> () needs {
+    std.sys.Stdio,
+    std.sys.Fs,
+    std.sys.Env,
+} fails { std.sys.IoError } {
+    let channel_json: str = std.json.encode<str>(channel.clone())
+    write_line("{\"channel\":${channel_json},\"payload\":${payload_json}}\n")?
+}
+
+pub fn write_protocol_error(message: str) -> () needs {
+    std.sys.Stdio,
+    std.sys.Fs,
+    std.sys.Env,
+} {
+    let encoded: str = std.json.encode<str>(message)
+    write_line("{\"protocolError\":${encoded}}\n") catch { std.sys.IoError { .. } => {} }
+}

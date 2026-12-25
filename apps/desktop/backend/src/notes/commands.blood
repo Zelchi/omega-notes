@@ -341,7 +341,7 @@ pub fn delete_note(
     app: omega_notes.app.runtime.AppContext,
     note_id: str,
 ) -> Vec<omega_notes.notes.NoteLoadIssue>
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
+    needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError }
 {
     let (directory, backups) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
     try { omega_notes.app.library.delete_note(directory, backups, note_id)? } catch {
@@ -518,7 +518,7 @@ pub fn acknowledge_note_changes(
     mut app: omega_notes.app.runtime.AppContext,
     observer_id: str,
     change_token: str,
-) -> () needs { std.sys.Clock, std.sys.Random } fails { omega_notes.app.runtime.RuntimeError } {
+) -> () needs { std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
     if observer_id.is_empty() || observer_id.len() > 128 {
         fail cerr("NOTE_READ_FAILED")
     }

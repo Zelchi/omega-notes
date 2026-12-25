@@ -27,5 +27,5 @@ O Canvas não aparece no chat de IA como documento de texto rico: as ferramentas
 ## Testes
 
 - [canvas-note.test.mjs](../../apps/desktop/frontend/test/canvas-note.test.mjs) cobre decodificador, mídias, textos, links, repositório web/desktop, criação e integração do editor.
-- [document_tests.blood](../../apps/desktop/backend/src/notes/document_tests.blood) cobre validação, extração de texto/IDs e remoção de referências de mídia em Canvas.
+- [notes_document_tests.blood](../../apps/desktop/backend/test/notes_document_tests.blood) cobre validação, extração de texto/IDs e remoção de referências de mídia em Canvas.
 - `desktop-command-contract.test.mjs` valida o contrato do comando `create_note` com `kind`; `save-checkpoints` e contratos de notas continuam protegendo o fluxo comum.

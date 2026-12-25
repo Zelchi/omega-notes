@@ -10,7 +10,7 @@ Referências repetidas ao mesmo tipo e ID são agrupadas e mostram os títulos d
 
 Enquanto a lista carrega, o catálogo mostra o estado de carregamento. Uma falha de leitura ou troca de vault aparece como erro com opção de tentar novamente; resultados atrasados de outro contexto são descartados. Falhas de reprodução de áudio ou vídeo aparecem no player.
 
-`media-catalog.test.mjs` cobre falha/repetição, troca de contexto e agrupamento de referências compartilhadas de imagem, áudio e vídeo. Os testes do backend Blood em `notes/repository_tests.blood` cobrem a extração dos três tipos e a rejeição de extensões não suportadas.
+`media-catalog.test.mjs` cobre falha/repetição, troca de contexto e agrupamento de referências compartilhadas de imagem, áudio e vídeo. Os testes do backend Blood em `test/notes_repository_tests.blood` cobrem a extração dos três tipos e a rejeição de extensões não suportadas.
 
 ## Código
 

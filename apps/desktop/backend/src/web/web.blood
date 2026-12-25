@@ -318,7 +318,7 @@ pub fn extract_title(html: str) -> Option<str> {
 }
 
 pub fn fetch_url_title(url: str) -> Option<str>
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl }
+    needs { http.Client }
     fails { omega_notes.app.runtime.RuntimeError }
 {
     if !is_safe_target_url(url.clone(), false) {
@@ -376,7 +376,7 @@ pub fn stream_audio_to_fd(
     fd: std.os.Fd,
     head_only: bool,
 ) -> bool
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, http.Client, http.ClientFetchCtrl }
+    needs { std.sys.Net, http.Client }
 {
     if !is_safe_target_url(url.clone(), true) {
         return false

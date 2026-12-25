@@ -31,7 +31,7 @@ if (command === 'prepare') {
     await Promise.all([
         writeFile(electrobunConfigPath, electrobunConfig.replace(/(version:\s*")[^"]+(")/, `$1${version}$2`)),
         writeFile(backendPackagePath, backendPackage.replace(/(version:\s*")[^"]+(")/, `$1${version}$2`)),
-        writeFile(join(desktop, 'backend/src/updater_config.blood'),
+        writeFile(join(desktop, 'backend/src/updates/config.blood'),
             `namespace omega_notes.updater_config\n\npub const ENDPOINT: str = ${JSON.stringify(endpoint)}\npub const PUBKEY: str = ${JSON.stringify(publicKey)}\npub const CURRENT_VERSION: str = ${JSON.stringify(version)}\n`),
     ]);
 } else if (command === 'sign') {

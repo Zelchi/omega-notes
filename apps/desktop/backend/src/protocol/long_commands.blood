@@ -1,0 +1,435 @@
+namespace omega_notes.protocol
+
+pub struct LongTools {
+    pub claude: Option<str>
+    pub opencode: Option<str>
+    pub agy: Option<str>
+    pub agy_env: Vec<str>
+    pub powershell: Option<str>
+    pub claude_login: Option<str>
+    pub opencode_login: Option<str>
+    pub agy_login: Option<str>
+    pub terminals: Vec<(str, str)>
+}
+
+pub fn is_long_command(command: str) -> bool {
+    command == "stream_note_summaries"
+        || command == "read_studies"
+        || command == "fetch_url_title"
+        || command == "updater_check"
+        || command == "updater_download"
+        || command == "updater_install"
+        || command == "ai_cli_connect"
+        || command == "ai_cli_status"
+        || command == "ai_cli_models"
+        || command == "ai_cli_login"
+}
+
+priv fn state_snapshot(state: std.sync.Shared<std.sync.Mutex<omega_notes.app.runtime.AppContext>>) -> omega_notes.app.runtime.AppContext {
+    std.sync.Shared.with_mutex(state, { app => app.clone() })
+}
+
+priv fn state_merge_long(
+    state: std.sync.Shared<std.sync.Mutex<omega_notes.app.runtime.AppContext>>,
+    updated: omega_notes.app.runtime.AppContext,
+    command: str,
+) -> () {
+    if command == "updater_check" || command == "updater_download" {
+        std.sync.Shared.with_mutex(state, { mut app => app.updates.pending = updated.updates.pending.clone() })
+    } else if command == "ai_cli_connect" || command == "ai_cli_status" || command == "ai_cli_models" || command == "ai_cli_login" {
+        std.sync.Shared.with_mutex(state, { mut app => app.ai = updated.ai.clone() })
+    }
+}
+
+priv fn long_ai_cli_connect(
+    state: std.sync.Shared<std.sync.Mutex<omega_notes.app.runtime.AppContext>>,
+    provider: str,
+    tools: LongTools,
+) -> Result<std.json.Value, str> needs { std.sys.Process, std.sys.Random, std.sys.Clock } {
+    let binary_opt: Option<str> = if provider == "claude" { tools.claude }
+        else if provider == "opencode" { tools.opencode }
+        else if provider == "antigravity" { tools.agy }
+        else { return .Err("AI_INVALID_PROVIDER") }
+    if binary_opt is .None {
+        return .Err("AI_START_FAILED")
+    }
+    let checked = omega_notes.ai.run_cli(binary_opt ?? "", ["--version"], "", 5_000u64)
+    match checked {
+        .None => return .Err("AI_START_FAILED"),
+        .Some(pair) => {
+            if !pair.0 { return .Err("AI_START_FAILED") }
+            match omega_notes.ai.cli_version_error(provider.clone(), pair.1) {
+                .Some(code) => return .Err(code),
+                .None => {},
+            }
+        },
+    }
+    let connection_opt: Option<str> = try { .Some(std.Uuid.v7()?.text()) } catch { std.os.Errno { .. } => .None }
+    if connection_opt is .None { return .Err("AI_START_FAILED") }
+    let connection_id: str = connection_opt ?? ""
+    let provider_key: str = provider.clone()
+    std.sync.Shared.with_mutex(state, { mut app => app.ai.cli_connections.insert(move provider_key.clone(), connection_id.clone()) })
+    let text: str = "{\"connected\":true,\"authenticated\":true,\"connectionId\":\"${connection_id}\"}"
+    let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(text)?) } catch { std.json.Bad { .. } => .None }
+    match parsed { .Some(value) => .Ok(value), .None => .Err("AI_START_FAILED") }
+}
+
+priv fn long_ai_cli_login(
+    state: std.sync.Shared<std.sync.Mutex<omega_notes.app.runtime.AppContext>>,
+    provider: str,
+    tools: LongTools,
+) -> Result<(), str> needs { std.sys.Process } {
+    if provider != "claude" && provider != "opencode" && provider != "antigravity" {
+        return .Err("AI_INVALID_PROVIDER")
+    }
+    let connected: bool = std.sync.Shared.with_mutex(state, { app => app.ai.cli_connections.lookup(provider.clone()) is .Some(_) })
+    if !connected {
+        return .Err("AI_DISCONNECTED")
+    }
+    let binary_opt: Option<str> = if provider == "claude" { tools.claude_login }
+        else if provider == "opencode" { tools.opencode_login }
+        else { tools.agy_login }
+    if binary_opt is .None {
+        return .Err("AI_START_FAILED")
+    }
+    let binary: str = binary_opt ?? ""
+    if std.os.target() is .Windows {
+        match tools.powershell {
+            .Some(ps) => if omega_notes.ai.launch_windows_login(ps, binary, provider.clone()) { return .Ok(()) },
+            .None => {},
+        }
+        return .Err("AI_LOGIN_TERMINAL_UNAVAILABLE")
+    }
+    for pair in tools.terminals {
+        let terminal_path: str = pair.0
+        let separator: str = pair.1
+        let mut_script: str = "${omega_notes.ai.shell_quote(terminal_path)} ${omega_notes.ai.shell_quote(separator)} ${omega_notes.ai.shell_quote(binary.clone())}"
+        if provider != "antigravity" {
+            mut_script = "${mut_script} ${omega_notes.ai.shell_quote("auth")} ${omega_notes.ai.shell_quote("login")}"
+        }
+        mut_script = "${mut_script} >/dev/null 2>&1 &"
+        let cmd: std.sys.Command = std.sys.Command {
+            program: "/bin/sh",
+            args: ["-c", mut_script],
+            cwd: "",
+            env: .None,
+            stdout: .Null,
+            stderr: .Null,
+            timeout_ns: 5_000_000_000u64,
+        }
+        let launched: bool = try { let _ = std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
+        if launched { return .Ok(()) }
+    }
+    .Err("AI_LOGIN_TERMINAL_UNAVAILABLE")
+}
+
+priv fn long_stream_start(
+    state: std.sync.Shared<std.sync.Mutex<omega_notes.app.runtime.AppContext>>,
+    vault_id: str,
+    observer_id: str,
+    reset: bool,
+    external: bool,
+    operation_id: Option<str>,
+) -> (str, str) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    std.sync.Shared.with_mutex(state, { mut app =>
+        omega_notes.notes.commands.begin_note_read(mut app, operation_id.clone())?
+        if omega_notes.notes.commands.note_read_cancelled(app.clone(), operation_id.clone()) {
+            omega_notes.notes.commands.finish_note_read(mut app, operation_id.clone())
+            fail omega_notes.app.runtime.error("NOTE_READ_CANCELLED")
+        }
+        if observer_id.is_empty() || observer_id.len() > 128 {
+            omega_notes.notes.commands.finish_note_read(mut app, operation_id.clone())
+            fail omega_notes.app.runtime.error("NOTE_READ_FAILED")
+        }
+        let active_ok: bool = match app.active {
+            .Some(active) => active.id == vault_id,
+            .None => false,
+        }
+        if !active_ok {
+            omega_notes.notes.commands.finish_note_read(mut app, operation_id.clone())
+            fail omega_notes.app.runtime.error("NOTE_LOAD_VAULT_CHANGED")
+        }
+        let dirs_opt: Option<(str, str)> = try { .Some(omega_notes.app.runtime.notes_and_backups_dirs(app.clone())?) } catch {
+            omega_notes.app.runtime.RuntimeError { .. } => .None,
+        }
+        if dirs_opt is .None {
+            omega_notes.notes.commands.finish_note_read(mut app, operation_id.clone())
+            fail omega_notes.app.runtime.error("NOTE_LOAD_VAULT_CHANGED")
+        }
+        let dirs: (str, str) = dirs_opt ?? ("", "")
+        if reset && external {
+            let snapshot_opt: Option<std.SecureMap<str, omega_notes.notes.ExternalFileStamp>> = try { .Some(omega_notes.notes.scan_external_snapshot(dirs.0.clone())?) } catch {
+                omega_notes.notes.NoteError { .. } => .None,
+            }
+            if snapshot_opt is .Some(snapshot) {
+                omega_notes.notes.store_external_snapshot(mut app.observers, observer_id.clone(), dirs.0.clone(), snapshot)
+            }
+        }
+        (dirs.0, dirs.1)
+    })
+}
+
+priv fn long_stream_verify(
+    state: std.sync.Shared<std.sync.Mutex<omega_notes.app.runtime.AppContext>>,
+    vault_id: str,
+    directory: str,
+    operation_id: Option<str>,
+) -> () fails { omega_notes.app.runtime.RuntimeError } {
+    std.sync.Shared.with_mutex(state, { mut app =>
+        if omega_notes.notes.commands.note_read_cancelled(app.clone(), operation_id.clone()) {
+            omega_notes.notes.commands.finish_note_read(mut app, operation_id.clone())
+            fail omega_notes.app.runtime.error("NOTE_READ_CANCELLED")
+        }
+        let active_ok: bool = match app.active.clone() {
+            .Some(active) => active.id == vault_id && active.notes == directory,
+            .None => false,
+        }
+        if !active_ok {
+            omega_notes.notes.commands.finish_note_read(mut app, operation_id.clone())
+            fail omega_notes.app.runtime.error("NOTE_LOAD_VAULT_CHANGED")
+        }
+        omega_notes.notes.commands.finish_note_read(mut app, operation_id.clone())
+    })
+}
+
+priv fn handle_long_request(
+    state: std.sync.Shared<std.sync.Mutex<omega_notes.app.runtime.AppContext>>,
+    line: str,
+    tools: LongTools,
+) -> () needs {
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Random,
+    std.sys.Clock,
+    std.sys.Stdio,
+    http.Client,
+    std.sys.Env,
+} {
+    let trimmed: str = line.trim()
+    if trimmed.is_empty() {
+        return
+    }
+    let request: Request = try {
+        std.json.decode<Request>(trimmed)?
+    } catch {
+        std.json.Bad { .. } => {
+            omega_notes.protocol_io.write_protocol_error("Invalid backend request")
+            return
+        },
+    }
+    if request.command == "stream_note_summaries" {
+        let vault_res = arg_str_result(request.args.clone(), "vaultId")
+        let vault_id: str = match vault_res { .Ok(v) => v, .Err(message) => { omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return } }
+        let observer_res = arg_str_result(request.args.clone(), "observerId")
+        let observer_id: str = match observer_res { .Ok(v) => v, .Err(message) => { omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return } }
+        let reset_res = arg_bool_result(request.args.clone(), "resetObserverSnapshot")
+        let reset: bool = match reset_res { .Ok(v) => v, .Err(message) => { omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return } }
+        let external: bool = match request.args.get_view("external") {
+            .Some(value) => match value.as_bool() { .Some(v) => v, .None => false },
+            .None => false,
+        }
+        let channel_opt: Option<str> = channel_id(request.args.clone(), "onItem")
+        let channel: str = match channel_opt {
+            .Some(id) => if valid_uuid_text(id.clone()) { id } else { omega_notes.protocol_io.write_error(request.id, "Invalid channel onItem") catch { std.sys.IoError { .. } => {} }; return },
+            .None => { omega_notes.protocol_io.write_error(request.id, "Invalid channel onItem") catch { std.sys.IoError { .. } => {} }; return },
+        }
+        let operation_id: Option<str> = match arg_opt_str_result(request.args.clone(), "operationId") {
+            .Ok(value) => value,
+            .Err(message) => { omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return },
+        }
+        let dirs_opt: Result<(str, str), str> = try {
+            .Ok(long_stream_start(state, vault_id.clone(), observer_id.clone(), reset, external, operation_id.clone())?)
+        } catch {
+            omega_notes.app.runtime.RuntimeError { message } => .Err(message),
+        }
+        let dirs: (str, str) = match dirs_opt {
+            .Ok(value) => value,
+            .Err(message) => { omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return },
+        }
+        let directory: str = dirs.0
+        let backups: str = dirs.1
+        let collected_opt: Option<(Vec<omega_notes.notes.NoteSummary>, Vec<omega_notes.notes.NoteLoadIssue>, Map<str, str>)> = try {
+            .Some(omega_notes.app.library.collect_note_summaries(directory.clone(), backups.clone())?)
+        } catch {
+            omega_notes.notes.NoteError { message } => {
+                std.sync.Shared.with_mutex(state, { mut app => omega_notes.notes.commands.finish_note_read(mut app, operation_id.clone()) })
+                omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }
+                return
+            },
+        }
+        if collected_opt is .None {
+            std.sync.Shared.with_mutex(state, { mut app => omega_notes.notes.commands.finish_note_read(mut app, operation_id.clone()) })
+            omega_notes.protocol_io.write_error(request.id, "NOTE_READ_FAILED") catch { std.sys.IoError { .. } => {} }
+            return
+        }
+        let verified: Result<(), str> = try {
+            .Ok(long_stream_verify(state, vault_id.clone(), directory.clone(), operation_id.clone())?)
+        } catch {
+            omega_notes.app.runtime.RuntimeError { message } => .Err(message),
+        }
+        match verified {
+            .Err(message) => { omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return },
+            .Ok(_) => {},
+        }
+        let collected = collected_opt ?? (Vec.new(), Vec.new(), Map.new<str, str>())
+        let summaries: Vec<omega_notes.notes.NoteSummary> = collected.0
+        let issues: Vec<omega_notes.notes.NoteLoadIssue> = collected.1
+        let titles: Map<str, str> = collected.2
+        for summary in summaries {
+            let encoded: str = std.json.encode<omega_notes.notes.NoteSummary>(summary)
+            omega_notes.protocol_io.write_channel_line(channel.clone(), "{\"event\":\"item\",\"data\":${encoded}}") catch { std.sys.IoError { .. } => {} }
+        }
+        let issues_json: str = std.json.encode<Vec<omega_notes.notes.NoteLoadIssue>>(issues)
+        let titles_json: str = std.json.encode<Map<str, str>>(titles)
+        omega_notes.protocol_io.write_channel_line(channel, "{\"event\":\"complete\",\"data\":{\"issues\":${issues_json},\"referenceTitles\":${titles_json}}}") catch { std.sys.IoError { .. } => {} }
+        omega_notes.protocol_io.write_result(request.id, std.json.Value.Null) catch { std.sys.IoError { .. } => {} }
+        return
+    }
+    if request.command == "read_studies" {
+        let vault_res = arg_str_result(request.args.clone(), "vaultId")
+        let vault_id: str = match vault_res { .Ok(v) => v, .Err(message) => { omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return } }
+        let channel_opt: Option<str> = channel_id(request.args.clone(), "onItem")
+        let channel: str = match channel_opt {
+            .Some(id) => if valid_uuid_text(id.clone()) { id } else { omega_notes.protocol_io.write_error(request.id, "Invalid channel onItem") catch { std.sys.IoError { .. } => {} }; return },
+            .None => { omega_notes.protocol_io.write_error(request.id, "Invalid channel onItem") catch { std.sys.IoError { .. } => {} }; return },
+        }
+        let snapshot: omega_notes.app.runtime.AppContext = state_snapshot(state)
+        let events_res = omega_notes.ai.read_studies_events(snapshot, vault_id)
+        match events_res {
+            .Err(error) => { omega_notes.protocol_io.write_error(request.id, error.message) catch { std.sys.IoError { .. } => {} }; return },
+            .Ok(pair) => {
+                let events: Vec<str> = pair.0
+                let total: u64 = pair.1
+                for event_payload in events {
+                    omega_notes.protocol_io.write_channel_line(channel.clone(), event_payload) catch { std.sys.IoError { .. } => {} }
+                }
+                omega_notes.protocol_io.write_channel_line(channel, "{\"kind\":\"complete\",\"total\":${total}}") catch { std.sys.IoError { .. } => {} }
+                omega_notes.protocol_io.write_result(request.id, std.json.Value.Null) catch { std.sys.IoError { .. } => {} }
+                return
+            },
+        }
+    }
+    let snapshot: omega_notes.app.runtime.AppContext = state_snapshot(state)
+    if request.command == "fetch_url_title" {
+        let url_res = arg_str_result(request.args.clone(), "url")
+        let url: str = match url_res { .Ok(value) => value, .Err(message) => { omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return } }
+        let outcome: Result<Option<str>, str> = try { .Ok(omega_notes.web.fetch_url_title(url)?) } catch {
+            omega_notes.app.runtime.RuntimeError { message } => .Err(message),
+        }
+        match outcome {
+            .Ok(value) => omega_notes.protocol_io.write_result(request.id, json_from<Option<str>>(value)) catch { std.sys.IoError { .. } => {} },
+            .Err(message) => omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} },
+        }
+        return
+    }
+    if request.command == "updater_check" {
+        let outcome: Result<Option<omega_notes.updates.UpdateInfo>, str> = try { .Ok(omega_notes.updates.check(mut snapshot)?) } catch {
+            omega_notes.app.runtime.RuntimeError { message } => .Err(message),
+        }
+        match outcome {
+            .Ok(value) => {
+                state_merge_long(state, snapshot, "updater_check")
+                omega_notes.protocol_io.write_result(request.id, json_from<Option<omega_notes.updates.UpdateInfo>>(value)) catch { std.sys.IoError { .. } => {} }
+            },
+            .Err(message) => omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} },
+        }
+        return
+    }
+    if request.command == "updater_download" {
+        let version_res = arg_str_result(request.args.clone(), "version")
+        let version: str = match version_res { .Ok(value) => value, .Err(message) => { omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return } }
+        let outcome: Result<(), str> = try { .Ok(omega_notes.updates.download(mut snapshot, version)?) } catch {
+            omega_notes.app.runtime.RuntimeError { message } => .Err(message),
+        }
+        match outcome {
+            .Ok(_) => {
+                state_merge_long(state, snapshot, "updater_download")
+                omega_notes.protocol_io.write_result(request.id, std.json.Value.Null) catch { std.sys.IoError { .. } => {} }
+            },
+            .Err(message) => omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} },
+        }
+        return
+    }
+    if request.command == "updater_install" {
+        let version_res = arg_str_result(request.args.clone(), "version")
+        let version: str = match version_res { .Ok(value) => value, .Err(message) => { omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return } }
+        let outcome: Result<omega_notes.updates.InstallResult, str> = try { .Ok(omega_notes.updates.install(mut snapshot, version)?) } catch {
+            omega_notes.app.runtime.RuntimeError { message } => .Err(message),
+        }
+        match outcome {
+            .Ok(value) => omega_notes.protocol_io.write_result(request.id, json_from<omega_notes.updates.InstallResult>(value)) catch { std.sys.IoError { .. } => {} },
+            .Err(message) => omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} },
+        }
+        return
+    }
+    if request.command == "ai_cli_connect" {
+        let provider_res = arg_str_result(request.args.clone(), "providerId")
+        let provider: str = match provider_res { .Ok(value) => value, .Err(message) => { omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return } }
+        match long_ai_cli_connect(state, provider, tools) {
+            .Ok(value) => omega_notes.protocol_io.write_result(request.id, value) catch { std.sys.IoError { .. } => {} },
+            .Err(message) => omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} },
+        }
+        return
+    }
+    if request.command == "ai_cli_status" {
+        let provider_res = arg_str_result(request.args.clone(), "providerId")
+        let provider: str = match provider_res { .Ok(value) => value, .Err(message) => { omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return } }
+        let outcome: Result<std.json.Value, str> = try { .Ok(omega_notes.ai.ai_cli_status(snapshot, provider)?) } catch {
+            omega_notes.app.runtime.RuntimeError { message } => .Err(message),
+        }
+        match outcome {
+            .Ok(value) => omega_notes.protocol_io.write_result(request.id, value) catch { std.sys.IoError { .. } => {} },
+            .Err(message) => omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} },
+        }
+        return
+    }
+    if request.command == "ai_cli_models" {
+        let provider_res = arg_str_result(request.args.clone(), "providerId")
+        let provider: str = match provider_res { .Ok(value) => value, .Err(message) => { omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return } }
+        let outcome: Result<std.json.Value, str> = try { .Ok(omega_notes.ai.ai_cli_models_env(snapshot, provider, tools.agy_env.clone())?) } catch {
+            omega_notes.app.runtime.RuntimeError { message } => .Err(message),
+        }
+        match outcome {
+            .Ok(value) => omega_notes.protocol_io.write_result(request.id, value) catch { std.sys.IoError { .. } => {} },
+            .Err(message) => omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} },
+        }
+        return
+    }
+    if request.command == "ai_cli_login" {
+        let provider_res = arg_str_result(request.args.clone(), "providerId")
+        let provider: str = match provider_res { .Ok(value) => value, .Err(message) => { omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return } }
+        match long_ai_cli_login(state, provider, tools) {
+            .Ok(_) => omega_notes.protocol_io.write_result(request.id, std.json.Value.Null) catch { std.sys.IoError { .. } => {} },
+            .Err(message) => omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} },
+        }
+        return
+    }
+    omega_notes.protocol_io.write_error(request.id, "Unknown backend command") catch { std.sys.IoError { .. } => {} }
+}
+
+pub fn long_worker(
+    state: std.sync.Shared<std.sync.Mutex<omega_notes.app.runtime.AppContext>>,
+    requests: std.sync.Channel<str>,
+    tools: LongTools,
+) -> () needs {
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Random,
+    std.sys.Clock,
+    std.sys.Stdio,
+    http.Client,
+    std.sys.Env,
+} {
+    let running: bool = true
+    while running {
+        let recv_res: Result<str, str> = try { .Ok(requests.recv()?) } catch { _ => .Err("closed") }
+        let item_opt: Option<str> = match recv_res {
+            .Ok(line) => .Some(line),
+            .Err(_) => .None,
+        }
+        match item_opt {
+            .Some(line) => handle_long_request(state, line, tools),
+            .None => running = false,
+        }
+    }
+}

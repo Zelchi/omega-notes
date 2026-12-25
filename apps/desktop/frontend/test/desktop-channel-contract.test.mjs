@@ -56,7 +56,7 @@ test('persistent stream commands are wired through consumers, Blood backend, Ele
 		source('../src/shared/lib/desktop.ts'),
 		source('../src/entities/note/api/desktop-notes.repository.ts'),
 		source('../src/entities/study/api/studies.repository.ts'),
-		source('../../backend/src/main.blood'),
+		source('../../backend/src/protocol/long_commands.blood'),
 		source('../../app/electron/src/preload.ts'),
 		source('../../app/electron/src/main.ts'),
 		source('../../app/electrobun/src/bun/index.ts'),

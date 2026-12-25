@@ -4,7 +4,7 @@ import json, os, socket, subprocess, tempfile, time, uuid
 from pathlib import Path
 from urllib.parse import urlparse
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 BIN = ROOT / "omega-notes-backend"
 SIZE = 210 * 1024 * 1024  # > 200 MiB
 

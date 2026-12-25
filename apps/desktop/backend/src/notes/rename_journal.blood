@@ -32,7 +32,7 @@ fn journal_err(message: str) -> NoteError {
     NoteError { message: message.clone() }
 }
 
-fn journal_snapshot_files(directory: str, backups_directory: str, note_ids: Vec<str>) -> Vec<RenameSnapshot> needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { NoteError } {
+fn journal_snapshot_files(directory: str, backups_directory: str, note_ids: Vec<str>) -> Vec<RenameSnapshot> needs { std.sys.Fs } fails { NoteError } {
     let snapshots: Vec<RenameSnapshot> = Vec.new()
     for note_id in note_ids {
         let paths: [str; 2] = [note_path(directory, note_id.clone()), note_backup_path(backups_directory, note_id)]
@@ -75,7 +75,7 @@ fn restore_snapshots(snapshots: Vec<RenameSnapshot>) -> () needs { std.sys.Fs } 
     }
 }
 
-pub fn recover_note_rename_journal(directory: str, backups_directory: str) -> () needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { NoteError } {
+pub fn recover_note_rename_journal(directory: str, backups_directory: str) -> () needs { std.sys.Fs } fails { NoteError } {
     if !omega_notes.storage.file_exists(backups_directory) {
         return
     }
@@ -155,7 +155,7 @@ fn cleanup_committed_rename_journals(backups_directory: str) -> () needs { std.s
     }
 }
 
-pub fn begin_note_rename_journal(directory: str, backups_directory: str, note_ids: Vec<str>) -> NoteRenameJournal needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { NoteError } {
+pub fn begin_note_rename_journal(directory: str, backups_directory: str, note_ids: Vec<str>) -> NoteRenameJournal needs { std.sys.Fs } fails { NoteError } {
     recover_note_rename_journal(directory, backups_directory)?
     try { std.sys.Fs.make_dir_all(backups_directory)? } catch { std.sys.IoError { .. } => fail journal_err("Não foi possível preparar a renomeação.") }
     let snapshots: Vec<RenameSnapshot> = journal_snapshot_files(directory, backups_directory, note_ids.clone())?

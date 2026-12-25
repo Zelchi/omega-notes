@@ -180,11 +180,12 @@ pub fn ai_cli_models_env(
                         if parts.len() > 0u64 {
                             let id: str = parts[0]
                             let valid_chars: bool = id.len() <= 200u64 && id.contains("-")
-                            let lower_ok: bool = true
-                            for i in 0..id.len() {
+                            let lower_ok: bool = for i in 0..id.len() {
                                 let b: u8 = id.byte(i)
                                 let ok: bool = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '.' || b == '_' || b == '/'
-                                if !ok { lower_ok = false; break }
+                                if !ok { break false }
+                            } else {
+                                true
                             }
                             if valid_chars && lower_ok && !seen.contains(id.clone()) {
                                 seen.insert(id.clone())
@@ -392,7 +393,7 @@ pub fn ai_cli_send(
     model: Option<str>,
     _effort: Option<str>,
     _purpose: Option<str>,
-) -> std.json.Value needs { std.sys.Fs, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
+) -> std.json.Value needs { std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
     let program: str = match cli_program(provider.clone()) { .Some(p) => p, .None => fail aerr("AI_INVALID_PROVIDER") }
     if text.trim().is_empty() || text.len() > 32_000 || !canonical_uuid(request_id.clone()) {
         fail aerr("AI_INVALID_MESSAGE")

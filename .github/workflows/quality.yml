@@ -48,7 +48,7 @@ jobs:
           sh install.sh --version 0.0.22
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: bun apps/desktop/backend/scripts/generate-updater-config.mjs
-      - run: git diff --exit-code apps/desktop/backend/src/updater_config.blood
+      - run: git diff --exit-code apps/desktop/backend/src/updates/config.blood
       - name: Blood check, lint, unit tests, build and smokes
         run: bun scripts/test-backend.mjs
 
@@ -81,7 +81,7 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $binDir
           & (Join-Path $binDir "blood.exe") --version
       - run: bun apps/desktop/backend/scripts/generate-updater-config.mjs
-      - run: git diff --exit-code apps/desktop/backend/src/updater_config.blood
+      - run: git diff --exit-code apps/desktop/backend/src/updates/config.blood
       - name: Blood check, lint, tests and Windows build
         shell: pwsh
         run: bun scripts/test-backend.mjs

@@ -8,4 +8,4 @@ const pubkey = readFileSync(join(desktop, 'app/key.txt'), 'utf8').trim();
 const pkg = JSON.parse(readFileSync(join(desktop, 'package.json'), 'utf8'));
 const endpoint = `${pkg.homepage.replace(/\/+$/, '')}/releases/latest/download/native-latest.json`;
 const out = `namespace omega_notes.updater_config\n\npub const ENDPOINT: str = ${JSON.stringify(endpoint)}\npub const PUBKEY: str = ${JSON.stringify(pubkey)}\npub const CURRENT_VERSION: str = ${JSON.stringify(pkg.version)}\n`;
-writeFileSync(join(root, 'src/updater_config.blood'), out);
+writeFileSync(join(root, 'src/updates/config.blood'), out);

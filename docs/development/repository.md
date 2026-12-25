@@ -7,12 +7,10 @@ apps/desktop/
   backend/                   Backend em Blood (protocolo, armazenamento, mídia, IA e updater)
   app/
     electron/                Aplicativo Electron (Linux, .deb/.rpm via electron-builder)
-    electrobun/              Aplicativo Electrobun (Windows, Edge WebView2 nativo)
+    electrobun/              Aplicativo Electrobun (Windows, Edge WebView2 nativo e packaging/ NSIS)
     icons/                   Ícones compartilhados (app, tray e hicolor)
-    backend-commands.json    Allowlist compartilhada dos comandos de backend
+    commands.json            Allowlist compartilhada dos comandos de backend
     key.txt                  Chave pública Minisign do updater
-  packaging/
-    windows/                 Instalador NSIS do Windows (compatível com upgrades ≤ v0.8.15)
 apps/web/                    Site Astro independente
 scripts/                     Desenvolvimento, build, empacotamento e releases
 docs/                        Documentação do produto e desenvolvimento
@@ -70,13 +68,13 @@ Os testes automatizados do pacote Blood ficam em `apps/desktop/backend`:
 ```sh
 cd apps/desktop/backend
 blood check && blood test && blood build -o ./omega-notes-backend
-python3 scripts/ai_codex_smoke.py
-python3 scripts/mcp_smoke.py
-python3 scripts/cli_smoke.py
-python3 scripts/opencode_smoke.py
+python3 test/smoke/ai_codex_smoke.py
+python3 test/smoke/mcp_smoke.py
+python3 test/smoke/cli_smoke.py
+python3 test/smoke/opencode_smoke.py
 ```
 
-Os instaladores ficam em `apps/desktop/release`: `.deb`/`.rpm` no Linux e `Omega.Notes_<versão>_x64-setup.exe` no Windows. A versão precisa coincidir em `apps/desktop/package.json`, `apps/desktop/app/electrobun/electrobun.config.ts` e `apps/desktop/backend/package.blood`; `make release-prepare` sincroniza os manifestos e gera `backend/src/updater_config.blood`.
+Os instaladores ficam em `apps/desktop/release`: `.deb`/`.rpm` no Linux e `Omega.Notes_<versão>_x64-setup.exe` no Windows. A versão precisa coincidir em `apps/desktop/package.json`, `apps/desktop/app/electrobun/electrobun.config.ts` e `apps/desktop/backend/package.blood`; `make release-prepare` sincroniza os manifestos e gera `backend/src/updates/config.blood`.
 
 O site Astro mantém seus comandos em `apps/web/package.json` e pode ser executado pelos alvos `make dev-web`, `make check-web`, `make build-web` e `make preview-web`. Sua publicação pelo workflow Pages é independente do desktop.
 

@@ -11,7 +11,7 @@ const directory = dirname(fileURLToPath(import.meta.url));
 const executable = process.env.OMEGA_BACKEND || join(directory, '../../../backend', `omega-notes-backend${process.platform === 'win32' ? '.exe' : ''}`);
 
 test('Electron backend allowlist includes PDF and cross-vault media asset deletion commands', async () => {
-    const commands = JSON.parse(await readFile(join(directory, '../../backend-commands.json'), 'utf8'));
+    const commands = JSON.parse(await readFile(join(directory, '../../commands.json'), 'utf8'));
     for (const command of [
         'read_pdf_documents', 'import_pdf_document', 'rename_pdf_document',
         'delete_pdf_document', 'save_pdf_progress', 'pdf_document_stream_url',

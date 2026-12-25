@@ -463,7 +463,7 @@ test('media catalog offers confirmed global deletion from the right-click menu',
 		source('../src/pages/notes/ui/media-catalog-dialog/controller.ts'),
 		source('../src/pages/notes/ui/media-catalog-dialog/index.tsx'),
 		source('../../backend/src/images/service.blood'),
-		source('../../backend/src/dispatch.blood'),
+		source('../../backend/src/protocol/dispatch.blood'),
 	]);
 	assert.match(view, /onContextMenu=\{\(event\) => props\.catalog\.openContextMenu\(media, event/);
 	assert.match(view, /data-media-context-menu/);
