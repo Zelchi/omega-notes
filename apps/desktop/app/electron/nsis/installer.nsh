@@ -346,30 +346,6 @@ omega_valid_done:
   Exch $R0
 FunctionEnd
 
-; Retorna "1" se /D= foi informado explicitamente na linha de comando.
-Function OmegaHasExplicitDirArg
-  Push $R0
-  Push $R1
-  Push $R2
-  Push $R3
-  StrCpy $R0 "0"
-  StrLen $R1 $CMDLINE
-  StrCpy $R2 0
-  ${DoWhile} $R2 < $R1
-    StrCpy $R3 $CMDLINE 4 $R2
-    StrCmp $R3 " /D=" omega_has_d_found
-    IntOp $R2 $R2 + 1
-  ${Loop}
-  Goto omega_has_d_done
-omega_has_d_found:
-  StrCpy $R0 "1"
-omega_has_d_done:
-  Pop $R3
-  Pop $R2
-  Pop $R1
-  Exch $R0
-FunctionEnd
-
 !macro OmegaAcceptNormalizedDir
   Push $R0
   Call OmegaNormalizePath
@@ -412,13 +388,11 @@ Function OmegaResolveLegacyInstall
     Goto omega_resolve_normalize
   ${EndIf}
 
-  ; Se /D= foi passado explicitamente, respeita o destino do usuário e só marca transição
-  ; se realmente existirem binários legados na pasta alvo.
-  Call OmegaHasExplicitDirArg
-  Pop $R2
-  ${If} $R2 == "1"
-    Goto omega_check_legacy_files
-  ${EndIf}
+  ; Se o initMultiUser já resolveu um destino diferente do padrão (por /D= ou
+  ; InstallLocation anterior — /D= é removido de $CMDLINE pelo runtime NSIS),
+  ; preserva esse diretório e só marca transição se houver binários legados nele.
+  StrCpy $R2 "$LOCALAPPDATA\Programs\${APP_FILENAME}"
+  StrCmp $INSTDIR $R2 0 omega_check_legacy_files
 
   StrCpy $R3 ""
 

@@ -131,7 +131,7 @@ test('packaging preserves upgrade compatibility for Electron Linux and Windows',
 	assert.match(builder, /uninstallDisplayName: Ômega Notes/);
 	for (const marker of [
 		'INSTALL_REGISTRY_KEY', 'UNINSTALL_REGISTRY_KEY', 'customInit', 'customInstall', 'customUnInstall',
-		'OmegaResolveLegacyInstall', 'OmegaCleanupLegacyFiles', 'OmegaIsValidInstallDir', 'OmegaHasExplicitDirArg',
+		'OmegaResolveLegacyInstall', 'OmegaCleanupLegacyFiles', 'OmegaIsValidInstallDir',
 		'Ômega Notes.exe', 'bin', 'Resources\\app', 'WebView2Loader.dll',
 	]) {
 		assert.ok(nsis.includes(marker), `NSIS include missing ${marker}`);
