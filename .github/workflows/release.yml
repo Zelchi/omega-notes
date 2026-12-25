@@ -32,7 +32,7 @@ jobs:
       - name: Install Blood 0.0.22 (Linux)
         if: runner.os == 'Linux'
         run: |
-          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+          curl -fsSLO --retry 5 --retry-delay 5 --retry-all-errors https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
           sh install.sh --version 0.0.22
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Install Blood 0.0.22 (Windows)
@@ -59,7 +59,7 @@ jobs:
       - name: Install Clang 18 for Blood
         if: runner.os == 'Linux'
         run: |
-          curl -fsSL https://apt.llvm.org/llvm.sh -o llvm.sh
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors https://apt.llvm.org/llvm.sh -o llvm.sh
           chmod +x llvm.sh
           sudo ./llvm.sh 18
           sudo apt-get install -y lld-18
@@ -125,7 +125,7 @@ jobs:
           bun-version: '1.4.5'
       - name: Install Blood 0.0.22 (Linux)
         run: |
-          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+          curl -fsSLO --retry 5 --retry-delay 5 --retry-all-errors https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
           sh install.sh --version 0.0.22
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
