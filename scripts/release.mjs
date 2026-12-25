@@ -14,14 +14,10 @@ if (!tag || !/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error('RELEASE_TAG deve usa
 const version = tag.slice(1);
 
 const packageJson = JSON.parse(await readFile(join(desktop, 'package.json'), 'utf8'));
-const electrobunConfigPath = join(desktop, 'app/electrobun/electrobun.config.ts');
-const electrobunConfig = await readFile(electrobunConfigPath, 'utf8');
 const backendPackagePath = join(desktop, 'backend/package.blood');
 const backendPackage = await readFile(backendPackagePath, 'utf8');
-const electrobunVersion = /version:\s*"([^"]+)"/.exec(electrobunConfig)?.[1];
 const bloodVersion = /version:\s*"([^"]+)"/.exec(backendPackage)?.[1];
-if (packageJson.version !== version
-    || (command !== 'prepare' && (electrobunVersion !== version || bloodVersion !== version))) {
+if (packageJson.version !== version || (command !== 'prepare' && bloodVersion !== version)) {
     throw new Error('Os manifestos desktop e a tag precisam ter a mesma versão.');
 }
 const publicKey = (await readFile(join(desktop, 'app/key.txt'), 'utf8')).trim();
@@ -30,7 +26,6 @@ const endpoint = `https://github.com/${repository}/releases/latest/download/nati
 
 if (command === 'prepare') {
     await Promise.all([
-        writeFile(electrobunConfigPath, electrobunConfig.replace(/(version:\s*")[^"]+(")/, `$1${version}$2`)),
         writeFile(backendPackagePath, backendPackage.replace(/(version:\s*")[^"]+(")/, `$1${version}$2`)),
         writeFile(join(desktop, 'backend/src/updates/config.blood'),
             `namespace omega_notes.updater_config\n\npub const ENDPOINT: str = ${JSON.stringify(endpoint)}\npub const PUBKEY: str = ${JSON.stringify(publicKey)}\npub const CURRENT_VERSION: str = ${JSON.stringify(version)}\n`),

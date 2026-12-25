@@ -25,15 +25,13 @@ const extractBloodArgs = body => new Set([
 	...body.matchAll(/channel_id\s*\(\s*request\.args\.clone\(\),\s*"([^"]+)"\)/g),
 ].map(match => match[1]));
 
-test('backend commands match the shared allowlist, Blood dispatch, frontend consumers, Electron and Electrobun bridges', async () => {
-	const [allowlistText, dispatch, longCommands, protocolServer, electron, electrobun, electrobunApi] = await Promise.all([
+test('backend commands match the shared allowlist, Blood dispatch, frontend consumers and the Electron bridge', async () => {
+	const [allowlistText, dispatch, longCommands, protocolServer, electron] = await Promise.all([
 		source('../../app/commands.json'),
 		source('../../backend/src/protocol/dispatch.blood'),
 		source('../../backend/src/protocol/long_commands.blood'),
 		source('../../backend/src/protocol/server.blood'),
 		source('../../app/electron/src/main.ts'),
-		source('../../app/electrobun/src/bun/index.ts'),
-		source('../src/shared/lib/desktop-electrobun.ts'),
 	]);
 	const mainBlood = `${longCommands}\n${protocolServer}`;
 	const allowedCommands = JSON.parse(allowlistText);
@@ -113,12 +111,4 @@ test('backend commands match the shared allowlist, Blood dispatch, frontend cons
 	}
 
 	assert.match(electron, /commands\.has\(command\)[\s\S]*?return backend!\.invoke\(command, args\)/);
-	const electrobunHostCommands = new Set([...electrobun.matchAll(/case "([a-z0-9_]+)":/g)].map(match => match[1]));
-	assert.deepEqual([...electrobunHostCommands].filter(command => allowedCommands.includes(command)).sort(), ['updater_install', 'updater_ready'], 'Electrobun only overrides updater host commands');
-	assert.match(electrobun, /COMMANDS\.has\(command\)[\s\S]*?return await backend!\.invoke\(command, args\)/);
-	assert.match(electrobunApi, /Electroview\.defineRPC<DesktopRPC>/);
-	assert.match(electrobunApi, /omegaEvent:/);
-	assert.match(electrobunApi, /stageDropUrl/);
-	assert.match(electrobunApi, /get_image_base_url/);
-	assert.match(electrobunApi, /globalThis\.window\.omegaDesktop = api/);
 });

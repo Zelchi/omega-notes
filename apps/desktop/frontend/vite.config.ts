@@ -78,27 +78,19 @@ const pdfjsAssets: Plugin = {
 	},
 };
 
-const runtime = process.env.VITE_DESKTOP_RUNTIME;
-const imageSource = runtime === "electrobun" ? "http://127.0.0.1:*" : "omega-image:";
-const electrobunViewEntry = process.env.OMEGA_ELECTROBUN_DEVKIT
-	? resolve(process.env.OMEGA_ELECTROBUN_DEVKIT, "api/browser/index.ts")
-	: fileURLToPath(new URL("./src/shared/lib/electrobun-view-shim.ts", import.meta.url));
-
 export default defineConfig({
 	base: "./",
 	plugins: [vanillaExtractPlugin(), solid(), pdfjsAssets, {
 		name: "desktop-csp",
 		transformIndexHtml(html, context) {
 			if (context.server) return html;
-			const assetConnectSource = process.env.VITE_DESKTOP_RUNTIME === "electrobun" ? "" : " omega-image:";
-			const content = `default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: ${imageSource}; media-src 'self' blob: data: http://127.0.0.1:*; font-src 'self' data:; connect-src 'self' http://127.0.0.1:*${assetConnectSource} https://api.somafm.com; object-src 'none'; base-uri 'none'; frame-src 'none'`;
+			const content = `default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: omega-image:; media-src 'self' blob: data: http://127.0.0.1:*; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* omega-image: https://api.somafm.com; object-src 'none'; base-uri 'none'; frame-src 'none'`;
 			return [{ tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content }, injectTo: "head" }];
 		},
 	}],
 	resolve: {
 		alias: {
 			"@": fileURLToPath(new URL("./src", import.meta.url)),
-			"electrobun/view": electrobunViewEntry,
 		},
 	},
 	clearScreen: false,

@@ -39,8 +39,8 @@ do conteúdo original do PDF; cada retângulo usa coordenadas normalizadas por p
 
 O frontend usa PDF.js (`pdfjs-dist`) e carrega seu worker sob demanda. CMaps,
 fontes padrão, perfis ICC e módulos WASM são empacotados com o frontend. O
-Electrobun e o Vite de desenvolvimento carregam esses assets por URLs locais
-relativas. O PDF em si nunca é enviado por IPC ou Base64: o backend serve
+Electron e o Vite de desenvolvimento carregam esses assets por `omega-image://static/pdfjs/...`
+e por URLs locais relativas. O PDF em si nunca é enviado por IPC ou Base64: o backend serve
 somente um documento presente no catálogo, identificado por IDs canônicos, por
 um servidor local em `127.0.0.1` com token e suporte a `Range`.
 
@@ -56,4 +56,4 @@ make test-backend
 ```
 
 Os assets estáticos também são verificados no build do frontend (`make build`) e
-no empacotamento Electrobun. Builds do instalador Windows devem ser executados em Windows.
+no empacotamento Electron. Builds do instalador Windows devem ser executados em Windows.

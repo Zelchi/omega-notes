@@ -1,3 +1,5 @@
+export const shouldRelaunchAfterInstall = (platform: string = process.platform): boolean => platform !== 'win32';
+
 export async function installAndRelaunch(
 	install: () => Promise<unknown>,
 	relaunch: () => unknown,

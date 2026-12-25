@@ -14,14 +14,14 @@ import {
 	type NativeImage,
 	type WebContents,
 } from 'electron';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { readFile, unlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { Backend } from './backend';
-import { readSettingsImport, validateStorageSnapshot } from './storage';
+import { StorageMigration } from './storage';
 import { dynamicTrayLabels, trayIconVariant, type TrayIconVariant, type TrayLabels } from './tray-menu';
-import { installAndRelaunch } from './updater-install';
+import { installAndRelaunch, shouldRelaunchAfterInstall } from './updater-install';
 import { serveNoteImage } from './image-protocol';
 
 if (process.platform === 'linux') app.commandLine.appendSwitch('disable-features', 'WaylandWpColorManagerV1');
@@ -30,15 +30,12 @@ protocol.registerSchemesAsPrivileged([{
 	privileges: { standard: true, secure: true, stream: true },
 }]);
 
-let settingsImport: Record<string, string> | null = await readSettingsImport(process.argv);
-
 const directory = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(directory, '../..');
 const desktop = resolve(directory, '../../..');
 const pdfjsPackageRoot = process.env['OMEGA_DEV_URL']
 	? dirname(createRequire(join(desktop, 'package.json')).resolve('pdfjs-dist/package.json'))
 	: undefined;
-process.env['VITE_DESKTOP_RUNTIME'] = 'electron';
 const commands = new Set<string>(JSON.parse(await readFile(join(appRoot, 'commands.json'), 'utf8')) as string[]);
 const development = !app.isPackaged;
 const devUrl = development ? process.env['OMEGA_DEV_URL'] : undefined;
@@ -53,6 +50,7 @@ let window: BrowserWindow | undefined;
 let tray: Tray | undefined;
 let trayIcons: Record<TrayIconVariant, NativeImage> | undefined;
 let backend: Backend | undefined;
+let storageMigration: StorageMigration | undefined;
 let quitting = false;
 let shutdown: Promise<void> | undefined;
 let trayRunning = false;
@@ -173,13 +171,11 @@ function isTrustedMainAppFrame(contents: WebContents, requestingUrl: string | un
 
 async function invoke(command: string, args: Record<string, unknown>): Promise<unknown> {
 	switch (command) {
-		case 'storage_import_snapshot': return settingsImport;
-		case 'storage_import_complete': settingsImport = null; return;
+		case 'storage_import_snapshot': return storageMigration?.snapshot() ?? null;
+		case 'storage_import_complete': await storageMigration?.complete(); return;
 		case 'storage_import_backup': {
-			if (!settingsImport) throw new Error('No settings import requested');
-			const snapshot = validateStorageSnapshot(args['snapshot']);
-			await mkdir(app.getPath('userData'), { recursive: true });
-			await writeFile(join(app.getPath('userData'), `settings-backup-${Date.now()}.json`), JSON.stringify(snapshot), { mode: 0o600, flag: 'wx' });
+			if (!storageMigration) throw new Error('No settings import requested');
+			await storageMigration.backup(args['snapshot']);
 			return;
 		}
 		case 'window_is_maximized': return window?.isMaximized() ?? false;
@@ -268,6 +264,11 @@ async function invoke(command: string, args: Record<string, unknown>): Promise<u
 		case 'updater_ready': return app.isPackaged && await backend!.invoke<boolean>(command, args);
 		case 'updater_install': {
 			if (!app.isPackaged) throw new Error('Updates require a packaged app');
+			if (!shouldRelaunchAfterInstall()) {
+				await backend!.invoke(command, args);
+				await quit();
+				return;
+			}
 			await installAndRelaunch(
 				() => backend!.invoke(command, args),
 				() => app.relaunch(),
@@ -299,6 +300,20 @@ if (!app.requestSingleInstanceLock()) {
 		});
 	}
 	desktopReady = app.whenReady().then(async () => {
+		storageMigration = new StorageMigration({
+			argv: process.argv,
+			platform: process.platform,
+			dataDir: app.getPath('userData'),
+			autoMigrate: process.platform === 'win32',
+		});
+		try {
+			await storageMigration.initialize();
+		} catch (error) {
+			dialog.showErrorBox('Ômega Notes', String(error));
+			await quit();
+			return undefined;
+		}
+		if (process.platform === 'win32') process.env['OMEGA_WINDOWS_UPDATER'] = '1';
 		const executable = development && process.env['OMEGA_BACKEND']
 			? resolve(process.env['OMEGA_BACKEND'])
 			: app.isPackaged

@@ -51,16 +51,14 @@ test('desktop channels preserve late stream events and close on exit, ordinary c
 	}
 });
 
-test('persistent stream commands are wired through consumers, Blood backend, Electron and Electrobun bridges', async () => {
-	const [desktop, notes, studies, mainBlood, electronPreload, electronMain, electrobunHost, electrobunView] = await Promise.all([
+test('persistent stream commands are wired through consumers, Blood backend and the Electron bridge', async () => {
+	const [desktop, notes, studies, mainBlood, electronPreload, electronMain] = await Promise.all([
 		source('../src/shared/lib/desktop.ts'),
 		source('../src/entities/note/api/desktop-notes.repository.ts'),
 		source('../src/entities/study/api/studies.repository.ts'),
 		source('../../backend/src/protocol/long_commands.blood'),
 		source('../../app/electron/src/preload.ts'),
 		source('../../app/electron/src/main.ts'),
-		source('../../app/electrobun/src/bun/index.ts'),
-		source('../src/shared/lib/desktop-electrobun.ts'),
 	]);
 	const contracts = [
 		{ command: 'stream_note_summaries', field: 'onItem', consumer: notes },
@@ -76,10 +74,6 @@ test('persistent stream commands are wired through consumers, Blood backend, Ele
 	assert.match(electronPreload, /ipcRenderer\.on\('omega:channel', listener\)/);
 	assert.match(electronMain, /ipcMain\.handle\('omega:invoke'/);
 	assert.match(electronMain, /send\('omega:channel', message\['channel'\], message\['payload'\]\)/);
-	assert.match(electrobunHost, /else if \(typeof message\["channel"\] === "string"\) emitChannel\(message\["channel"\], message\["payload"\]\)/);
-	assert.match(electrobunHost, /omegaChannel\?\.\(\{ id, payload \}\)/);
-	assert.match(electrobunView, /omegaChannel: \(\{ id, payload \}/);
-	assert.match(electrobunView, /rpc\.request\.invoke\(\{ command, args \}\)/);
 });
 
 async function source(path) {

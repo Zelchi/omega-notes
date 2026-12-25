@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { installAndRelaunch } from '../src/updater-install.ts';
+import { installAndRelaunch, shouldRelaunchAfterInstall } from '../src/updater-install.ts';
 
 test('relaunches and quits after a successful update installation', async () => {
     const calls = [];
@@ -20,4 +20,9 @@ test('does not relaunch or quit when update installation fails', async () => {
         async () => calls.push('quit'),
     ), /install failed/);
     assert.deepEqual(calls, ['install']);
+});
+
+test('Windows updater lets the NSIS installer relaunch the app after quitting', () => {
+    assert.equal(shouldRelaunchAfterInstall('win32'), false);
+    assert.equal(shouldRelaunchAfterInstall('linux'), true);
 });

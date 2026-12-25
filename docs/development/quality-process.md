@@ -6,7 +6,7 @@
 ## Contexto atual
 
 - O desktop tem 20 pastas em `apps/desktop/frontend/src/features`; o inventário e os testes conhecidos estão no [índice da documentação](../readme.md).
-- `.github/workflows/quality.yml` executa typecheck desktop/web, validação Astro, testes desktop, testes do app Electrobun e verificações Blood em pull requests e pushes para `main`/`blood`; release e publicação do site permanecem em workflows próprios.
+- `.github/workflows/quality.yml` executa typecheck desktop/web, validação Astro, testes desktop, testes do app Electron e verificações Blood em pull requests e pushes para `main`/`blood`; release e publicação do site permanecem em workflows próprios.
 - A documentação está separada entre features, arquitetura e desenvolvimento. Cada feature tem um arquivo Markdown plano `docs/features/<slug>.md`, usando o slug de `apps/desktop/frontend/src/features/`; não criar `README.md` nem subpastas por feature.
 
 ## Princípios
@@ -54,7 +54,7 @@ Adicionar uma verificação de qualidade para pull requests e atualizações da 
 
 O workflow que implementa essa verificação é [quality.yml](../../.github/workflows/quality.yml). Ele não empacota instaladores; isso continua no workflow de release.
 
-A CI de qualidade usa runners Linux e Windows. O job `frontend-and-web` valida desktop + site em Linux; `blood-linux`/`blood-windows` compilam e testam o backend Blood; `desktop-electrobun` testa o app Electrobun, o bundle e os instaladores nos dois sistemas. Validações de E2E de upgrade continuam manuais; registre essa limitação no `TASK.md` quando fizer parte da correção.
+A CI de qualidade usa runners Linux e Windows. O job `frontend-and-web` valida desktop + site em Linux; `blood-linux`/`blood-windows` compilam e testam o backend Blood; `desktop-linux`/`desktop-windows` testam o app Electron, o smoke e os instaladores nos dois sistemas. Validações de E2E de upgrade continuam manuais; registre essa limitação no `TASK.md` quando fizer parte da correção.
 
 Quando uma feature depender de comportamento específico de Windows ou Linux, seus testes devem ser executados num runner do sistema correspondente. O workflow de release continua responsável pelo empacotamento; não substitui a verificação rápida de pull requests.
 

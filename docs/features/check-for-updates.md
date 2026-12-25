@@ -17,4 +17,4 @@ Sem fonte de atualização configurada, a verificação volta ao estado neutro d
 - [Controlador](../../apps/desktop/frontend/src/features/check-for-updates/model/updates.controller.ts)
 - [Botão](../../apps/desktop/frontend/src/features/check-for-updates/ui/check-for-updates-button.tsx)
 - [Atualizador Blood](../../apps/desktop/backend/src/updates/service.blood)
-- [Reinício e integração Electrobun](../../apps/desktop/app/electrobun/src/bun/index.ts)
+- [Reinício e integração Electron](../../apps/desktop/app/electron/src/main.ts)

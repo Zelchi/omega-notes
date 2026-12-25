@@ -68,13 +68,6 @@ Desktop.ini
 # Pacotes Electron
 /apps/desktop/release/
 
-# Electrobun (apps/desktop/app/electrobun)
-/apps/desktop/app/electrobun/.hutch/
-/apps/desktop/app/electrobun/.cottontail-tmp/
-/apps/desktop/app/electrobun/build/
-/apps/desktop/app/electrobun/artifacts/
-/apps/desktop/app/electrobun/.electrobun-assets/
-
 # Backend Blood (apps/desktop/backend)
 /apps/desktop/backend/**/.blood/
 /apps/desktop/backend/**/*.o
@@ -85,5 +78,5 @@ Desktop.ini
 /apps/desktop/backend/**/omega-notes-backend
 
 # Fixture binário real do LevelDB (a regra global ignora *.log)
-!/apps/desktop/app/electrobun/test/fixtures/
-!/apps/desktop/app/electrobun/test/fixtures/**
+!/apps/desktop/app/electron/test/fixtures/
+!/apps/desktop/app/electron/test/fixtures/**

@@ -7,6 +7,8 @@ import { pathToFileURL } from 'node:url';
 import { test } from './bun-test.mjs';
 import { normalizeWindowsUpdaterAsset } from '../../../../scripts/release-assets.mjs';
 
+const removedDesktopRuntime = new RegExp('electro' + 'bun', 'i');
+
 test('normalizes and renames the Windows updater package and signature to their published names', async t => {
 	const directory = await mkdtemp(join(tmpdir(), 'omega-release-'));
 	t.after(() => rm(directory, { recursive: true, force: true }));
@@ -26,12 +28,11 @@ test('release signing builds a Windows manifest from the EXE and its own signatu
 	const desktop = join(directory, 'apps/desktop');
 	const scripts = join(directory, 'scripts');
 	const assets = join(directory, 'release-assets');
-	for (const path of [scripts, assets, join(desktop, 'app/electrobun'), join(desktop, 'backend/src/updates')]) await mkdir(path, { recursive: true });
+	for (const path of [scripts, assets, join(desktop, 'app'), join(desktop, 'backend/src/updates')]) await mkdir(path, { recursive: true });
 	for (const name of ['release.mjs', 'release-assets.mjs']) {
 		await copyFile(new URL('../../../../scripts/' + name, import.meta.url), join(scripts, name));
 	}
 	await writeFile(join(desktop, 'package.json'), JSON.stringify({ version: '0.5.7' }));
-	await writeFile(join(desktop, 'app/electrobun/electrobun.config.ts'), 'export default { app: { version: "0.5.7" } };\n');
 	await writeFile(join(desktop, 'backend/package.blood'), 'Package {\n    version: "0.5.7"\n}\n');
 	await writeFile(join(desktop, 'backend/src/updates/config.blood'), 'old\n');
 	await writeFile(join(desktop, 'app/key.txt'), 'fixture-public-key');
@@ -87,15 +88,14 @@ mock.module('node:child_process', () => ({ ...childProcess, default: { ...childP
 	assert.match(rejected.stderr, /A assinatura de .*\.exe/);
 });
 
-test('release prepare synchronizes Electrobun and Blood updater configs', async t => {
+test('release prepare synchronizes Blood updater config and version', async t => {
 	const directory = await mkdtemp(join(tmpdir(), 'omega-release-prepare-'));
 	t.after(() => rm(directory, { recursive: true, force: true }));
 	const desktop = join(directory, 'apps/desktop');
 	const scripts = join(directory, 'scripts');
-	for (const path of [scripts, join(desktop, 'app/electrobun'), join(desktop, 'backend/src/updates')]) await mkdir(path, { recursive: true });
+	for (const path of [scripts, join(desktop, 'app'), join(desktop, 'backend/src/updates')]) await mkdir(path, { recursive: true });
 	for (const name of ['release.mjs', 'release-assets.mjs']) await copyFile(new URL('../../../../scripts/' + name, import.meta.url), join(scripts, name));
 	await writeFile(join(desktop, 'package.json'), JSON.stringify({ version: '0.9.0' }));
-	await writeFile(join(desktop, 'app/electrobun/electrobun.config.ts'), 'export default { app: { version: "0.8.15" } };\n');
 	await writeFile(join(desktop, 'backend/package.blood'), 'Package {\n    version: "0.8.15"\n}\n');
 	await writeFile(join(desktop, 'backend/src/updates/config.blood'), 'old\n');
 	await writeFile(join(desktop, 'app/key.txt'), 'fixture-public-key\n');
@@ -105,44 +105,51 @@ test('release prepare synchronizes Electrobun and Blood updater configs', async 
 		encoding: 'utf8',
 	});
 	assert.equal(result.status, 0, result.stderr);
-	assert.match(await readFile(join(desktop, 'app/electrobun/electrobun.config.ts'), 'utf8'), /version: "0.9.0"/);
-	assert.match(await readFile(join(desktop, 'backend/package.blood'), 'utf8'), /version: "0.9.0"/);
+	assert.match(await readFile(join(desktop, 'backend/package.blood'), 'utf8'), /version: "0\.9\.0"/);
 	const blood = await readFile(join(desktop, 'backend/src/updates/config.blood'), 'utf8');
 	assert.match(blood, /fixture-public-key/);
-	assert.match(blood, /"0.9.0"/);
+	assert.match(blood, /"0\.9\.0"/);
 	assert.match(blood, /native-latest\.json/);
 });
 
-test('packaging preserves upgrade compatibility for Electron Linux and Electrobun Windows', async () => {
+test('packaging preserves upgrade compatibility for Electron Linux and Windows', async () => {
 	const builder = await readFile(new URL('../../app/electron/electron-builder.yml', import.meta.url), 'utf8');
-	const nsis = await readFile(new URL('../../app/electrobun/packaging/installer.nsi', import.meta.url), 'utf8');
+	const nsis = await readFile(new URL('../../app/electron/nsis/installer.nsh', import.meta.url), 'utf8');
+	const packageScript = await readFile(new URL('../../../../scripts/package.mjs', import.meta.url), 'utf8');
+	const desktopScript = await readFile(new URL('../../../../scripts/desktop.mjs', import.meta.url), 'utf8');
 	assert.match(builder, /packageName: omega-notes/);
 	assert.match(builder, /executableName: omega-notes/);
 	assert.match(builder, /desktopName: com\.omegastudy\.app\.desktop/);
 	assert.match(builder, /main: app\/electron\/dist\/main\.mjs/);
 	assert.match(builder, /from: backend/);
 	assert.match(builder, /omega-notes-backend/);
+	assert.match(builder, /VCRUNTIME140\.dll/);
 	assert.match(builder, /pkexec/);
-	const packageScript = await readFile(new URL('../../../../scripts/package.mjs', import.meta.url), 'utf8');
-	assert.match(packageScript, /mkdir\(release, \{ recursive: true \}\)/);
-	assert.match(packageScript, /zstdDecompressSync/);
-	assert.match(packageScript, /\.electrobun-package-windows/);
-	assert.match(packageScript, /\.electrobun-extract-windows/);
-	assert.match(packageScript, /LAUNCHER_REL/);
-	assert.match(packageScript, /VCRUNTIME140\.dll/);
-	for (const flag of ['/P', '/R', '/UPDATE', '/D=', 'InstallDirRegKey', 'Uninstall\\Ômega Notes', 'VCRUNTIME140.dll', 'WebView2', 'taskkill', 'ExecShell', 'NormalizePath', 'ExtractDirFromRegValue', 'IsValidInstallDir', '.staging-new', '.backup-old', 'RestoreBackup']) {
-		assert.ok(nsis.includes(flag), `NSIS missing ${flag}`);
+	assert.match(builder, /win:\n[\s\S]*?target:\n\s*- nsis/);
+	assert.match(builder, /artifactName: Omega\.Notes_\$\{version\}_\$\{arch\}-setup\.\$\{ext\}/);
+	assert.match(builder, /include: app\/electron\/nsis\/installer\.nsh/);
+	assert.match(builder, /uninstallDisplayName: Ômega Notes/);
+	for (const marker of [
+		'INSTALL_REGISTRY_KEY', 'UNINSTALL_REGISTRY_KEY', 'customInit', 'customInstall', 'customUnInstall',
+		'OmegaResolveLegacyInstall', 'OmegaCleanupLegacyFiles', 'Ômega Notes.exe',
+		'bin', 'Resources\\app', 'WebView2Loader.dll',
+	]) {
+		assert.ok(nsis.includes(marker), `NSIS include missing ${marker}`);
 	}
-	assert.doesNotMatch(nsis, /SetSilent\s+silent/, 'NSIS passive mode must not force SetSilent silent');
+	assert.match(packageScript, /desktop\.mjs/);
+	assert.match(packageScript, /--win/);
+	assert.match(packageScript, /--linux/);
+	assert.match(desktopScript, /electron-builder\/cli\.js/);
+	assert.match(desktopScript, /VCRUNTIME140\.dll/);
+	assert.match(desktopScript, /OMEGA_BACKEND/);
+	assert.doesNotMatch([packageScript, desktopScript].join('\n'), removedDesktopRuntime);
 });
 
-test('release CI publishes installers and native-latest.json using Electron (Linux), Electrobun (Windows) and Blood backend', async () => {
+test('release CI publishes installers and native-latest.json using Electron on Linux and Windows with Blood backend', async () => {
 	const workflow = await readFile(new URL('../../../../.github/workflows/release.yml', import.meta.url), 'utf8');
 	const quality = await readFile(new URL('../../../../.github/workflows/quality.yml', import.meta.url), 'utf8');
 	const homepage = await readFile(new URL('../../../web/src/pages/index.astro', import.meta.url), 'utf8');
-	assert.match(workflow, /scripts\/desktop\.mjs electron build/);
-	assert.match(workflow, /scripts\/desktop\.mjs electrobun build/);
-	assert.match(workflow, /scripts\/package\.mjs windows/);
+	assert.match(workflow, /scripts\/desktop\.mjs build/);
 	assert.match(workflow, /OMEGA_VERIFY_BACKEND:.*backend\/omega-notes-backend/);
 	assert.match(workflow, /minisign-0\.12-linux\.tar\.gz/);
 	assert.match(workflow, /sha256sum -c/);
@@ -150,16 +157,19 @@ test('release CI publishes installers and native-latest.json using Electron (Lin
 	assert.match(workflow, /UPDATER_PRIVATE_PASSWORD: \$\{\{ secrets\.UPDATER_PRIVATE_PASSWORD \}\}/);
 	assert.doesNotMatch(workflow, /cargo-packager|rust-toolchain|cargo install|cargo packager/);
 	assert.match(workflow, /Omega\.Notes_\*_x64-setup\.exe/);
+	assert.match(quality, /scripts\/desktop\.mjs build/);
 	assert.match(quality, /VCRUNTIME140\.dll/);
+	assert.match(quality, /--updated/);
+	assert.match(quality, /--force-run/);
+	assert.match(quality, /Uninstall omega-notes\.exe/);
+	assert.doesNotMatch(workflow, removedDesktopRuntime);
+	assert.doesNotMatch(quality, removedDesktopRuntime);
 	assert.doesNotMatch(workflow, /\.nsis\.zip/);
 	assert.doesNotMatch(workflow, /omega-notes-(?:windows|ubuntu|fedora)-x64/);
 	assert.doesNotMatch(workflow, /release-assets\/\*\.sig/);
 	assert.match(workflow, /gh release upload "\$RELEASE_TAG" --repo "\$GITHUB_REPOSITORY" --clobber release-assets\/\*\.deb release-assets\/\*\.rpm release-assets\/\*\.exe release-assets\/native-latest\.json/);
 	assert.match(quality, /desktop-linux:/);
 	assert.match(quality, /desktop-windows:/);
-	assert.match(quality, /scripts\/desktop\.mjs electron build/);
-	assert.match(quality, /scripts\/desktop\.mjs electrobun build/);
-	assert.match(quality, /scripts\/package\.mjs windows/);
 	assert.doesNotMatch(quality, /bridge\/tauri|backend\/Cargo\.toml/);
 	for (const asset of [
 		'Omega.Notes_0.9.0_x64-setup.exe',

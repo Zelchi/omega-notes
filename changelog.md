@@ -5,7 +5,7 @@
 ### Arquitetura e Desempenho
 
 - Backend desktop reescrito 100% em Blood puro, mantendo total compatibilidade com os vaults, notas `.omega`, anexos, PDFs, Kanban, Pomodoro, Rádio lo-fi, IA e estudos existentes.
-- No Windows, o aplicativo passa a usar Electrobun com Microsoft Edge WebView2 nativo e instalador NSIS próprio, mantendo atualização direta sobre instalações anteriores (`≤ v0.8.15`) e migração automática das preferências salvas; o instalador embute `VCRUNTIME140.dll` junto ao backend Blood para funcionar em instalações limpas sem o runtime Visual C++.
+- No Windows, o aplicativo usa Electron com instalador NSIS empacotado pelo `electron-builder`, mantendo atualização direta sobre instalações anteriores (`≤ v0.8.15`) e migração automática das preferências salvas; o instalador embute `VCRUNTIME140.dll` junto ao backend Blood para funcionar em instalações limpas sem o runtime Visual C++.
 - No Linux, o aplicativo continua em Electron (`.deb` e `.rpm`) com camada nativa migrada para TypeScript e integrada ao mesmo backend Blood.
 - Atualizador unificado com verificação criptográfica Minisign (BLAKE2b + Ed25519) em streaming no próprio backend; as releases são assinadas no pipeline com `minisign` 0.12, sem compilar `cargo-packager` nem depender da toolchain Rust.
 
@@ -17,7 +17,7 @@
 
 ### Windows
 
-- O erro de backend no Electrobun agora informa o código de saída e o `stderr` do processo, facilitando o diagnóstico de falhas de inicialização.
+- O erro de backend no Electron agora informa o código de saída e o `stderr` do processo, facilitando o diagnóstico de falhas de inicialização.
 
 ## v0.8.15
 

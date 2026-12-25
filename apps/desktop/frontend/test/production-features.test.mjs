@@ -4,13 +4,13 @@ import { test } from './bun-test.mjs';
 
 const source = async path => (await readFile(new URL(path, import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
 
-test('note text context menu uses the clipboard contract and keeps Electrobun navigation restricted', async () => {
-	const [node, controller, menu, editor, electrobun, ptBr, en] = await Promise.all([
+test('note text context menu uses the clipboard contract and keeps Electron navigation restricted', async () => {
+	const [node, controller, menu, editor, electron, ptBr, en] = await Promise.all([
 		source('../src/pages/notes/ui/note-text-node/index.tsx'),
 		source('../src/pages/notes/ui/note-text-node/controller.ts'),
 		source('../src/pages/notes/ui/note-text-node/context-menu.ts'),
 		source('../src/pages/notes/ui/note-canvas-editor/index.tsx'),
-		source('../../app/electrobun/src/bun/index.ts'),
+		source('../../app/electron/src/main.ts'),
 		source('../lang/pt-br.json').then(JSON.parse),
 		source('../lang/en.json').then(JSON.parse),
 	]);
@@ -31,8 +31,9 @@ test('note text context menu uses the clipboard contract and keeps Electrobun na
 	const findController = await source('../src/features/find-in-note/model/controller.ts');
 	assert.match(findController, /const show = \(initialQuery\?: string\)/);
 	assert.match(findController, /if \(initialQuery !== undefined\) setQuery\(initialQuery\)/);
-	assert.match(electrobun, /navigationRules = JSON\.stringify\(\["\^\*", "views:\/\/mainview\/\*", "http:\/\/127\.0\.0\.1:\*\/\*"\]\)/);
-	assert.match(electrobun, /will-navigate/);
+	assert.match(electron, /setWindowOpenHandler\(\(\) => \(\{ action: 'deny' \}\)\)/);
+	assert.match(electron, /will-navigate', event => event\.preventDefault\(\)/);
+	assert.match(electron, /will-attach-webview', event => event\.preventDefault\(\)/);
 });
 
 test('Pomodoro and Kanban entry points and panels remain available in production', async () => {
@@ -296,17 +297,17 @@ test('Shift-clicking Pomodoro Play starts the timer and hides the main window', 
 	assert.match(app, /<PomodoroPanel pomodoro=\{app\.pomodoro\} t=\{app\.t\} onHideWindow=\{app\.windowControls\.close\} \/>/);
 });
 
-test('Pomodoro focus completion can reveal a hidden window in the Electrobun host', async () => {
-	const [pomodoro, app, windowApi, electrobun] = await Promise.all([
+test('Pomodoro focus completion can reveal a hidden window in the Electron host', async () => {
+	const [pomodoro, app, windowApi, electron] = await Promise.all([
 		source('../src/features/pomodoro/model/controller.ts'),
 		source('../src/app/controller.ts'),
 		source('../src/app/api/window.repository.ts'),
-		source('../../app/electrobun/src/bun/index.ts'),
+		source('../../app/electron/src/main.ts'),
 	]);
 	assert.match(pomodoro, /playPhaseChange && phase\(\) !== snapshot\.phase\) \{\s*onPhaseEnd\?\.\(\)/);
 	assert.match(app, /usePomodoro\(vaults\.activeVaultId, \(\) => \{\s*(?:if \(!preferences\.pomodoroEnabled\(\)\) return;\s*)?hideOtherWindows\("pomodoro"\);\s*pomodoro\.setOpen\(true\);\s*void showMainWindowIfHidden\(\)/);
 	assert.match(windowApi, /isDesktopRuntime\(\) && !\(await isMainWindowVisible\(\)\)\) await showMainWindow\(\)/);
-	assert.match(electrobun, /case "window_is_visible": return mainWindow\?\.isVisible\(\) \?\? false;/);
+	assert.match(electron, /case 'window_is_visible': return window\?\.isVisible\(\) \?\? false;/);
 });
 
 test('Chat scroll position updates do not retrigger automatic follow-to-bottom', async () => {
@@ -315,9 +316,9 @@ test('Chat scroll position updates do not retrigger automatic follow-to-bottom',
 });
 
 test('tray Exit saves before calling the native app exit command', async () => {
-	const [controls, electrobun] = await Promise.all([
+	const [controls, electron] = await Promise.all([
 		source('../src/app/model/window-controls.controller.ts'),
-		source('../../app/electrobun/src/bun/index.ts'),
+		source('../../app/electron/src/main.ts'),
 	]);
 	const exit = controls.slice(controls.indexOf('const exit ='), controls.indexOf('\n\t};', controls.indexOf('const exit =')));
 	assert.match(exit, /await beforeClose\(\)/);
@@ -325,27 +326,20 @@ test('tray Exit saves before calling the native app exit command', async () => {
 	assert.doesNotMatch(exit, /if\s*\([^)]*beforeClose/);
 	assert.doesNotMatch(exit, /confirmClose\(/);
 	assert.doesNotMatch(exit, /showMainWindow\(\)|closeWindow\(\)/);
-	assert.match(electrobun, /case "exit_main_app": await quit\(\); return undefined;/);
-	assert.match(electrobun, /Promise\.race\(\[\s*backend\?\.stop\(\)\.catch\(console\.error\),\s*new Promise\(resolve => setTimeout\(resolve, 5000\)\),/);
-	assert.match(electrobun, /Utils\.quit\(\)/);
+	assert.match(electron, /case 'exit_main_app': return quit\(\);/);
+	assert.match(electron, /backend\.stop\(\)\.catch\(console\.error\)/);
+	assert.match(electron, /new Promise<void>\(resolve => setTimeout\(resolve, 5000\)\)/);
+	assert.match(electron, /app\.exit\(0\)/);
 });
 
-test('Electrobun tray visibility follows every app-driven window show or hide', async () => {
-	const electrobun = await source('../../app/electrobun/src/bun/index.ts');
-	assert.match(electrobun, /const showWindow = \(\): void => \{[\s\S]*?trayController\?\.setVisible\(true\);/);
-	assert.match(electrobun, /const hideWindow = \(\): void => \{[\s\S]*?trayController\?\.setVisible\(false\);/);
-	assert.match(electrobun, /case "hide_main_window": hideWindow\(\); return undefined;/);
-	assert.match(electrobun, /case "show_main_window": showWindow\(\); return undefined;/);
-});
-
-test('unified backend updater installs and relaunches across platforms through Electrobun', async () => {
-	const [updates, electrobun] = await Promise.all([
+test('unified backend updater installs and relaunches across platforms through Electron', async () => {
+	const [updates, electron] = await Promise.all([
 		source('../src/features/check-for-updates/api/updates.repository.ts'),
-		source('../../app/electrobun/src/bun/index.ts'),
+		source('../../app/electron/src/main.ts'),
 	]);
 	assert.match(updates, /invoke\('updater_install', \{ version: update\.version \}\)/);
 	assert.doesNotMatch(updates, /@tauri-apps\/plugin-updater/);
-	assert.match(electrobun, /case "updater_install":[\s\S]*?shouldRelaunchAfterInstall\(\)[\s\S]*?installAndRelaunch\(/);
+	assert.match(electron, /case 'updater_install':[\s\S]*?shouldRelaunchAfterInstall\(\)[\s\S]*?installAndRelaunch\(/);
 });
 
 test('startup centering is labeled as camera centering and does not move notes', async () => {
@@ -387,13 +381,12 @@ test('Pomodoro and Kanban shortcuts are configurable and Kanban is available in 
 });
 
 test('Features settings toggle Pomodoro, Kanban, PDF and AI features', async () => {
-	const [settings, aiToggle, controller, titlebar, tray, electrobunTray, pt, en] = await Promise.all([
+	const [settings, aiToggle, controller, titlebar, tray, pt, en] = await Promise.all([
 		source('../src/features/change-preferences/ui/settings-dialog/index.tsx'),
 		source('../src/features/change-preferences/ui/settings-dialog/ai-features-toggle.tsx'),
 		source('../src/app/controller.ts'),
 		source('../src/app/ui/window-titlebar/index.tsx'),
 		source('../src/app/api/tray.repository.ts'),
-		source('../../app/electrobun/src/bun/tray.ts'),
 		source('../lang/pt-br.json'),
 		source('../lang/en.json'),
 	]);
@@ -417,21 +410,15 @@ test('Features settings toggle Pomodoro, Kanban, PDF and AI features', async () 
 	assert.match(pt, /"pdfFeature": "Leitor de PDF"/);
 	assert.match(en, /"pdfFeature": "PDF Reader"/);
 	assert.match(tray, /pomodoroEnabled: boolean/);
-	assert.match(electrobunTray, /enabled: this\.pomodoroEnabled/);
-	assert.match(electrobunTray, /"pomodoroEnabled"/);
 	assert.equal(JSON.parse(pt).settingsCategoryFeatures, 'Features');
 	assert.equal(JSON.parse(en).settingsCategoryFeatures, 'Features');
 });
 
-test('Electrobun enforces one app instance and focuses the existing window', async () => {
-	const [electrobun, singleInstance] = await Promise.all([
-		source('../../app/electrobun/src/bun/index.ts'),
-		source('../../app/electrobun/src/bun/single-instance.ts'),
-	]);
-	assert.match(electrobun, /acquireSingleInstance\(\{[\s\S]*?onFocus: \(\) => \{ if \(mainWindow\) showWindow\(\); \}/);
-	assert.match(electrobun, /if \(!instance\.acquired\) \{\s*process\.exit\(0\);/);
-	assert.ok(electrobun.indexOf('acquireSingleInstance(') < electrobun.indexOf('new Tray('));
-	assert.match(singleInstance, /SHOW/);
+test('Electron enforces one app instance and focuses the existing window', async () => {
+	const electron = await source('../../app/electron/src/main.ts');
+	assert.match(electron, /if \(!app\.requestSingleInstanceLock\(\)\) \{[\s\S]*?app\.exit\(0\);/);
+	assert.match(electron, /app\.on\('second-instance', \(\) => \{ if \(window\) show\(\); \}\);/);
+	assert.ok(electron.indexOf('app.requestSingleInstanceLock()') < electron.indexOf('new Tray(trayIcons.idle)'));
 });
 
 test('Kanban card details link to notes instead of exposing a description', async () => {
@@ -663,11 +650,11 @@ test('Lo-fi radio controls remain in Pomodoro while its player lives for the app
 });
 
 test('tray menu presents Play/Pause while starting playback or toggling mute', async () => {
-	const [tray, controller, player, electrobunTray, pt, en] = await Promise.all([
+	const [tray, controller, player, electron, pt, en] = await Promise.all([
 		source('../src/app/api/tray.repository.ts'),
 		source('../src/app/controller.ts'),
 		source('../src/features/lofi-player/model/player.tsx'),
-		source('../../app/electrobun/src/bun/tray.ts'),
+		source('../../app/electron/src/main.ts'),
 		source('../lang/pt-br.json').then(JSON.parse),
 		source('../lang/en.json').then(JSON.parse),
 	]);
@@ -677,22 +664,22 @@ test('tray menu presents Play/Pause while starting playback or toggling mute', a
 	assert.match(controller, /case "music-play-pause": toggleTrayMusic\(\)/);
 	assert.match(controller, /case "music-next": lofiPlayer\.nextSource\(\)/);
 	assert.match(player, /isNoteMediaPlaying\(\) \|\| muted\(\) \|\| pomodoroMuted\(\) \? 0 : volume\(\)/);
-	assert.match(electrobunTray, /musicPlaying: this\.musicPlaying/);
-	assert.match(electrobunTray, /music: state\.musicPlaying \? labels\.musicPause : labels\.musicPlay/);
-	assert.match(electrobunTray, /"music-play-pause"/);
-	assert.match(electrobunTray, /"music-next"/);
+	assert.match(electron, /musicPlaying: trayMusicPlaying/);
+	assert.match(electron, /dynamicTrayLabels\(trayLabels, \{\s*visible: window\.isVisible\(\),\s*pomodoroRunning: trayRunning,\s*musicPlaying: trayMusicPlaying,/);
+	assert.match(electron, /emit\('omega-tray-action', 'music-play-pause'\)/);
+	assert.match(electron, /emit\('omega-tray-action', 'music-next'\)/);
 	assert.equal(pt.musicPlayerPlay, 'Reproduzir música');
 	assert.equal(pt.musicPlayerPause, 'Pausar música');
 	assert.equal(en.musicPlayerPlay, 'Play music');
 	assert.equal(en.musicPlayerPause, 'Pause music');
-	assert.doesNotMatch([tray, controller, electrobunTray].join(''), /music-toggle-mute|musicMuted|musicMute|musicUnmute/);
+	assert.doesNotMatch([tray, controller, electron].join(''), /music-toggle-mute|musicMuted|musicMute|musicUnmute/);
 	assert.equal(pt.trayPomodoroStart, 'Iniciar relógio');
 	assert.equal(pt.trayPomodoroPause, 'Pausar relógio');
 	assert.equal(pt.trayPomodoroReset, 'Reiniciar relógio');
 	assert.equal(en.trayPomodoroStart, 'Start timer');
 	assert.equal(en.trayPomodoroReset, 'Reset timer');
 	assert.doesNotMatch(tray, /pomodoro-next/);
-	assert.doesNotMatch(electrobunTray, /pomodoro-next/);
+	assert.doesNotMatch(electron, /pomodoro-next/);
 });
 
 test('Pomodoro settings overlay the timer without changing its layout', async () => {

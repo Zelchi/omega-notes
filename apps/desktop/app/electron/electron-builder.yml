@@ -25,6 +25,8 @@ extraResources:
     to: bin
     filter:
       - omega-notes-backend
+      - omega-notes-backend.exe
+      - VCRUNTIME140.dll
 linux:
   executableName: omega-notes
   syncDesktopName: true
@@ -64,4 +66,20 @@ rpm:
     - libuuid
     - polkit
     - dnf
+win:
+  executableName: omega-notes
+  icon: app/icons/icon.ico
+  target:
+    - nsis
+nsis:
+  oneClick: true
+  perMachine: false
+  artifactName: Omega.Notes_${version}_${arch}-setup.${ext}
+  include: app/electron/nsis/installer.nsh
+  shortcutName: Ômega Notes
+  uninstallDisplayName: Ômega Notes
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
 publish: null

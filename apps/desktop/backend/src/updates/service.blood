@@ -63,7 +63,7 @@ pub fn config() -> Config {
 }
 
 priv fn installed_format() -> Option<str> needs { std.sys.Process, std.sys.Env } {
-    // On Windows, the Electrobun host opts into backend-managed NSIS updates via OMEGA_WINDOWS_UPDATER=1.
+    // On Windows, the Electron host opts into backend-managed NSIS updates via OMEGA_WINDOWS_UPDATER=1.
     if std.os.target() is .Windows {
         let enabled: bool = match std.sys.Env.var("OMEGA_WINDOWS_UPDATER") {
             .Some(v) => v == "1" || v == "true",
@@ -382,7 +382,7 @@ pub fn install(mut app: omega_notes.app.runtime.AppContext, version: str) -> Ins
         }
         let command: std.sys.Command = std.sys.Command {
             program: "cmd.exe",
-            args: ["/C", "start", "", path, "/P", "/R"],
+            args: ["/C", "start", "", path, "/S", "--updated", "--force-run"],
             cwd: "",
             env: .None,
             stdout: .Null,

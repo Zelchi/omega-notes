@@ -13,7 +13,7 @@ Edições atualizam o documento em memória e entram numa fila de autosave. Ante
 
 O desktop importa áudio `aac`, `flac`, `m4a`, `mp3`, `oga`, `ogg`, `opus` e `wav`, além de vídeo `mp4`, `ogv` e `webm`. O backend guarda cópias com UUID nas pastas `audios/` e `videos/` da raiz do vault. A interface usa os players do Chromium e recebe os dados por streaming HTTP local com suporte a solicitações por faixa, sem mandar o arquivo inteiro pelo RPC e sem transcodificação. O preview web mantém os dados como `dataUrl`.
 
-Elementos A/V antigos continuam sendo lidos e salvos com seus IDs, extensão, volume e posição. Abrir um vault não remove esses elementos nem suas pastas. A disponibilidade de reprodução depende dos codecs incluídos no WebView do Electrobun.
+Elementos A/V antigos continuam sendo lidos e salvos com seus IDs, extensão, volume e posição. Abrir um vault não remove esses elementos nem suas pastas. A disponibilidade de reprodução depende dos codecs incluídos no Chromium do Electron.
 
 ## Excluir, restaurar e mídia
 
