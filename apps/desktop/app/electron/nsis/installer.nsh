@@ -24,6 +24,7 @@ Var /GLOBAL OmegaLegacyTransition
 
 !macro customInstall
   Call OmegaCleanupLegacyFiles
+  WriteRegStr HKCU "${UNINSTALL_REGISTRY_KEY}" "InstallLocation" "$INSTDIR"
 !macroend
 
 ; Normaliza um caminho removendo espaços nas pontas, aspas e barras invertidas finais.
