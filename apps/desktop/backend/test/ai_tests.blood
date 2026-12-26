@@ -55,6 +55,11 @@ test "claude and codex provider error classification matches contracts" {
     assert omega_notes.ai_session.codex_error_code(std.json.Value.parse("{\"codexErrorInfo\":\"serverOverloaded\"}")?) == "AI_CODEX_SERVICE_FAILED"
     assert omega_notes.ai_session.codex_error_code(std.json.Value.parse("{\"codexErrorInfo\":\"flexUnavailable\"}")?) == "AI_CODEX_SERVICE_FAILED"
     assert omega_notes.ai_session.codex_error_code(std.json.Value.parse("{\"codexErrorInfo\":\"activeTurnNotSteerable\"}")?) == "AI_CODEX_REQUEST_REJECTED"
+    assert omega_notes.ai_session.codex_error_code(std.json.Value.parse("{\"codexErrorInfo\":\"projectSpendLimitExceeded\"}")?) == "AI_CODEX_LIMIT_REACHED"
+    assert omega_notes.ai_session.codex_error_code(std.json.Value.parse("{\"codexErrorInfo\":\"modelNotFound\"}")?) == "AI_CODEX_REQUEST_REJECTED"
+    assert omega_notes.ai_session.codex_error_code(std.json.Value.parse("{\"codexErrorInfo\":\"policyCapacityUnavailable\"}")?) == "AI_CODEX_SERVICE_FAILED"
+    assert omega_notes.ai_session.codex_error_code(std.json.Value.parse("{\"codexErrorInfo\":\"biopolicy\"}")?) == "AI_CODEX_REQUEST_REJECTED"
+    assert omega_notes.ai_session.codex_error_code(std.json.Value.parse("{\"codexErrorInfo\":\"inferenceHookDenied\"}")?) == "AI_CODEX_REQUEST_REJECTED"
 }
 
 test "opencode stream filter suppresses leaked tool-call markup across chunks" {

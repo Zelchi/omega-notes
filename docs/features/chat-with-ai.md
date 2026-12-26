@@ -294,7 +294,9 @@ Na integração Codex, não é aberto um servidor HTTP. As ferramentas são regi
 App Server por `dynamicTools`, uma API experimental. A implementação segue o
 esquema gerado pelo Codex CLI **0.162.1** e foi conferida contra o esquema atual
 **0.180.0** (campos, respostas de erro, modelos, steer/interrupt e `item/tool/call`).
-Versões antigas podem exigir atualização do CLI.
+Versões antigas podem exigir atualização do CLI. O handshake, `account/read`
+sem login, `config/read`, `model/list` e `thread/start` com `dynamicTools` também
+foram executados no binário oficial 0.180.0.
 
 Referência: [Codex App Server](https://learn.chatgpt.com/docs/app-server).
 
@@ -347,6 +349,9 @@ instruções, agentes, plugins e outros servidores MCP globais ficam fora da con
 Referências: [CLI Claude Code](https://code.claude.com/docs/en/cli-reference),
 [CLI OpenCode v2](https://opencode.ai/v2/docs/cli/commands/) e
 [MCP no OpenCode v2](https://opencode.ai/v2/docs/mcp-servers).
+Os flags e o fluxo `stream-json` do Claude foram conferidos no binário oficial
+2.1.358 com API Anthropic e MCP locais simulados, sem login real; a configuração
+e a criação de sessão do OpenCode foram conferidas no binário oficial 2.6.7.
 
 
 ### Antigravity CLI

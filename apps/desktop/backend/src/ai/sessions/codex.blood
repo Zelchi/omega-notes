@@ -147,7 +147,13 @@ pub fn codex_error_code(error: std.json.Value) -> str {
     let variant: str = codex_error_variant(error)
     if variant == "contextwindowexceeded" {
         "AI_CODEX_CONTEXT_LIMIT"
-    } else if variant == "usagelimitexceeded" || variant == "ratelimitexceeded" || variant == "sessionbudgetexceeded" {
+    } else if variant == "usagelimitexceeded"
+        || variant == "ratelimitexceeded"
+        || variant == "sessionbudgetexceeded"
+        || variant == "apikeyspendlimitexceeded"
+        || variant == "projectspendlimitexceeded"
+        || variant == "organizationspendlimitexceeded"
+        || variant == "gatewayspendlimitexceeded" {
         "AI_CODEX_LIMIT_REACHED"
     } else if variant == "unauthorized" {
         "AI_SIGN_IN_REQUIRED"
@@ -157,11 +163,14 @@ pub fn codex_error_code(error: std.json.Value) -> str {
         || variant == "sandboxerror"
         || variant == "threadrollbackfailed"
         || variant == "activeturnnotsteerable"
+        || variant == "modelnotfound"
         || variant == "cyberpolicy"
+        || variant == "biopolicy"
         || variant == "misalignmentpolicyviolation"
-        || variant == "toomanydenials" {
+        || variant == "toomanydenials"
+        || variant == "inferencehookdenied" {
         "AI_CODEX_REQUEST_REJECTED"
-    } else if variant == "internalservererror" || variant == "serveroverloaded" || variant == "flexunavailable" {
+    } else if variant == "internalservererror" || variant == "serveroverloaded" || variant == "flexunavailable" || variant == "policycapacityunavailable" {
         "AI_CODEX_SERVICE_FAILED"
     } else {
         "AI_REQUEST_FAILED"
