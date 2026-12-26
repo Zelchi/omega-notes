@@ -1,5 +1,16 @@
 # Histórico de atualizações
 
+## v0.9.2
+
+### Inteligência Artificial
+
+- Auditoria dos quatro provedores de IA contra a documentação, os esquemas e os binários oficiais atuais, com correções no Codex CLI, Claude Code, OpenCode v2 e Antigravity CLI, além de testes reais com servidores e modelos locais simulados.
+- OpenCode v2: servidor MCP agora usa `command` em array, `codemode:false` e `protocol:"legacy"`; a sessão nativa é reutilizada sem reenviar o histórico local, os modelos habilitados são filtrados por provedor ativo e apenas IDs `opencode-go/` e pagos de `opencode/` são exibidos, com proteção contra markup de ferramenta vazado.
+- Codex: payloads JSON de erro, classificação atualizada de `CodexErrorInfo`, eventos de conta e turno, opções de raciocínio/velocidade, instruções, cancelamento com limpeza de thread e verificação de autenticação no envio.
+- Claude Code: modo restrito, permissões explícitas de ferramentas MCP, prompt de sistema próprio, memória automática desativada, verificação de autenticação, detecção de falhas do servidor MCP no evento `init` e classificação de erros por subtipo/status HTTP.
+- Antigravity CLI: isolamento de estado com `--gemini_dir`, agente sem componentes padrão, ferramentas MCP declaradas como eager, permissões restritas ao catálogo de notas, cópia de tokens legados/unificados e preferências atuais de ADC e créditos (`useG1Credits`).
+- Descoberta de CLIs mais robusta, exigência de Blood 0.0.23 e apresentação de erros IPC/JSON no frontend corrigida.
+
 ## v0.9.1
 
 ### Segurança e Estabilidade
