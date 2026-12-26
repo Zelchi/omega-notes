@@ -292,7 +292,8 @@ exigirá um fluxo próprio de revisão e confirmação das alterações.
 
 Na integração Codex, não é aberto um servidor HTTP. As ferramentas são registradas diretamente no
 App Server por `dynamicTools`, uma API experimental. A implementação segue o
-esquema gerado pelo Codex CLI **0.162.1** instalado no ambiente de desenvolvimento.
+esquema gerado pelo Codex CLI **0.162.1** e foi conferida contra o esquema atual
+**0.180.0** (campos, respostas de erro, modelos, steer/interrupt e `item/tool/call`).
 Versões antigas podem exigir atualização do CLI.
 
 Referência: [Codex App Server](https://learn.chatgpt.com/docs/app-server).
@@ -369,26 +370,37 @@ respostas vazias e streams incompletos não são aceitos como respostas concluí
 O Chat inclui apenas o histórico recente do próprio provedor/vault; estudos
 recebem seus snapshots sem o histórico do Chat.
 
-O runtime fica em `.key/antigravity/<vaultId>/`, com um diretório de estado
-exclusivo passado ao CLI pelo argumento nativo de diretório de estado.
-Somente o MCP omega é configurado ali. Um agente omega contém as instruções da
-finalidade do pedido e não recebe ferramentas nativas; permissões bloqueiam
-arquivos, comandos e navegação e permitem apenas o catálogo MCP dessa finalidade.
-O `disabledTools` do MCP também bloqueia as ferramentas fora desse catálogo, e
-hooks preexistentes são removidos antes da configuração. O servidor MCP em Blood também valida
-vault, solicitação e autorização em cada chamada. Configurações, MCPs, hooks e
-históricos pessoais não são importados. A autenticação usa o keyring do sistema;
-um cache legado específico do CLI, quando presente, é copiado apenas para o
-runtime protegido. Os dados temporários são limpos ao concluir ou cancelar.
+O runtime fica em `.key/antigravity/<vaultId>/`, e o diretório de estado
+`.key/antigravity/<vaultId>/state` é passado ao CLI pelo argumento nativo
+`--gemini_dir` (com sublinhado; o comando principal não aceita `--gemini-dir`).
+Somente o MCP omega é configurado ali. Um agente omega usa
+`inheritCustomizations: true`, `excludeDefaultComponents: true` e `tools: []`
+para receber apenas as instruções da finalidade, sem os componentes padrão do
+CLI. As ferramentas MCP permitidas são marcadas com `eager: true`, ficando
+declaradas diretamente (`mcp_omega_*`) sem depender de `read_file` para ler o
+esquema. Permissões bloqueiam arquivos, comandos e navegação e permitem apenas
+o catálogo MCP dessa finalidade; o `disabledTools` bloqueia as ferramentas fora
+do catálogo, e hooks preexistentes são removidos antes da configuração. O
+harness do Antigravity ainda pode declarar utilitários internos limitados
+(`manage_task`, `list_resources` e `read_resource`), sem conceder acesso a
+notas, arquivos ou comandos; o servidor MCP em Blood também valida vault,
+solicitação e autorização em cada chamada. Configurações, MCPs, plugins, hooks
+e históricos pessoais não são importados. A autenticação reaproveita o keyring
+do sistema e as preferências de modelo, provedor, ADC e créditos (`useG1Credits`).
+Tokens em arquivo (`antigravity-oauth-token`, `antigravity-oauth-token-unified`
+e o arquivo de sessão unificado), quando presentes, são copiados apenas para o
+runtime protegido com permissão `0600`; com token unificado o runtime usa
+armazenamento em arquivo. Os dados temporários são limpos ao concluir ou cancelar.
 O histórico do Chat fica em `ia/antigravity.json` no vault.
 
 Pensamento e velocidade não aparecem no seletor desse provedor.
 
 Referências oficiais: [headless e streaming](https://www.antigravity.google/docs/cli/headless/),
 [MCP](https://www.antigravity.google/docs/mcp?tab=cli),
-[agentes](https://www.antigravity.google/docs/subagents/) e
-[hooks](https://www.antigravity.google/docs/hooks/). Flags e versão também foram
-conferidas no binário oficial 1.4.2, baixado apenas para `/tmp`, com SHA-512
-verificado pelo manifesto do instalador. Não foi feita uma solicitação de IA
-nem um login neste ambiente. A comunicação local do CLI usa sockets, bloqueados
-pelo sandbox deste ambiente, portanto o fluxo completo requer validação no app.
+[agentes](https://www.antigravity.google/docs/subagents/),
+[solicitações de permissão](https://www.antigravity.google/docs/permissions/),
+[configuração](https://www.antigravity.google/docs/cli/reference/) e
+[hooks](https://www.antigravity.google/docs/hooks/). Flags, versão e o fluxo
+headless (agente, ferramenta MCP eager com permissão, eventos `stream-json` e
+`result`) foram conferidos no binário oficial 1.6.4 com endpoint Gemini e
+servidor MCP locais simulados, sem login nem solicitação de IA real neste ambiente.

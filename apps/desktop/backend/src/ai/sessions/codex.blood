@@ -153,9 +153,15 @@ pub fn codex_error_code(error: std.json.Value) -> str {
         "AI_SIGN_IN_REQUIRED"
     } else if variant == "httpconnectionfailed" || variant == "responsestreamconnectionfailed" || variant == "responsestreamdisconnected" || variant == "responsetoomanyfailedattempts" {
         "AI_CODEX_CONNECTION_FAILED"
-    } else if variant == "badrequest" {
+    } else if variant == "badrequest"
+        || variant == "sandboxerror"
+        || variant == "threadrollbackfailed"
+        || variant == "activeturnnotsteerable"
+        || variant == "cyberpolicy"
+        || variant == "misalignmentpolicyviolation"
+        || variant == "toomanydenials" {
         "AI_CODEX_REQUEST_REJECTED"
-    } else if variant == "internalservererror" {
+    } else if variant == "internalservererror" || variant == "serveroverloaded" || variant == "flexunavailable" {
         "AI_CODEX_SERVICE_FAILED"
     } else {
         "AI_REQUEST_FAILED"

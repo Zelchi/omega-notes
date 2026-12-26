@@ -37,6 +37,7 @@ def claude_flags_ok():
                 and "mcp__omega__read_study_context" not in allowed
                 and "note assistant" in prompt
                 and "--restricted" in args
+                and "--setting-sources" not in args
                 and "--input-format" in args
                 and os.environ.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY") == "1")
     except Exception:
@@ -105,6 +106,17 @@ for line in sys.stdin:
         send({"type":"system","subtype":"init","mcp_servers":[{"name":"omega","status":"failed"}]})
         time.sleep(10)
         continue
+    if text == "mcperror":
+        send({"type":"system","subtype":"init","mcp_server_errors":[{"name":"omega","type":"invalid_config","message":"bad config"}],"mcp_servers":[]})
+        time.sleep(10)
+        continue
+    if text == "mcpnone":
+        send({"type":"system","subtype":"init","mcp_servers":[]})
+        time.sleep(10)
+        continue
+    if text == "api429":
+        send({"type":"result","is_error":True,"subtype":"success","result":"API Error: request throttled","api_error_status":429})
+        continue
     send({"type":"system","subtype":"init","mcp_servers":[{"name":"omega","status":"connected"}]})
     send({"type":"stream_event","parent_tool_use_id":None,"index":0,"event":{"type":"message_start","message":{"id":"msg-" + str(pid)}}})
     send({"type":"stream_event","parent_tool_use_id":None,"index":0,"event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"hello "}}})
@@ -117,7 +129,7 @@ for line in sys.stdin:
 FAKE_AGY = r'''#!/usr/bin/env python3
 import sys, json, os
 if "--version" in sys.argv:
-    print("1.4.2")
+    print("1.6.4")
     sys.exit(0)
 if "models" in sys.argv[1:]:
     print("gemini-2.5-pro  Gemini 2.5 Pro", flush=True)
@@ -128,10 +140,12 @@ def send(obj):
     print(json.dumps(obj), flush=True)
 pid = os.getpid()
 cwd = os.getcwd()
-env_flags = "env=%s,%s,%s" % (
+env_flags = "env=%s,%s,%s,%s args=%s" % (
     os.environ.get("AGY_CLI_DISABLE_AUTO_UPDATE"),
     os.environ.get("NO_COLOR"),
     "present" if "ANTIGRAVITY_GEMINI_DIR" in os.environ else "absent",
+    os.environ.get("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "unset"),
+    "underscore" if "--gemini_dir" in sys.argv and "--gemini-dir" not in sys.argv else "bad",
 )
 for line in sys.stdin:
     try: msg = json.loads(line)
@@ -162,10 +176,17 @@ def main():
     agy.chmod(agy.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     profile = base / "profile"
     (profile / "antigravity-cli").mkdir(parents=True)
+    (profile / "config").mkdir()
     profile_settings = profile / "antigravity-cli" / "settings.json"
-    profile_settings.write_text(json.dumps({"modelProvider":"gemini","model":"gemini-test","effort":"high","useAiCredits":True}))
+    profile_settings.write_text(json.dumps({"modelProvider":"gemini","model":"gemini-test","effort":"high","useG1Credits":True}))
     profile_token = profile / "antigravity-cli" / "antigravity-oauth-token"
     profile_token.write_text("token-secret")
+    profile_token_unified = profile / "antigravity-cli" / "antigravity-oauth-token-unified"
+    profile_token_unified.write_text("unified-token-secret")
+    profile_token_session = profile / "antigravity-cli" / "antigravity-oauth-token-unified-session"
+    profile_token_session.write_text("session-secret")
+    profile_config = profile / "config" / "config.json"
+    profile_config.write_text(json.dumps({"userSettings":{"enableAdc":True}}))
     docs = base / "docs"; cache = base / "cache"; docs.mkdir(); cache.mkdir()
     env = dict(os.environ); env["PATH"] = f"{fakebin}:{env.get('PATH', '')}"
     env["ANTIGRAVITY_GEMINI_DIR"] = str(profile)
@@ -242,18 +263,24 @@ def main():
     assert agy_events[0]["payload"]["text"] == "agy " and agy_events[1]["payload"]["text"].startswith("agy world pid="), agy_events
     agy_root = docs / "Ômega Notes" / ".key" / "antigravity" / vid
     agy_message = agy_events[1]["payload"]["text"]
-    assert f"cwd={agy_root}" in agy_message and "env=true,1,absent" in agy_message, agy_message
+    assert f"cwd={agy_root}" in agy_message and "env=true,1,absent,true args=underscore" in agy_message, agy_message
     settings_text = (agy_root / "state" / "antigravity-cli" / "settings.json").read_text()
     settings = json.loads(settings_text)
-    assert settings["modelProvider"] == "gemini" and settings["model"] == "gemini-test" and settings["effort"] == "high" and settings["useAiCredits"] is True, settings
+    assert settings["modelProvider"] == "gemini" and settings["model"] == "gemini-test" and settings["effort"] == "high" and settings["useG1Credits"] is True, settings
+    assert "useAiCredits" not in settings, settings
     assert "mcp(omega/list_notes)" in settings["permissions"]["allow"] and "mcp(omega/read_study_context)" not in settings["permissions"]["allow"], settings["permissions"]
-    token_copy = agy_root / "state" / "antigravity-cli" / "antigravity-oauth-token"
-    assert token_copy.read_text() == "token-secret"
-    assert stat.S_IMODE(token_copy.stat().st_mode) == 0o600, oct(token_copy.stat().st_mode)
+    for token_name, expected in [("antigravity-oauth-token", "token-secret"), ("antigravity-oauth-token-unified", "unified-token-secret"), ("antigravity-oauth-token-unified-session", "session-secret")]:
+        token_copy = agy_root / "state" / "antigravity-cli" / token_name
+        assert token_copy.read_text() == expected
+        assert stat.S_IMODE(token_copy.stat().st_mode) == 0o600, oct(token_copy.stat().st_mode)
+    adc_config = json.loads((agy_root / "state" / "config" / "config.json").read_text())
+    assert adc_config == {"userSettings": {"enableAdc": True}}, adc_config
     mcp_config = json.loads((agy_root / "state" / "config" / "mcp_config.json").read_text())
-    disabled_tools = mcp_config["mcpServers"]["omega"]["disabledTools"]
-    assert "read_study_context" in disabled_tools and "list_notes" not in disabled_tools, disabled_tools
-    assert (agy_root / "state" / "config" / "agents" / "omega.md").is_file()
+    omega_mcp = mcp_config["mcpServers"]["omega"]
+    assert "read_study_context" in omega_mcp["disabledTools"] and "list_notes" not in omega_mcp["disabledTools"], omega_mcp
+    assert omega_mcp["tools"]["list_notes"]["eager"] is True and "read_study_context" not in omega_mcp["tools"], omega_mcp
+    agent_text = (agy_root / "state" / "config" / "agents" / "omega.md").read_text()
+    assert "excludeDefaultComponents: true" in agent_text and "inheritCustomizations: true" in agent_text, agent_text
 
     # Stale hooks and a fresh session: configure cleans the workspace before recreating config.
     hooks_file = agy_root / "state" / "config" / "hooks.json"
@@ -271,7 +298,7 @@ def main():
     bad_res, _ = send("ai_cli_send", {"providerId": "antigravity", "vaultId": vid, "requestId": req_agy_bad, "text": "falha"})
     assert bad_res.get("error") == "AI_STORAGE_FAILED", bad_res
     assert list(agy_root.iterdir()) == [], list(agy_root.iterdir())
-    profile_settings.write_text(json.dumps({"modelProvider":"gemini","model":"gemini-test","effort":"high","useAiCredits":True}))
+    profile_settings.write_text(json.dumps({"modelProvider":"gemini","model":"gemini-test","effort":"high","useG1Credits":True}))
     req_agy3 = str(uuid.uuid4())
     ra3, agy_events3 = send("ai_cli_send", {"providerId": "antigravity", "vaultId": vid, "requestId": req_agy3, "text": "recuperado"}, until_event="completed")
     assert ra3["result"] == {"threadId": req_agy3}, ra3
@@ -300,7 +327,7 @@ def main():
     link_payload = json.loads(link_message[len("link="):])
     assert link_payload["applied"] == 1 and link_payload["links"][0]["label"] == "agente", link_payload
 
-    for text, code in [("empty", "AI_CLAUDE_EMPTY_RESPONSE"), ("limit", "AI_CLAUDE_LIMIT_REACHED"), ("mcpfail", "AI_CLAUDE_MCP_FAILED")]:
+    for text, code in [("empty", "AI_CLAUDE_EMPTY_RESPONSE"), ("limit", "AI_CLAUDE_LIMIT_REACHED"), ("mcpfail", "AI_CLAUDE_MCP_FAILED"), ("mcperror", "AI_CLAUDE_MCP_FAILED"), ("mcpnone", "AI_CLAUDE_MCP_FAILED"), ("api429", "AI_CLAUDE_LIMIT_REACHED")]:
         req_case = str(uuid.uuid4())
         rc, case_events = send("ai_cli_send", {"providerId": "claude", "vaultId": vid, "requestId": req_case, "text": text}, until_event="completed")
         assert rc["result"] == {"threadId": req_case}, rc
