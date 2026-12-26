@@ -350,8 +350,10 @@ Referências: [CLI Claude Code](https://code.claude.com/docs/en/cli-reference),
 [CLI OpenCode v2](https://opencode.ai/v2/docs/cli/commands/) e
 [MCP no OpenCode v2](https://opencode.ai/v2/docs/mcp-servers).
 Os flags e o fluxo `stream-json` do Claude foram conferidos no binário oficial
-2.1.358 com API Anthropic e MCP locais simulados, sem login real; a configuração
-e a criação de sessão do OpenCode foram conferidas no binário oficial 2.6.7.
+2.1.358 com API Anthropic e MCP locais simulados, sem login real. No OpenCode
+oficial 2.6.7 foram conferidos a configuração, a listagem de modelos
+(`ai_cli_models`) e um turno completo com modelo local simulado, chamada da
+ferramenta MCP `omega_list_notes`, retorno da nota e eventos SSE.
 
 
 ### Antigravity CLI
