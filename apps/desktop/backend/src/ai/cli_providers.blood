@@ -1,5 +1,133 @@
 namespace omega_notes.ai
 
+pub fn executable_file(path: str) -> bool needs { std.sys.Fs } {
+    let st: std.sys.Stat = try { std.sys.Fs.stat(path.clone())? } catch { std.sys.IoError { .. } => return false }
+    if !(st.kind is std.sys.FileKind.File) {
+        return false
+    }
+    if std.os.target() is .Windows {
+        return true
+    }
+    (st.mode & 0o111u16) != 0u16
+}
+
+priv fn add_search_dir(mut dirs: Vec<str>, dir: str) {
+    if dir.is_empty() {
+        return
+    }
+    for existing in dirs.clone() {
+        if existing == dir {
+            return
+        }
+    }
+    dirs.push(dir.clone())
+}
+
+pub fn find_cli_program(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let dirs: Vec<str> = Vec.new()
+    match std.sys.Env.var("PATH") {
+        .Some(raw) => for dir in std.path.split_paths(raw) { add_search_dir(mut dirs, dir) },
+        .None => {},
+    }
+    let home: str = match std.sys.Env.var("HOME") {
+        .Some(value) => value,
+        .None => match std.sys.Env.var("USERPROFILE") {
+            .Some(value) => value,
+            .None => "",
+        },
+    }
+    if !home.is_empty() {
+        add_search_dir(mut dirs, std.path.join(std.path.join(home.clone(), ".local"), "bin"))
+        add_search_dir(mut dirs, std.path.join(std.path.join(home.clone(), ".opencode"), "bin"))
+        add_search_dir(mut dirs, std.path.join(std.path.join(home.clone(), ".bun"), "bin"))
+        add_search_dir(mut dirs, std.path.join(std.path.join(home.clone(), ".npm-global"), "bin"))
+        add_search_dir(mut dirs, std.path.join(home.clone(), "bin"))
+    }
+    for key in ["OPENCODE_INSTALL_DIR", "XDG_BIN_DIR"] {
+        match std.sys.Env.var(key) {
+            .Some(dir) => add_search_dir(mut dirs, dir),
+            .None => {},
+        }
+    }
+    if std.os.target() is .Windows {
+        match std.sys.Env.var("LOCALAPPDATA") {
+            .Some(local) => {
+                if name == "agy" {
+                    add_search_dir(mut dirs, std.path.join(std.path.join(local.clone(), "agy"), "bin"))
+                }
+                add_search_dir(mut dirs, std.path.join(local.clone(), "Yarn/Data/global"))
+                add_search_dir(mut dirs, std.path.join(local.clone(), "pnpm/global"))
+            },
+            .None => {},
+        }
+        match std.sys.Env.var("APPDATA") {
+            .Some(appdata) => add_search_dir(mut dirs, std.path.join(appdata, "npm")),
+            .None => {},
+        }
+        if !home.is_empty() {
+            add_search_dir(mut dirs, std.path.join(home.clone(), ".yarn/global"))
+        }
+        match std.sys.Env.var("ProgramFiles") {
+            .Some(programs) => if name == "agy" {
+                add_search_dir(mut dirs, std.path.join(programs, "Google/antigravity-cli"))
+            },
+            .None => {},
+        }
+    }
+    let names: Vec<str> = Vec.new()
+    if std.os.target() is .Windows {
+        names.push("${name}.exe")
+        names.push("${name}.cmd")
+        names.push("${name}.bat")
+        names.push(name.clone())
+    } else {
+        names.push(name.clone())
+    }
+    for dir in dirs.clone() {
+        for file_name in names.clone() {
+            let candidate: str = std.path.join(dir.clone(), file_name.clone())
+            if executable_file(candidate.clone()) {
+                return .Some(candidate)
+            }
+        }
+    }
+    if std.os.target() is .Windows {
+        let packages: Vec<str> = Vec.new()
+        if name == "opencode" {
+            packages.push("node_modules/@opencode/cli/bin/opencode.exe")
+            packages.push("node_modules/@opencode/cli-win32-x64/bin/opencode.exe")
+            packages.push("node_modules/@opencode/cli-win32-arm64/bin/opencode.exe")
+            packages.push("node_modules/@opencode/cli/node_modules/@opencode/cli-win32-x64/bin/opencode.exe")
+            packages.push("node_modules/@opencode/cli/node_modules/@opencode/cli-win32-arm64/bin/opencode.exe")
+            packages.push("node_modules/@opencode-ai/cli/bin/opencode.exe")
+            packages.push("node_modules/opencode-ai/bin/opencode.exe")
+            packages.push("node_modules/opencode-ai/node_modules/opencode-windows-x64/bin/opencode.exe")
+            packages.push("node_modules/opencode-ai/node_modules/opencode-windows-arm64/bin/opencode.exe")
+            packages.push("node_modules/opencode-ai/node_modules/opencode-win32-x64/bin/opencode.exe")
+            packages.push("node_modules/opencode-ai/node_modules/opencode-win32-arm64/bin/opencode.exe")
+            packages.push("node_modules/opencode-windows-x64/bin/opencode.exe")
+            packages.push("node_modules/opencode-windows-arm64/bin/opencode.exe")
+            packages.push("node_modules/opencode-win32-x64/bin/opencode.exe")
+            packages.push("node_modules/opencode-win32-arm64/bin/opencode.exe")
+        } else if name == "claude" {
+            packages.push("node_modules/@anthropic-ai/claude-code/bin/claude.exe")
+            packages.push("node_modules/@anthropic-ai/claude-code/node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe")
+            packages.push("node_modules/@anthropic-ai/claude-code/node_modules/@anthropic-ai/claude-code-win32-arm64/claude.exe")
+            packages.push("node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe")
+            packages.push("node_modules/@anthropic-ai/claude-code-win32-arm64/claude.exe")
+        }
+        for dir in dirs.clone() {
+            for package in packages.clone() {
+                let candidate: str = std.path.join(dir.clone(), package)
+                if executable_file(candidate.clone()) {
+                    return .Some(candidate)
+                }
+            }
+        }
+    }
+    std.sys.which(name, .AllowScripts)
+}
+
 pub fn cli_version_error(provider: str, version: str) -> Option<str> {
     for token in version.split_whitespace() {
         let part: str = if token.starts_with("v") { token[1..].clone() } else { token.clone() }
@@ -64,10 +192,10 @@ pub fn run_cli(program: str, args: [str], cwd: str, timeout_ms: u64) -> Option<(
 }
 
 pub fn ai_installed_providers() -> std.json.Value needs { std.sys.Env, std.sys.Fs } {
-    let codex: bool = std.sys.which("codex", .BinaryOnly) is .Some(_)
-    let claude: bool = std.sys.which("claude", .BinaryOnly) is .Some(_)
-    let opencode: bool = std.sys.which("opencode", .BinaryOnly) is .Some(_)
-    let antigravity: bool = std.sys.which("agy", .BinaryOnly) is .Some(_)
+    let codex: bool = find_cli_program("codex") is .Some(_)
+    let claude: bool = find_cli_program("claude") is .Some(_)
+    let opencode: bool = find_cli_program("opencode") is .Some(_)
+    let antigravity: bool = find_cli_program("agy") is .Some(_)
     json_value("{\"codex\":${codex},\"claude\":${claude},\"opencode\":${opencode},\"antigravity\":${antigravity}}")
 }
 
@@ -76,7 +204,7 @@ pub fn ai_cli_connect(
     provider: str,
 ) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
     let program: str = match cli_program(provider) { .Some(p) => p, .None => fail aerr("AI_INVALID_PROVIDER") }
-    if std.sys.which(program.clone(), .BinaryOnly) is .None {
+    if find_cli_program(program.clone()) is .None {
         fail aerr("AI_START_FAILED")
     }
     let checked = run_cli(program.clone(), ["--version"], "", 5_000)
@@ -143,8 +271,9 @@ pub fn ai_cli_models_env(
     if provider == "antigravity" {
         let model_args: Vec<str> = Vec.new()
         model_args.push("models")
+        let agy_program: str = find_cli_program("agy") ?? "agy"
         let model_cmd: std.sys.Command = std.sys.Command {
-            program: "agy",
+            program: agy_program,
             args: model_args,
             cwd: "",
             env: .Some(agy_env.clone()),
@@ -212,7 +341,7 @@ pub fn ai_cli_models_env(
     if provider != "opencode" {
         fail aerr("AI_OPENCODE_CLI_FAILED")
     }
-    let program: str = cli_program(provider.clone()) ?? "opencode"
+    let program: str = find_cli_program("opencode") ?? cli_program(provider.clone()) ?? "opencode"
     let workdir: str = std.path.join(app.cache.clone(), "opencode-models")
     let available_opt: Option<Vec<str>> = omega_notes.cli_session.opencode_available_models(program, workdir)
     let models: Vec<str> = match available_opt {
@@ -319,7 +448,7 @@ pub fn ai_cli_login(
     if app.ai.cli_connections.lookup(provider.clone()) is .None {
         fail aerr("AI_DISCONNECTED")
     }
-    let binary_opt: Option<str> = std.sys.which(program.clone(), .AllowScripts)
+    let binary_opt: Option<str> = find_cli_program(program.clone())
     if binary_opt is .None {
         fail aerr("AI_START_FAILED")
     }

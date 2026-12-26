@@ -40,6 +40,8 @@ export const readAiFailure = (failure: unknown): AiRequestError => {
         if (value && typeof value === "object" && typeof value.code === "string" && /^AI_[A-Z_]+$/.test(value.code))
             return new AiRequestError(value.code, typeof value.detail === "string" ? value.detail : undefined);
     } catch { /* Códigos simples do provedor já são mensagens de erro válidas. */ }
+    const ipcCode = /(?:^|:\s*)(AI_[A-Z][A-Z0-9_]*)$/.exec(message.trim());
+    if (ipcCode) return new AiRequestError(ipcCode[1]);
     return new AiRequestError(message);
 };
 

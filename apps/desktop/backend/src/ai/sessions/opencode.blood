@@ -646,6 +646,61 @@ priv fn opencode_event_session(props: std.json.Value) -> str {
     omega_notes.ai.field_str(part, "sessionID")
 }
 
+
+pub fn opencode_text_has_tool_call_leak(text: str) -> bool {
+    omega_notes.ai.sessions.text_has_tool_call_markup(text)
+}
+
+priv fn opencode_is_tool_marker_prefix(lower_suffix: str) -> bool {
+    if lower_suffix.is_empty() {
+        return false
+    }
+    let markers: [str] = [
+        "<tool_calls", "</tool_calls", "<tool_call", "</tool_call",
+        "<arg_key", "</arg_key", "<arg_value", "</arg_value",
+        "<tool_sep", "<tool_response", "</tool_response",
+        "<parameter", "</parameter", "<invoke", "</invoke",
+        "<think:", "</think:", "<｜", "<|",
+    ]
+    for marker in markers {
+        if marker.starts_with(lower_suffix.clone()) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn opencode_filter_stream_text(pending: str, delta: str) -> (str, str, bool) {
+    let buffer: str = pending.clone()
+    buffer.push(delta.clone())
+    if opencode_text_has_tool_call_leak(buffer.clone()) {
+        return ("", "", true)
+    }
+    let last: i64 = -1i64
+    for i in 0..buffer.len() {
+        if buffer.byte(i) == '<' {
+            last = i.to_i64()
+        }
+    }
+    if last >= 0i64 {
+        let at: u64 = last.to_u64()
+        let suffix: str = buffer[at..].clone()
+        let lower_suffix: str = std.text.ascii_lower_str(suffix.clone())
+        if opencode_is_tool_marker_prefix(lower_suffix) {
+            let emit: str = if at > 0u64 { buffer[0..at].clone() } else { "" }
+            return (emit, suffix, false)
+        }
+    }
+    (buffer, "", false)
+}
+
+priv fn opencode_reset_leaked_session(port: u16, username: str, password: str, session_id: str, workspace: str) -> () needs { std.sys.Net, std.sys.Clock, std.sys.Fs } {
+    let _ = http_api(port, username.clone(), password.clone(), "POST", "/api/session/${session_id}/interrupt", "{}")
+    let _ = http_api(port, username, password, "DELETE", "/api/session/${session_id}", "")
+    let session_file: str = std.path.join(workspace, "session.json")
+    let _ = std.sys.Fs.remove(session_file) catch { std.sys.IoError { .. } => () }
+}
+
 pub fn opencode_session_loop(
     move listener: std.os.Fd,
     move proc: std.sys.PipeChild,
@@ -679,6 +734,8 @@ pub fn opencode_session_loop(
     }
     let user_message_id: str = "msg_${opencode_simple_id(first_request.clone())}"
     let answered: bool = false
+    let pending_text: str = ""
+    let last_item_id: str = "answer"
     let _message_id: str = ""
     let assistant_messages: Set<str> = Set.new<str>()
     let sse_raw: std.bytes.Bytes = std.bytes.Bytes.new()
@@ -744,6 +801,8 @@ pub fn opencode_session_loop(
                                             active_request = req_id.clone()
                                             user_message_id = msg_id
                                             answered = false
+                                            pending_text = ""
+                                            last_item_id = "answer"
                                             _message_id = ""
                                             assistant_messages.clear()
                                             sse_data = ""
@@ -847,9 +906,21 @@ pub fn opencode_session_loop(
                                                     let delta: str = omega_notes.ai.field_str(props.clone(), "delta")
                                                     let ordinal: u64 = match omega_notes.ai.field_value(props.clone(), "ordinal").as_u64() { .Some(v) => v, .None => 0u64 }
                                                     if !delta.is_empty() && mid != user_message_id {
-                                                        answered = true
                                                         let item_id: str = "${mid}:${ordinal}"
-                                                        emit_event(connection_id.clone(), vault_id.clone(), active_request.clone(), "delta", "\"itemId\":${std.json.encode<str>(item_id)},\"text\":${std.json.encode<str>(delta)}")
+                                                        last_item_id = item_id.clone()
+                                                        let filtered = opencode_filter_stream_text(pending_text.clone(), delta.clone())
+                                                        pending_text = filtered.1
+                                                        if filtered.2 {
+                                                            pending_text = ""
+                                                            _completed = true
+                                                            opencode_reset_leaked_session(port, username.clone(), password.clone(), session_id.clone(), workspace.clone())
+                                                            emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), "failed", true, "AI_OPENCODE_TOOL_CALL_LEAK", "")
+                                                            busy = false
+                                                            active = false
+                                                        } else if !filtered.0.is_empty() {
+                                                            answered = true
+                                                            emit_event(connection_id.clone(), vault_id.clone(), active_request.clone(), "delta", "\"itemId\":${std.json.encode<str>(item_id)},\"text\":${std.json.encode<str>(filtered.0)}")
+                                                        }
                                                     }
                                                 } else if kind == "session.text.ended" {
                                                     if !answered {
@@ -857,12 +928,29 @@ pub fn opencode_session_loop(
                                                         let ended_text: str = omega_notes.ai.field_str(props.clone(), "text")
                                                         let ordinal: u64 = match omega_notes.ai.field_value(props.clone(), "ordinal").as_u64() { .Some(v) => v, .None => 0u64 }
                                                         if !ended_text.is_empty() {
-                                                            answered = true
                                                             let item_id: str = "${mid}:${ordinal}"
-                                                            emit_event(connection_id.clone(), vault_id.clone(), active_request.clone(), "delta", "\"itemId\":${std.json.encode<str>(item_id)},\"text\":${std.json.encode<str>(ended_text)}")
+                                                            last_item_id = item_id.clone()
+                                                            let filtered = opencode_filter_stream_text(pending_text.clone(), ended_text.clone())
+                                                            pending_text = filtered.1
+                                                            if filtered.2 {
+                                                                pending_text = ""
+                                                                _completed = true
+                                                                opencode_reset_leaked_session(port, username.clone(), password.clone(), session_id.clone(), workspace.clone())
+                                                                emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), "failed", true, "AI_OPENCODE_TOOL_CALL_LEAK", "")
+                                                                busy = false
+                                                                active = false
+                                                            } else if !filtered.0.is_empty() {
+                                                                answered = true
+                                                                emit_event(connection_id.clone(), vault_id.clone(), active_request.clone(), "delta", "\"itemId\":${std.json.encode<str>(item_id)},\"text\":${std.json.encode<str>(filtered.0)}")
+                                                            }
                                                         }
                                                     }
                                                 } else if kind == "session.execution.succeeded" || kind == "session.idle" {
+                                                    if !pending_text.is_empty() {
+                                                        answered = true
+                                                        emit_event(connection_id.clone(), vault_id.clone(), active_request.clone(), "delta", "\"itemId\":${std.json.encode<str>(last_item_id.clone())},\"text\":${std.json.encode<str>(pending_text.clone())}")
+                                                        pending_text = ""
+                                                    }
                                                     _completed = true
                                                     let failed: bool = !answered
                                                     let ec: str = if failed { "AI_OPENCODE_EMPTY_RESPONSE" } else { "" }
@@ -876,9 +964,11 @@ pub fn opencode_session_loop(
                                                     let detail: str = omega_notes.ai.field_str(source.clone(), "message")
                                                     let detail2: str = omega_notes.ai.field_str(source.clone(), "type")
                                                     let detail_use: str = if detail.is_empty() { detail2 } else { detail }
+                                                    pending_text = ""
                                                     emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), "failed", true, ec, detail_use)
                                                     busy = false
                                                 } else if kind == "session.execution.interrupted" {
+                                                    pending_text = ""
                                                     _completed = true
                                                     emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), "interrupted", false, "", "")
                                                     busy = false
@@ -894,8 +984,20 @@ pub fn opencode_session_loop(
                                                     let part_id: str = omega_notes.ai.field_str(props.clone(), "partID")
                                                     let delta: str = omega_notes.ai.field_str(props, "delta")
                                                     if field_name == "text" && !delta.is_empty() && mid != user_message_id && assistant_messages.contains(mid.clone()) {
-                                                        answered = true
-                                                        emit_event(connection_id.clone(), vault_id.clone(), active_request.clone(), "delta", "\"itemId\":${std.json.encode<str>(part_id)},\"text\":${std.json.encode<str>(delta)}")
+                                                        last_item_id = part_id.clone()
+                                                        let filtered = opencode_filter_stream_text(pending_text.clone(), delta.clone())
+                                                        pending_text = filtered.1
+                                                        if filtered.2 {
+                                                            pending_text = ""
+                                                            _completed = true
+                                                            opencode_reset_leaked_session(port, username.clone(), password.clone(), session_id.clone(), workspace.clone())
+                                                            emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), "failed", true, "AI_OPENCODE_TOOL_CALL_LEAK", "")
+                                                            busy = false
+                                                            active = false
+                                                        } else if !filtered.0.is_empty() {
+                                                            answered = true
+                                                            emit_event(connection_id.clone(), vault_id.clone(), active_request.clone(), "delta", "\"itemId\":${std.json.encode<str>(part_id)},\"text\":${std.json.encode<str>(filtered.0)}")
+                                                        }
                                                     }
                                                 } else if kind == "session.error" {
                                                     _completed = true
@@ -905,6 +1007,7 @@ pub fn opencode_session_loop(
                                                     let detail: str = omega_notes.ai.field_str(source.clone(), "message")
                                                     let detail2: str = omega_notes.ai.field_str(source, "error")
                                                     let detail_use: str = if detail.is_empty() { detail2 } else { detail }
+                                                    pending_text = ""
                                                     emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), "failed", true, ec, detail_use)
                                                     busy = false
                                                 }
@@ -975,7 +1078,9 @@ pub fn spawn_opencode_session(
         return listener
     }
     let password: str = "${pwd1_opt ?? ""}${pwd2_opt ?? ""}"
-    let mcp_args_json: str = "[\"--ai-mcp\",${std.json.encode<str>(app_dir)},\"${vault_id}\",\"${bridge_port}\",${std.json.encode<str>(bridge_token)},${std.json.encode<str>(purpose.clone())}]"
+    let mcp_flag: str = "--ai-mcp"
+    let bridge_port_text: str = "${bridge_port}"
+    let mcp_command_json: str = "[${std.json.encode<str>(self_exe)},${std.json.encode<str>(mcp_flag)},${std.json.encode<str>(app_dir)},${std.json.encode<str>(vault_id)},${std.json.encode<str>(bridge_port_text)},${std.json.encode<str>(bridge_token)},${std.json.encode<str>(purpose.clone())}]"
     let instructions: str = omega_notes.ai.ai_instructions_for_purpose(purpose.clone())
     let permissions_json: str = opencode_permission_rules(purpose.clone())
     let debug_output_opt: Option<str> = opencode_debug_config(opencode_program.clone(), workspace.clone())
@@ -983,7 +1088,7 @@ pub fn spawn_opencode_session(
         .Some(text) => opencode_debug_config_fragments(text),
         .None => "",
     }
-    let config: str = "{\"update\":\"disable\",\"share\":\"disabled\",\"snapshots\":false,\"plugins\":[],\"skills\":[],\"instructions\":[],\"references\":{},\"commands\":{},\"permissions\":${permissions_json},\"default_agent\":\"omega\",\"agents\":{\"omega\":{\"mode\":\"primary\",\"description\":\"Omega Notes vault assistant\",\"system\":${std.json.encode<str>(instructions)}}},\"mcp\":{\"servers\":{\"omega\":{\"type\":\"local\",\"command\":${std.json.encode<str>(self_exe)},\"args\":${mcp_args_json},\"codemode\":false,\"protocol\":\"legacy\"}}}${user_fragments}}"
+    let config: str = "{\"update\":\"disable\",\"share\":\"disabled\",\"snapshots\":false,\"plugins\":[],\"skills\":[],\"instructions\":[],\"references\":{},\"commands\":{},\"permissions\":${permissions_json},\"default_agent\":\"omega\",\"agents\":{\"omega\":{\"mode\":\"primary\",\"description\":\"Omega Notes vault assistant\",\"system\":${std.json.encode<str>(instructions)}}},\"mcp\":{\"servers\":{\"omega\":{\"type\":\"local\",\"command\":${mcp_command_json},\"codemode\":false,\"protocol\":\"legacy\"}}}${user_fragments}}"
     let command: std.sys.Command = std.sys.command(opencode_program.clone())
     let args: Vec<str> = Vec.new()
     args.push("serve")
@@ -996,6 +1101,7 @@ pub fn spawn_opencode_session(
     command.env = .Some(opencode_env(password.clone(), config.clone(), config_dir.clone()))
     let proc: std.sys.PipeChild = try { std.sys.spawn_stdin(command)? } catch {
         std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("OpenCode: não foi possível executar '${opencode_program}'.")
             queue_push(responses, error_line(first_cmd_id, "AI_START_FAILED"))
             return listener
         },
@@ -1009,14 +1115,16 @@ pub fn spawn_opencode_session(
         if !info_ok { std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 }) }
     }
     if !info_ok {
+        std.sys.Stdio.eprintln("OpenCode: servidor iniciado com '${opencode_program}' não respondeu em 127.0.0.1:${port}.")
         proc.abort()
         queue_push(responses, error_line(first_cmd_id, "AI_START_FAILED"))
         return listener
     }
     // Create or reuse a session.
+    let history_poisoned: bool = omega_notes.ai.sessions.chat_has_tool_call_markup(app.clone(), vault_id.clone(), "opencode")
     let session_file: str = std.path.join(workspace.clone(), "session.json")
     let session_id: str = ""
-    if omega_notes.storage.is_safe_regular_file(session_file.clone()) {
+    if !history_poisoned && omega_notes.storage.is_safe_regular_file(session_file.clone()) {
         let saved_text: Option<str> = try { .Some(std.sys.Fs.read_text(session_file.clone())?) } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
         match saved_text {
             .Some(text) => {
@@ -1026,6 +1134,23 @@ pub fn spawn_opencode_session(
                         .Some(id) => if valid_session_id(id.clone()) {
                             let check = http_api(port, username.clone(), password.clone(), "GET", "/api/session/${id}", "")
                             match check { .Ok(pair) => if pair.0 >= 200u64 && pair.0 < 300u64 { session_id = id }, .Err(_) => {} }
+                        },
+                        .None => {},
+                    },
+                    .None => {},
+                }
+            },
+            .None => {},
+        }
+    } else if history_poisoned && omega_notes.storage.is_safe_regular_file(session_file.clone()) {
+        let saved_text: Option<str> = try { .Some(std.sys.Fs.read_text(session_file.clone())?) } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
+        match saved_text {
+            .Some(text) => {
+                let parsed_saved: Option<std.json.Value> = try { .Some(std.json.Value.parse(text)?) } catch { std.json.Bad { .. } => .None }
+                match parsed_saved {
+                    .Some(value) => match value.as_str() {
+                        .Some(id) => if valid_session_id(id.clone()) {
+                            let _ = http_api(port, username.clone(), password.clone(), "DELETE", "/api/session/${id}", "")
                         },
                         .None => {},
                     },

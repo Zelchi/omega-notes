@@ -33,6 +33,47 @@ test "opencode v2 errors config merge and instructions match the CLI contract" {
     assert fragments.contains("\"providers\"") && fragments.contains("http://127.0.0.1:9/v1") && fragments.contains("\"model\":\"custom/model\"") && !fragments.contains("***")
 }
 
+test "opencode stream filter suppresses leaked tool-call markup across chunks" {
+    let sample: str = "<tool_calls:6124c78e><tool_call:6124c78e>functions.search_notes<arg_key:6124c78e>query</arg_key:6124c78e><arg_value:6124c78e>Cataclisma</arg_value:6124c78e></tool_call:6124c78e></tool_calls:6124c78e>"
+    assert omega_notes.cli_session.opencode_text_has_tool_call_leak(sample)
+    assert omega_notes.cli_session.opencode_text_has_tool_call_leak("Vou listar.<tool_calls_placeholder/>")
+    assert !omega_notes.cli_session.opencode_text_has_tool_call_leak("texto normal < 3 e <b>html</b>")
+    assert omega_notes.ai.sessions.text_has_tool_call_markup("<parameter name=\"query\">Cataclisma</parameter>")
+    assert omega_notes.ai.sessions.text_has_tool_call_markup("</｜tool▁calls><｜tool▁call>")
+    let first = omega_notes.cli_session.opencode_filter_stream_text("", "Vou consultar.<tool_c")
+    assert first.0 == "Vou consultar." && first.1 == "<tool_c" && !first.2
+    let second = omega_notes.cli_session.opencode_filter_stream_text(first.1, "alls:6124c78e><tool_call:6124c78e>functions.search_notes")
+    assert second.0.is_empty() && second.1.is_empty() && second.2
+    let plain = omega_notes.cli_session.opencode_filter_stream_text("a <t", "exto")
+    assert plain.0 == "a <texto" && plain.1.is_empty() && !plain.2
+}
+
+test "conversation history never replays leaked tool-call markup" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-history")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        omega_notes.app.setup.initialize_app(mut app)?
+        let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "Hist")?
+        let vault_id: str = lib.vaults[0].id.clone()
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+        let chat_text: str = "{\"messages\":[{\"id\":\"u1\",\"role\":\"user\",\"text\":\"Quais são as raças do Cataclisma?\"},{\"id\":\"a1\",\"role\":\"assistant\",\"text\":\"Vou consultar...<tool_calls:6124c78e><tool_call:6124c78e>functions.search_notes\"},{\"id\":\"u2\",\"role\":\"user\",\"text\":\"E quais são?\"},{\"id\":\"req\",\"role\":\"assistant\",\"text\":\"\"}]}"
+        let parsed: std.json.Value = std.json.Value.parse(chat_text)?
+        omega_notes.ai.save_ai_chat(app, vault_id.clone(), "opencode", parsed)?
+        assert omega_notes.ai.sessions.chat_has_tool_call_markup(app, vault_id.clone(), "opencode")
+        let transcript: Option<str> = omega_notes.ai.sessions.previous_transcript(app, vault_id.clone(), "opencode", "req")
+        match transcript {
+            .Some(text) => {
+                assert text.contains("Quais são as raças do Cataclisma?")
+                assert !text.contains("<tool_call") && !text.contains("6124c78e")
+                assert !text.contains("E quais são?")
+            },
+            .None => fail omega_notes.app.runtime.error("transcript"),
+        }
+    }
+}
+
 test "cli workspace resolution and antigravity cleanup stay isolated" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("omega-cli-ws")?

@@ -8,34 +8,53 @@ export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const desktop = join(root, 'apps/desktop');
 export const backend = join(desktop, 'backend');
 export const backendBinary = join(backend, process.platform === 'win32' ? 'omega-notes-backend.exe' : 'omega-notes-backend');
+export const BLOOD_VERSION = '0.0.23';
 
 let cachedBlood;
 let fetchedPackages = false;
 
+const bloodVersion = candidate => {
+	if (isAbsolute(candidate) && !existsSync(candidate)) return null;
+	const result = spawnSync(candidate, ['--version'], { encoding: 'utf8' });
+	if (result.error || result.status !== 0) return null;
+	const match = /(\d+)\.(\d+)\.(\d+)/.exec(`${result.stdout ?? ''}\n${result.stderr ?? ''}`);
+	return match ? match.slice(1).map(Number) : null;
+};
+const sameVersion = version => version?.join('.') === BLOOD_VERSION;
+
+function missingBloodError(found) {
+	const detail = found ? `Encontrado Blood ${found[1].join('.')} em ${found[0]}, mas o projeto requer ${BLOOD_VERSION}.` : 'CLI blood não encontrado.';
+	return new Error(`${detail}\nInstale/ative a versão necessária:\n  ~/.blood/bin/blood toolchain install ${BLOOD_VERSION}\n  ~/.blood/bin/blood toolchain default ${BLOOD_VERSION}\nOu defina BLOOD=/caminho/blood.`);
+}
+
 export function findBlood() {
-    if (cachedBlood) return cachedBlood;
-    if (process.env.BLOOD) {
-        cachedBlood = process.env.BLOOD;
-        return cachedBlood;
-    }
-    const home = homedir();
-    const candidates = process.platform === 'win32'
-        ? [
-            'blood',
-            join(home, '.blood', 'bin', 'blood.exe'),
-            join(process.env.LOCALAPPDATA ?? join(home, 'AppData', 'Local'), 'Programs', 'Blood', 'bin', 'blood.exe'),
-            join(process.env.LOCALAPPDATA ?? join(home, 'AppData', 'Local'), 'Programs', 'Blood', 'blood.exe'),
-        ]
-        : ['blood', join(home, '.blood', 'bin', 'blood')];
-    for (const candidate of candidates) {
-        if (isAbsolute(candidate) && !existsSync(candidate)) continue;
-        const result = spawnSync(candidate, ['--version'], { stdio: 'ignore' });
-        if (!result.error && result.status === 0) {
-            cachedBlood = candidate;
-            return cachedBlood;
-        }
-    }
-    throw new Error('CLI blood não encontrado. Instale/coloque em ~/.blood/bin ou defina BLOOD=/caminho/blood.');
+	if (cachedBlood) return cachedBlood;
+	const home = homedir();
+	const windows = process.platform === 'win32';
+	const pinned = join(home, '.blood', 'toolchains', `v${BLOOD_VERSION}`, windows ? 'blood.exe' : 'blood');
+	const candidates = [
+		...(process.env.BLOOD ? [process.env.BLOOD] : []),
+		pinned,
+		...(windows
+			? [
+				join(home, '.blood', 'bin', 'blood.exe'),
+				join(process.env.LOCALAPPDATA ?? join(home, 'AppData', 'Local'), 'Programs', 'Blood', 'bin', 'blood.exe'),
+				join(process.env.LOCALAPPDATA ?? join(home, 'AppData', 'Local'), 'Programs', 'Blood', 'blood.exe'),
+				'blood',
+			]
+			: ['blood', join(home, '.blood', 'bin', 'blood')]),
+	];
+	let found;
+	for (const candidate of candidates) {
+		const version = bloodVersion(candidate);
+		if (!version) continue;
+		found ??= [candidate, version];
+		if (sameVersion(version)) {
+			cachedBlood = candidate;
+			return cachedBlood;
+		}
+	}
+	throw missingBloodError(found);
 }
 
 export function bloodEnv(extra = {}) {

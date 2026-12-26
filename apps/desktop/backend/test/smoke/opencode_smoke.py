@@ -54,11 +54,18 @@ if len(sys.argv) >= 2 and sys.argv[1] == "serve":
     servers = config.get("mcp", {}).get("servers", {})
     omega = servers.get("omega", {}) if isinstance(servers, dict) else {}
     system = config.get("agents", {}).get("omega", {}).get("system", "")
+    omega_command = omega.get("command")
     config_ok = (
         rules.get("*") == "deny"
         and rules.get("omega_list_notes") == "allow"
         and "omega_read_study_context" not in rules
-        and isinstance(omega.get("command"), str) and bool(omega.get("command"))
+        and isinstance(omega_command, list) and len(omega_command) == 7
+        and all(isinstance(part, str) for part in omega_command)
+        and isinstance(omega_command[0], str) and bool(omega_command[0])
+        and omega_command[1] == "--ai-mcp"
+        and omega_command[4].isdigit()
+        and omega.get("codemode") is False
+        and "args" not in omega
         and omega.get("protocol") == "legacy"
         and isinstance(system, str) and "note assistant" in system
         and "opencode-test" in (config.get("providers") or {})
@@ -183,6 +190,12 @@ if len(sys.argv) >= 2 and sys.argv[1] == "serve":
                     broadcast([
                         {"type": "session.text.delta", "data": {**assistant, "delta": "working "}},
                     ])
+                elif text == "leak":
+                    broadcast([
+                        {"type": "session.text.delta", "data": {**assistant, "delta": "Vou consultar.<tool_c"}},
+                        {"type": "session.text.delta", "data": {**assistant, "delta": "alls:6124c78e><tool_call:6124c78e>functions.search_notes<arg_key:6124c78e>query</arg_key:6124c78e><arg_value:6124c78e>Cataclisma</arg_value:6124c78e></tool_call:6124c78e></tool_calls:6124c78e>"}},
+                        {"type": "session.execution.succeeded", "data": {"sessionID": sid}},
+                    ])
                 else:
                     broadcast([
                         {"type": "session.text.started", "data": assistant},
@@ -274,15 +287,27 @@ def main():
     assert failed["errorCode"] == "AI_OPENCODE_AUTH_FAILED" and failed["errorDetail"] == "Invalid API key provided", failed
 
     req3 = str(uuid.uuid4())
+    req_leak = str(uuid.uuid4())
+    r_leak, leak_events = send("ai_cli_send", {"providerId": "opencode", "vaultId": vid, "requestId": req_leak, "text": "leak", "model": "opencode-go/gpt-test"}, until_event="completed")
+    assert r_leak["result"] == {"threadId": req_leak}, r_leak
+    assert [e["payload"]["kind"] for e in leak_events] == ["delta", "completed"], leak_events
+    assert leak_events[0]["payload"]["text"] == "Vou consultar.", leak_events
+    leaked = leak_events[1]["payload"]
+    assert leaked["status"] == "failed" and leaked["failed"] is True, leaked
+    assert leaked["errorCode"] == "AI_OPENCODE_TOOL_CALL_LEAK", leaked
+    assert all("<tool_call" not in (e["payload"].get("text") or "") and "<arg_key" not in (e["payload"].get("text") or "") for e in leak_events), leak_events
+
+    req3 = str(uuid.uuid4())
     r3, _ = send("ai_cli_send", {"providerId": "opencode", "vaultId": vid, "requestId": req3, "text": "long", "model": "opencode-go/gpt-test"})
     assert r3["result"] == {"threadId": req3}, r3
     cancel, cancel_events = send("ai_cli_cancel", {"providerId": "opencode", "vaultId": vid, "clear": False, "requestId": req3}, until_event="completed")
     assert cancel["result"] is None, cancel
     assert any(e["payload"].get("status") == "interrupted" and e["payload"].get("failed") is False for e in cancel_events), cancel_events
     lines = log_file.read_text().splitlines()
-    assert lines.count("session") == 1, lines
-    assert lines.count("model:opencode-go/gpt-test") == 1, lines
-    assert sum(1 for line in lines if line.startswith("prompt:")) == 4, lines
+    assert lines.count("session") == 2, lines
+    assert lines.count("model:opencode-go/gpt-test") == 2, lines
+    assert lines.count("delete") == 1, lines
+    assert sum(1 for line in lines if line.startswith("prompt:")) == 5, lines
     assert any(line == "interrupt" for line in lines), lines
 
     disc, _ = send("ai_cli_disconnect", {"providerId": "opencode"})

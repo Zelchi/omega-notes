@@ -331,7 +331,8 @@ modelo é aplicado em `/api/session/{id}/model` e o streaming usa SSE
 (`/api/event`: `session.text.delta`, `session.execution.succeeded` e
 `session.execution.failed`); o cancelamento chama `/interrupt`.
 O agente usa `agents.omega.system`, permissões ordenadas e `mcp.servers.omega`,
-com Code Mode desativado para disponibilizar diretamente as ferramentas de consulta de notas.
+com `command` em array no formato v2 do OpenCode (executável e argumentos `--ai-mcp` juntos) e Code Mode desativado para disponibilizar diretamente as ferramentas de consulta de notas; `command` como string ou `args` separado faz o OpenCode v2 descartar o servidor MCP como configuração inválida e deixa o modelo sem ferramentas.
+Se o OpenCode devolver a chamada de ferramenta como texto bruto (por exemplo, tags `<tool_calls>`/`<arg_key>`), o adaptador detém o stream antes de exibir o markup, interrompe a sessão, apaga a sessão nativa nesse servidor e termina com `AI_OPENCODE_TOOL_CALL_LEAK`; o próximo envio cria uma sessão nova. O histórico local enviado como contexto também ignora mensagens que contenham markup de tool call, para um turno com vazamento não contaminar os turnos seguintes nem outros modelos.
 Fast fica indisponível nesses dois adaptadores. No OpenCode, os seletores de
 pensamento e velocidade são ocultados, deixando somente o modelo.
 

@@ -64,7 +64,8 @@ const setup = async t => {
 		controller, sends, cancels, steers, completed, setApplyImpl: value => { applyImpl = value; }, setBeforeSend: value => { beforeSend = value; },
 		setSendImpl: value => { sendImpl = value; }, setVaultId,
 		emitLinkRequest: request => desktopEvent('ai-link-request', request),
-		complete: (vaultId, requestId) => receive({ kind: 'completed', connectionId: status.connectionId, vaultId, requestId }),
+		complete: (vaultId, requestId, extra = {}) => receive({ kind: 'completed', connectionId: status.connectionId, vaultId, requestId, ...extra }),
+		delta: (vaultId, requestId, text, itemId = 'answer') => receive({ kind: 'delta', connectionId: status.connectionId, vaultId, requestId, itemId, text }),
 	};
 };
 
@@ -286,4 +287,17 @@ test('Stop after a committed link change preserves the success result before can
 	assert.equal(completed.length, 1);
 	assert.equal(cancels.at(-1)?.[2], requestId);
 	assert.equal(controller.chat().messages.at(-1).text, 'aiLinksAppliedBeforeStop');
+});
+
+test('a leaked OpenCode tool call removes the partial assistant bubble and reports failure', async t => {
+	const fixture = await setup(t);
+	const { controller } = fixture;
+	controller.setDraft('Quais são as raças?');
+	await controller.send();
+	const requestId = controller.chat().requestId;
+	fixture.delta('vault-a', requestId, 'Vou consultar.');
+	fixture.complete('vault-a', requestId, { status: 'failed', failed: true, errorCode: 'AI_OPENCODE_TOOL_CALL_LEAK' });
+	assert.equal(controller.chat().busy, false);
+	assert.deepEqual(controller.chat().messages.map(message => message.role), ['user']);
+	assert.ok(controller.chat().error);
 });

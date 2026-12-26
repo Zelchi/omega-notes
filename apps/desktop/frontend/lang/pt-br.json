@@ -397,6 +397,7 @@
   "aiOpenCodeServiceFailed": "O serviço usado pelo OpenCode falhou ao processar a solicitação. Tente novamente mais tarde.",
   "aiOpenCodeConnectionFailed": "O OpenCode não conseguiu acessar o serviço de IA. Confira a conexão de rede e tente novamente.",
   "aiOpenCodeRequestRejected": "O OpenCode retornou um erro ao processar esta solicitação.",
+  "aiOpenCodeToolCallLeak": "O OpenCode devolveu uma chamada de ferramenta como texto bruto em vez de executá-la. A sessão foi reiniciada; tente novamente.",
   "aiSessionCleanupFailed": "Também não foi possível apagar a sessão temporária de IA. A limpeza será tentada novamente antes da próxima mensagem.",
   "aiChatShortcut": "Atalho do Chat",
   "aiChatShortcutRecord": "Pressione uma tecla...",

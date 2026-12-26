@@ -56,6 +56,7 @@ const openCodeErrorKeys: Record<string, TranslationKey> = {
     AI_OPENCODE_SERVICE_FAILED: "aiOpenCodeServiceFailed",
     AI_OPENCODE_CONNECTION_FAILED: "aiOpenCodeConnectionFailed",
     AI_OPENCODE_REQUEST_REJECTED: "aiOpenCodeRequestRejected",
+    AI_OPENCODE_TOOL_CALL_LEAK: "aiOpenCodeToolCallLeak",
 };
 
 const cliProvider = (id: "claude" | "opencode" | "antigravity", name: string): AiProvider => ({

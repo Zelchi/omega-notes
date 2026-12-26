@@ -17,6 +17,14 @@ docs/                        Documentação do produto e desenvolvimento
 
 O projeto usa **Bun 1.4.5** como runtime, gerenciador de pacotes e executor de testes, mais o **Blood 0.0.23** para o backend. O frontend fica em SolidJS; o host desktop usa **Electron no Linux e no Windows**, compartilhando o mesmo backend **Blood** (`apps/desktop/backend`).
 
+Para compilar o backend, deixe o Blood 0.0.23 ativo (o `make dev` também procura essa versão em `~/.blood/toolchains/v0.0.23`):
+
+```sh
+blood toolchain install 0.0.23
+blood toolchain default 0.0.23
+blood --version
+```
+
 Não há `package.json` nem lockfile na raiz. Cada pacote mantém o próprio `bun.lock`: `apps/desktop/bun.lock`, `apps/web/bun.lock` e `apps/desktop/app/electron/bun.lock`. Use os alvos do `makefile` na raiz:
 
 ```sh

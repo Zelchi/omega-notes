@@ -46,7 +46,7 @@ pub fn codex_call(
     method: str,
     params: std.json.Value,
 ) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
-    let program: Option<str> = std.sys.which("codex", .BinaryOnly)
+    let program: Option<str> = omega_notes.ai.find_cli_program("codex")
     if program is .None {
         fail aerr("AI_NOT_FOUND")
     }
@@ -194,7 +194,7 @@ pub fn emit_ai_event(payload_json: str) -> () needs { std.sys.Stdio, std.sys.Fs,
 }
 
 pub fn codex_spawn(app: omega_notes.app.runtime.AppContext) -> std.sys.PipeChild needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
-    let program: Option<str> = std.sys.which("codex", .BinaryOnly)
+    let program: Option<str> = omega_notes.ai.find_cli_program("codex")
     if program is .None {
         fail aerr("AI_NOT_FOUND")
     }

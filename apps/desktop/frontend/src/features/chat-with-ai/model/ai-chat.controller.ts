@@ -264,7 +264,10 @@ export const useAiChat = (options: {
                 const cleanup = event.cleanupFailed && event.errorCode !== "AI_HISTORY_CLEAR_FAILED"
                     ? options.t("aiSessionCleanupFailed") : undefined;
                 const error = [message, message && detail, cleanup].filter(Boolean).join(" ");
-                return { ...current, busy: false, error: error || undefined };
+                const messages = event.errorCode === "AI_OPENCODE_TOOL_CALL_LEAK"
+                    ? current.messages.filter((entry) => entry.id !== event.requestId)
+                    : current.messages;
+                return { ...current, busy: false, error: error || undefined, messages };
             }
             if (event.kind === "error") return { ...current, error: event.retrying ? options.t("aiRetrying") : describe(new AiRequestError(event.errorCode ?? "AI_REQUEST_FAILED", event.errorDetail)) };
             if (event.kind !== "delta" && event.kind !== "message") return current;

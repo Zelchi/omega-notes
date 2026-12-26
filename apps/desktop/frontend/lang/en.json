@@ -397,6 +397,7 @@
   "aiOpenCodeServiceFailed": "The service used by OpenCode failed to process the request. Try again later.",
   "aiOpenCodeConnectionFailed": "OpenCode could not reach the AI service. Check the network connection and try again.",
   "aiOpenCodeRequestRejected": "OpenCode returned an error while processing this request.",
+  "aiOpenCodeToolCallLeak": "OpenCode returned a tool call as raw text instead of executing it. The session was reset; try again.",
   "aiSessionCleanupFailed": "The temporary AI session could not be deleted either. Cleanup will be retried before the next message.",
   "aiChatShortcut": "Chat shortcut",
   "aiChatShortcutRecord": "Press a shortcut…",

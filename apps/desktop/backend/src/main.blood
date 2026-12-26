@@ -110,7 +110,7 @@ pub fn main() -> u8 needs {
                 let worker_dev: bool = app.dev_mode
                 let cache_dir: str = app.cache.clone()
                 let state: std.sync.Shared<std.sync.Mutex<omega_notes.app.runtime.AppContext>> = std.sync.Shared.new_mutex<omega_notes.app.runtime.AppContext>(move app)
-                let codex_program: Option<str> = std.sys.which("codex", .BinaryOnly)
+                let codex_program: Option<str> = omega_notes.ai.find_cli_program("codex")
                 let ai_req_ch: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
                 let ai_requests: std.sync.Sink<str> = ai_req_ch.sink()
                 let ai_resp_ch: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
@@ -125,8 +125,8 @@ pub fn main() -> u8 needs {
                 let cli_link_answers: std.sync.Sink<str> = cli_link_ch.sink()
                 let long_req_ch: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
                 let long_requests: std.sync.Sink<str> = long_req_ch.sink()
-                let claude_program: Option<str> = std.sys.which("claude", .BinaryOnly)
-                let agy_program: Option<str> = std.sys.which("agy", .BinaryOnly)
+                let claude_program: Option<str> = omega_notes.ai.find_cli_program("claude")
+                let agy_program: Option<str> = omega_notes.ai.find_cli_program("agy")
                 let agy_env: Vec<str> = omega_notes.ai.antigravity_env()
                 let powershell: Option<str> = if std.os.target() is .Windows {
                     omega_notes.ai.windows_powershell_path()
@@ -134,16 +134,16 @@ pub fn main() -> u8 needs {
                     .None
                 }
                 let agy_profile: Option<str> = resolve_agy_profile()
-                let opencode_program: Option<str> = std.sys.which("opencode", .BinaryOnly)
+                let opencode_program: Option<str> = omega_notes.ai.find_cli_program("opencode")
                 let long_tools = omega_notes.protocol.LongTools {
                     claude: claude_program.clone(),
                     opencode: opencode_program.clone(),
                     agy: agy_program.clone(),
                     agy_env: agy_env.clone(),
                     powershell: powershell.clone(),
-                    claude_login: std.sys.which("claude", .AllowScripts),
-                    opencode_login: std.sys.which("opencode", .AllowScripts),
-                    agy_login: std.sys.which("agy", .AllowScripts),
+                    claude_login: omega_notes.ai.find_cli_program("claude"),
+                    opencode_login: omega_notes.ai.find_cli_program("opencode"),
+                    agy_login: omega_notes.ai.find_cli_program("agy"),
                     terminals: discover_login_terminals(),
                 }
                 let self_exe: str = try { std.sys.Process.self_path()? } catch { std.sys.IoError { .. } => "" }

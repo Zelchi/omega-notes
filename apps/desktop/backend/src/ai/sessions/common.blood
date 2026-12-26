@@ -77,6 +77,50 @@ pub fn take_line(move pending: std.bytes.Bytes) -> (Option<str>, std.bytes.Bytes
     }
 }
 
+pub fn text_has_tool_call_markup(text: str) -> bool {
+    let lower: str = std.text.ascii_lower_str(text.clone())
+    if lower.contains("<arg_key") || lower.contains("</arg_key")
+        || lower.contains("<arg_value") || lower.contains("</arg_value")
+        || lower.contains("<tool_sep") || lower.contains("</tool_sep") {
+        return true
+    }
+    if lower.contains("<tool_call") || lower.contains("</tool_call") {
+        return true
+    }
+    if lower.contains("<parameter name=") || lower.contains("</parameter>")
+        || lower.contains("<invoke ") || lower.contains("</invoke>")
+        || lower.contains("<｜tool") || lower.contains("<｜｜tool")
+        || lower.contains("<|tool") || lower.contains("<|invoke") {
+        return true
+    }
+    false
+}
+
+pub fn chat_has_tool_call_markup(
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    provider: str,
+) -> bool needs { std.sys.Fs } {
+    let chat: std.json.Value = try { omega_notes.ai.read_ai_chat(app, vault_id, provider)? } catch {
+        omega_notes.app.runtime.RuntimeError { .. } => return false,
+    }
+    let messages_val: std.json.Value = omega_notes.ai.field_value(chat, "messages")
+    match messages_val {
+        std.json.Value.List { items } => {
+            let idx: u64 = 0u64
+            let len: u64 = items.len()
+            while idx < len {
+                let msg: std.json.Value = items.get(idx)
+                let text: str = omega_notes.ai.field_str(msg, "text")
+                if text_has_tool_call_markup(text) { return true }
+                idx += 1u64
+            }
+        },
+        _ => {},
+    }
+    false
+}
+
 pub fn previous_transcript(
     app: omega_notes.app.runtime.AppContext,
     vault_id: str,
@@ -111,7 +155,7 @@ pub fn previous_transcript(
                 i -= 1u64
                 let msg: std.json.Value = items.get(i)
                 let text: str = omega_notes.ai.field_str(msg.clone(), "text")
-                if text.is_empty() { continue }
+                if text.is_empty() || text_has_tool_call_markup(text.clone()) { continue }
                 let count: u64 = 0u64
                 for _c in text.chars() { count += 1u64 }
                 if characters + count > 60_000u64 { break }
