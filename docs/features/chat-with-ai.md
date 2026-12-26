@@ -331,7 +331,7 @@ modelo é aplicado em `/api/session/{id}/model` e o streaming usa SSE
 (`/api/event`: `session.text.delta`, `session.execution.succeeded` e
 `session.execution.failed`); o cancelamento chama `/interrupt`.
 O agente usa `agents.omega.system`, permissões ordenadas e `mcp.servers.omega`,
-com `command` em array no formato v2 do OpenCode (executável e argumentos `--ai-mcp` juntos) e Code Mode desativado para disponibilizar diretamente as ferramentas de consulta de notas; `command` como string ou `args` separado faz o OpenCode v2 descartar o servidor MCP como configuração inválida e deixa o modelo sem ferramentas.
+com `command` em array no formato v2 do OpenCode (executável e argumentos `--ai-mcp` juntos) e Code Mode desativado para disponibilizar diretamente as ferramentas de consulta de notas; `command` como string ou `args` separado faz o OpenCode v2 descartar o servidor MCP como configuração inválida e deixa o modelo sem ferramentas. No OpenCode, o recurso de vazamento abaixo é apenas uma proteção extra para falhas do servidor/CLI.
 Se o OpenCode devolver a chamada de ferramenta como texto bruto (por exemplo, tags `<tool_calls>`/`<arg_key>`), o adaptador detém o stream antes de exibir o markup, interrompe a sessão, apaga a sessão nativa nesse servidor e termina com `AI_OPENCODE_TOOL_CALL_LEAK`; o próximo envio cria uma sessão nova. O histórico local enviado como contexto também ignora mensagens que contenham markup de tool call, para um turno com vazamento não contaminar os turnos seguintes nem outros modelos.
 Fast fica indisponível nesses dois adaptadores. No OpenCode, os seletores de
 pensamento e velocidade são ocultados, deixando somente o modelo.
@@ -373,8 +373,9 @@ O runtime fica em `.key/antigravity/<vaultId>/`, com um diretório de estado
 exclusivo passado ao CLI pelo argumento nativo de diretório de estado.
 Somente o MCP omega é configurado ali. Um agente omega contém as instruções da
 finalidade do pedido e não recebe ferramentas nativas; permissões bloqueiam
-arquivos, comandos e navegação. Um hook PreToolUse valida o nome de cada ferramenta
-e permite apenas o catálogo MCP dessa finalidade. O servidor MCP em Blood também valida
+arquivos, comandos e navegação e permitem apenas o catálogo MCP dessa finalidade.
+O `disabledTools` do MCP também bloqueia as ferramentas fora desse catálogo, e
+hooks preexistentes são removidos antes da configuração. O servidor MCP em Blood também valida
 vault, solicitação e autorização em cada chamada. Configurações, MCPs, hooks e
 históricos pessoais não são importados. A autenticação usa o keyring do sistema;
 um cache legado específico do CLI, quando presente, é copiado apenas para o

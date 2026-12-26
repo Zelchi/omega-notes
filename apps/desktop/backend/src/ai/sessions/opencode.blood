@@ -1124,6 +1124,7 @@ pub fn spawn_opencode_session(
     let history_poisoned: bool = omega_notes.ai.sessions.chat_has_tool_call_markup(app.clone(), vault_id.clone(), "opencode")
     let session_file: str = std.path.join(workspace.clone(), "session.json")
     let session_id: str = ""
+    let mut_reused_session: bool = false
     if !history_poisoned && omega_notes.storage.is_safe_regular_file(session_file.clone()) {
         let saved_text: Option<str> = try { .Some(std.sys.Fs.read_text(session_file.clone())?) } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
         match saved_text {
@@ -1133,7 +1134,7 @@ pub fn spawn_opencode_session(
                     .Some(value) => match value.as_str() {
                         .Some(id) => if valid_session_id(id.clone()) {
                             let check = http_api(port, username.clone(), password.clone(), "GET", "/api/session/${id}", "")
-                            match check { .Ok(pair) => if pair.0 >= 200u64 && pair.0 < 300u64 { session_id = id }, .Err(_) => {} }
+                            match check { .Ok(pair) => if pair.0 >= 200u64 && pair.0 < 300u64 { session_id = id; mut_reused_session = true }, .Err(_) => {} }
                         },
                         .None => {},
                     },
@@ -1230,5 +1231,10 @@ pub fn spawn_opencode_session(
         return listener
     }
     try { std.sys.Net.set_nonblocking(sse_fd, true)? } catch { std.sys.IoError { .. } => {} }
-    opencode_session_loop(move listener, move proc, move sse_fd, port, username, password, session_id, workspace, vault_id, connection_id, model_opt, purpose, first_cmd_id, first_request, first_text, app, requests, responses, link_answers, bridge_token, stop)
+    let initial_prompt: str = if mut_reused_session {
+        first_text.clone()
+    } else {
+        prompt_with_history(app.clone(), vault_id.clone(), "opencode", first_request.clone(), purpose.clone(), first_text.clone())
+    }
+    opencode_session_loop(move listener, move proc, move sse_fd, port, username, password, session_id, workspace, vault_id, connection_id, model_opt, purpose, first_cmd_id, first_request, initial_prompt, app, requests, responses, link_answers, bridge_token, stop)
 }

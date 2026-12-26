@@ -8,6 +8,7 @@ import type { AiProvider } from "../ai-provider";
 const errorKeys: Record<string, TranslationKey> = {
     AI_EMPTY_RESPONSE: "aiEmptyResponse", AI_INVALID_MESSAGE: "aiInvalidResponse",
     AI_NOT_FOUND: "aiNotFound", AI_START_FAILED: "aiStartFailed", AI_DISCONNECTED: "aiDisconnected",
+    AI_SEND_FAILED: "aiRequestFailed",
     AI_TIMEOUT: "aiTimeout", AI_SIGN_IN_REQUIRED: "aiSignInRequired",
     AI_BUSY: "aiBusy", AI_PROTOCOL_ERROR: "aiCliUpdateRequired",
     AI_LOGIN_TERMINAL_UNAVAILABLE: "aiCliLoginRequired", AI_HISTORY_CLEAR_FAILED: "aiHistoryClearFailed",

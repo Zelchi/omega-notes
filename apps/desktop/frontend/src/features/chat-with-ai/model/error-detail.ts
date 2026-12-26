@@ -34,7 +34,8 @@ export class AiRequestError extends Error {
 }
 export const readAiFailure = (failure: unknown): AiRequestError => {
     if (failure instanceof AiRequestError) return failure;
-    const message = failure instanceof Error ? failure.message : String(failure);
+    const raw = failure instanceof Error ? failure.message : String(failure);
+    const message = raw.replace(/^Error invoking remote method ['"][^'"]+['"]: (?:Error: )?/, "");
     try {
         const value = JSON.parse(message);
         if (value && typeof value === "object" && typeof value.code === "string" && /^AI_[A-Z_]+$/.test(value.code))

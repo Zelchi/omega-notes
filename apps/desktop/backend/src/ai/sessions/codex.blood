@@ -52,6 +52,25 @@ priv fn model_value(value: std.json.Value) -> str {
     std.json.Value.encode(value)
 }
 
+priv fn json_string_array(list_val: std.json.Value, key: str) -> str {
+    let items_json: Vec<str> = Vec.new()
+    match list_val {
+        std.json.Value.List { items } => {
+            let idx: u64 = 0u64
+            while idx < items.len() {
+                let item: std.json.Value = items.get(idx)
+                let text: str = omega_notes.ai.field_str(item, key)
+                if !text.is_empty() {
+                    items_json.push(std.json.encode<str>(text))
+                }
+                idx += 1u64
+            }
+        },
+        _ => {},
+    }
+    "[${std.text.join(items_json, ",")}]"
+}
+
 priv fn models_entry(model: std.json.Value) -> Option<str> {
     let id: str = omega_notes.ai.field_str(model.clone(), "model")
     let name: str = omega_notes.ai.field_str(model.clone(), "displayName")
@@ -62,7 +81,10 @@ priv fn models_entry(model: std.json.Value) -> Option<str> {
     if id.is_empty() {
         return .None
     }
-    .Some("{\"id\":${std.json.encode<str>(id)},\"name\":${std.json.encode<str>(name)},\"isDefault\":${is_default},\"defaultEffort\":\"\",\"efforts\":[],\"serviceTiers\":[]}")
+    let default_effort: str = omega_notes.ai.field_str(model.clone(), "defaultReasoningEffort")
+    let efforts_json: str = json_string_array(omega_notes.ai.field_value(model.clone(), "supportedReasoningEfforts"), "reasoningEffort")
+    let tiers_json: str = json_string_array(omega_notes.ai.field_value(model, "serviceTiers"), "id")
+    .Some("{\"id\":${std.json.encode<str>(id)},\"name\":${std.json.encode<str>(name)},\"isDefault\":${is_default},\"defaultEffort\":${std.json.encode<str>(default_effort)},\"efforts\":${efforts_json},\"serviceTiers\":${tiers_json}}")
 }
 
 priv fn account_status_json(connection_id: str, account: std.json.Value) -> str {
@@ -108,6 +130,43 @@ priv fn emit_account_event(connection_id: str, params: std.json.Value) -> () nee
 priv fn turn_error_detail(error: std.json.Value) -> Option<str> {
     let message: str = omega_notes.ai.field_str(error, "message")
     if message.is_empty() { .None } else { .Some(message) }
+}
+
+priv fn codex_error_variant(error: std.json.Value) -> str {
+    let info: std.json.Value = omega_notes.ai.field_value(error, "codexErrorInfo")
+    match info.as_str() {
+        .Some(text) => std.text.ascii_lower_str(text),
+        .None => match info {
+            std.json.Value.Object { keys, .. } => if keys.len() > 0u64 { std.text.ascii_lower_str(keys.get(0u64)) } else { "" },
+            _ => "",
+        },
+    }
+}
+
+pub fn codex_error_code(error: std.json.Value) -> str {
+    let variant: str = codex_error_variant(error)
+    if variant == "contextwindowexceeded" {
+        "AI_CODEX_CONTEXT_LIMIT"
+    } else if variant == "usagelimitexceeded" || variant == "ratelimitexceeded" || variant == "sessionbudgetexceeded" {
+        "AI_CODEX_LIMIT_REACHED"
+    } else if variant == "unauthorized" {
+        "AI_SIGN_IN_REQUIRED"
+    } else if variant == "httpconnectionfailed" || variant == "responsestreamconnectionfailed" || variant == "responsestreamdisconnected" || variant == "responsetoomanyfailedattempts" {
+        "AI_CODEX_CONNECTION_FAILED"
+    } else if variant == "badrequest" {
+        "AI_CODEX_REQUEST_REJECTED"
+    } else if variant == "internalservererror" {
+        "AI_CODEX_SERVICE_FAILED"
+    } else {
+        "AI_REQUEST_FAILED"
+    }
+}
+
+pub fn codex_error_payload(error: std.json.Value) -> str {
+    let code: str = codex_error_code(error.clone())
+    let detail: str = omega_notes.ai.field_str(error, "message")
+    let detail_json: str = if detail.is_empty() { "null" } else { std.json.encode<str>(detail) }
+    "{\"code\":${std.json.encode<str>(code)},\"detail\":${detail_json}}"
 }
 
 priv fn error_payload_extra(params: std.json.Value, retrying: bool) -> str {
@@ -165,7 +224,8 @@ priv fn thread_start_params(model: Option<str>, cwd: str, config_json: str, purp
         .None => "null",
     }
     let instructions: str = omega_notes.ai.ai_instructions_for_purpose(purpose.clone())
-    "{\"model\":${model_json},\"ephemeral\":true,\"environments\":[],\"selectedCapabilityRoots\":[],\"approvalPolicy\":\"never\",\"sandbox\":\"read-only\",\"config\":${config_json},\"cwd\":${std.json.encode<str>(cwd)},\"developerInstructions\":${std.json.encode<str>(instructions)},\"dynamicTools\":${omega_notes.ai.ai_tool_definitions_for_purpose(purpose)}}"
+    let developer: str = omega_notes.ai.CODEX_DEVELOPER_INSTRUCTIONS.clone()
+    "{\"model\":${model_json},\"ephemeral\":true,\"environments\":[],\"selectedCapabilityRoots\":[],\"approvalPolicy\":\"never\",\"sandbox\":\"read-only\",\"config\":${config_json},\"cwd\":${std.json.encode<str>(cwd)},\"developerInstructions\":${std.json.encode<str>(developer)},\"baseInstructions\":${std.json.encode<str>(instructions)},\"dynamicTools\":${omega_notes.ai.ai_tool_definitions_for_purpose(purpose)}}"
 }
 
 priv fn build_codex_config(effective: std.json.Value) -> Result<str, str> {
@@ -280,6 +340,7 @@ pub fn codex_event_loop(
     stop: Shared<Mutex<u64>>,
     connection_id: str,
     already_pending_cmd: Option<str>,
+    initial_authenticated: bool,
 ) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Env } {
     let pending: std.bytes.Bytes = std.bytes.Bytes.new()
     let next_rpc: u64 = 100u64
@@ -307,7 +368,11 @@ pub fn codex_event_loop(
     let last_thread_purpose: str = ""
     let active_purpose: str = "chat"
     let last_thread_id: str = ""
+    let last_thread_request: str = ""
     let connected: bool = true
+    let active_answered: bool = false
+    let disconnected_by_user: bool = false
+    let authenticated: bool = initial_authenticated
 
     // If connect is already in progress, resolve it first.
     match already_pending_cmd {
@@ -333,6 +398,7 @@ pub fn codex_event_loop(
             let parsed_opt: Option<SessionRequest> = try { .Some(std.json.decode<SessionRequest>(line)?) } catch { std.json.Bad { .. } => .None }
             if parsed_opt is .Some(request) {
                 if request.command == "ai_disconnect" {
+                    disconnected_by_user = true
                     queue_push(responses, request_line(request.id, "null"))
                     connected = false
                     break
@@ -396,6 +462,8 @@ pub fn codex_event_loop(
                     let is_study: bool = !purpose.is_empty() && purpose != "chat"
                     if text.trim().is_empty() || text.len() > 32_000 || !omega_notes.ai.canonical_uuid(request_id.clone()) {
                         queue_push(responses, error_line(request.id, "AI_INVALID_MESSAGE"))
+                    } else if !authenticated {
+                        queue_push(responses, error_line(request.id, "AI_SIGN_IN_REQUIRED"))
                     } else if active_busy {
                         queue_push(responses, error_line(request.id, "AI_BUSY"))
                     } else if pending_rpc_id != 0u64 {
@@ -430,6 +498,7 @@ pub fn codex_event_loop(
                                 active_thread = last_thread_id.clone()
                                 active_vault = vault_id.clone()
                                 active_request = request_id.clone()
+                                last_thread_request = request_id.clone()
                                 active_cancelled = false
                                 next_rpc += 1u64
                                 pending_rpc_id = next_rpc
@@ -498,6 +567,16 @@ pub fn codex_event_loop(
                         .Some(filter) => filter == active_request,
                         .None => true,
                     }
+                    let clear_request_matches: bool = match request_filter_opt {
+                        .Some(filter) => filter == last_thread_request,
+                        .None => true,
+                    }
+                    if clear && last_thread_vault == vault_id && clear_request_matches {
+                        last_thread_id = ""
+                        last_thread_vault = ""
+                        last_thread_purpose = ""
+                        last_thread_request = ""
+                    }
                     if matches {
                         active_cancelled = true
                         if !active_turn.is_empty() && pending_rpc_id == 0u64 {
@@ -544,7 +623,7 @@ pub fn codex_event_loop(
             .Timeout => 0u64,
             .Closed => {
                 if active_busy && !active_request.is_empty() {
-                    emit_codex_event(connection_id.clone(), active_vault.clone(), active_request.clone(), "completed", ",\"status\":\"failed\",\"failed\":true,\"errorCode\":\"AI_DISCONNECTED\"")
+                    emit_codex_event(connection_id.clone(), active_vault.clone(), active_request.clone(), "completed", "\"status\":\"failed\",\"failed\":true,\"errorCode\":\"AI_DISCONNECTED\"")
                 }
                 if pending_rpc_id != 0u64 {
                     queue_push(responses, error_line(pending_cmd_id, "AI_DISCONNECTED"))
@@ -633,6 +712,7 @@ pub fn codex_event_loop(
                                                 } else if method == "item/agentMessage/delta" {
                                                     let item_id: str = omega_notes.ai.field_str(params_val.clone(), "itemId")
                                                     let delta: str = omega_notes.ai.field_str(params_val.clone(), "delta")
+                                                    if !delta.is_empty() { active_answered = true }
                                                     let extra: str = "\"itemId\":${std.json.encode<str>(item_id)},\"text\":${std.json.encode<str>(delta)}"
                                                     emit_codex_event(connection_id, active_vault.clone(), active_request.clone(), "delta", extra)
                                                 } else if method == "item/completed" {
@@ -641,6 +721,7 @@ pub fn codex_event_loop(
                                                     if item_type == "agentMessage" {
                                                         let item_id: str = omega_notes.ai.field_str(item.clone(), "id")
                                                         let text: str = omega_notes.ai.field_str(item, "text")
+                                                        if !text.is_empty() { active_answered = true }
                                                         let extra: str = "\"itemId\":${std.json.encode<str>(item_id)},\"text\":${std.json.encode<str>(text)}"
                                                         emit_codex_event(connection_id, active_vault.clone(), active_request.clone(), "message", extra)
                                                     }
@@ -648,13 +729,26 @@ pub fn codex_event_loop(
                                                     let turn: std.json.Value = omega_notes.ai.field_value(params_val.clone(), "turn")
                                                     let status: str = omega_notes.ai.field_str(turn.clone(), "status")
                                                     let err_val: std.json.Value = omega_notes.ai.field_value(turn.clone(), "error")
-                                                    let failed: bool = !err_val.is_null()
-                                                    let detail_opt: Option<str> = turn_error_detail(err_val)
+                                                    let has_error: bool = !err_val.is_null()
+                                                    let failed: bool = has_error || status == "failed"
+                                                    let code: str = if has_error {
+                                                        codex_error_code(err_val.clone())
+                                                    } else if status == "failed" {
+                                                        "AI_REQUEST_FAILED"
+                                                    } else if status == "completed" && !active_answered {
+                                                        "AI_EMPTY_RESPONSE"
+                                                    } else {
+                                                        ""
+                                                    }
+                                                    let failed_final: bool = failed || !code.is_empty()
+                                                    let detail_opt: Option<str> = if has_error { turn_error_detail(err_val) } else { .None }
                                                     let detail_json: str = match detail_opt {
                                                         .Some(text) => std.json.encode<str>(text),
                                                         .None => "null",
                                                     }
-                                                    let extra: str = "\"status\":${std.json.encode<str>(status)},\"failed\":${failed},\"errorCode\":null,\"errorDetail\":${detail_json}"
+                                                    let code_json: str = if code.is_empty() { "null" } else { std.json.encode<str>(code) }
+                                                    let output_status: str = if failed_final { "failed" } else { status.clone() }
+                                                    let extra: str = "\"status\":${std.json.encode<str>(output_status)},\"failed\":${failed_final},\"errorCode\":${code_json},\"errorDetail\":${detail_json}"
                                                     emit_codex_event(connection_id, active_vault.clone(), active_request.clone(), "completed", extra)
                                                     active_busy = false
                                                     active_turn = ""
@@ -662,6 +756,7 @@ pub fn codex_event_loop(
                                                     active_vault = ""
                                                     active_request = ""
                                                     active_cancelled = false
+                                                    active_answered = false
                                                 } else if method == "error" {
                                                     let retry_val: std.json.Value = omega_notes.ai.field_value(params_val.clone(), "willRetry")
                                                     let retrying: bool = match retry_val.as_bool() {
@@ -669,12 +764,14 @@ pub fn codex_event_loop(
                                                         .None => false,
                                                     }
                                                     let err_val: std.json.Value = omega_notes.ai.field_value(params_val.clone(), "error")
+                                                    let code: str = codex_error_code(err_val.clone())
                                                     let detail_opt: Option<str> = turn_error_detail(err_val)
                                                     let detail_json: str = match detail_opt {
                                                         .Some(text) => std.json.encode<str>(text),
                                                         .None => "null",
                                                     }
-                                                    let extra: str = "\"retrying\":${retrying},\"errorCode\":null,\"errorDetail\":${detail_json}"
+                                                    let code_json: str = std.json.encode<str>(code)
+                                                    let extra: str = "\"retrying\":${retrying},\"errorCode\":${code_json},\"errorDetail\":${detail_json}"
                                                     emit_codex_event(connection_id, active_vault.clone(), active_request.clone(), "error", extra)
                                                 }
                                             }
@@ -690,15 +787,14 @@ pub fn codex_event_loop(
                                         let err_val: std.json.Value = omega_notes.ai.field_value(message.clone(), "error")
                                         let result: std.json.Value = omega_notes.ai.field_value(message.clone(), "result")
                                         let had_error: bool = !err_val.is_null()
-                                        let detail: str = omega_notes.ai.field_str(err_val.clone(), "message")
-                                        let error_message: str = if had_error {
-                                            if detail.is_empty() { "AI_REQUEST_FAILED" } else { detail }
-                                        } else { "" }
+                                        let error_message: str = if had_error { codex_error_payload(err_val.clone()) } else { "" }
                                         if pending_kind == "status" {
                                             if had_error {
                                                 queue_push(responses, error_line(pending_cmd_id, error_message))
                                             } else {
-                                                let account: std.json.Value = omega_notes.ai.field_value(result, "account")
+                                                let account: std.json.Value = omega_notes.ai.field_value(result.clone(), "account")
+                                                let account_type: str = omega_notes.ai.field_str(account.clone(), "type")
+                                                authenticated = account_type == "chatgpt"
                                                 queue_push(responses, request_line(pending_cmd_id, account_status_json(connection_id, account)))
                                             }
                                             pending_rpc_id = 0u64
@@ -813,11 +909,13 @@ pub fn codex_event_loop(
                                                         last_thread_vault = pending_vault.clone()
                                                         last_thread_purpose = pending_purpose.clone()
                                                         last_thread_id = tid.clone()
+                                                        last_thread_request = pending_request.clone()
                                                     }
                                                     active_vault = pending_vault.clone()
                                                     active_purpose = pending_purpose.clone()
                                                     active_request = pending_request.clone()
                                                     active_cancelled = false
+                                                    active_answered = false
                                                     next_rpc += 1u64
                                                     pending_rpc_id = next_rpc
                                                     pending_kind = "turn_start"
@@ -860,6 +958,7 @@ pub fn codex_event_loop(
                                                     active_turn = turn_id
                                                     active_busy = true
                                                     active_cancelled = false
+                                                    active_answered = false
                                                     let result_json: str = "{\"threadId\":${std.json.encode<str>(active_thread.clone())}}"
                                                     queue_push(responses, request_line(pending_cmd_id, result_json))
                                                     pending_rpc_id = 0u64
@@ -889,6 +988,12 @@ pub fn codex_event_loop(
                                                     active_thread = ""
                                                     active_vault = ""
                                                     active_request = ""
+                                                    active_cancelled = false
+                                                    active_answered = false
+                                                    last_thread_id = ""
+                                                    last_thread_vault = ""
+                                                    last_thread_purpose = ""
+                                                    last_thread_request = ""
                                                 }
                                                 queue_push(responses, request_line(pending_cmd_id, "null"))
                                             }
@@ -905,6 +1010,9 @@ pub fn codex_event_loop(
             }
         }
         std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 })
+    }
+    if !disconnected_by_user && !stop_requested(stop) {
+        omega_notes.ai.emit_ai_event("{\"kind\":\"disconnected\",\"connectionId\":${std.json.encode<str>(connection_id.clone())}}")
     }
     proc.abort()
 }
@@ -1024,8 +1132,7 @@ pub fn codex_worker(
                                                             if is_acct {
                                                                 let err_val: std.json.Value = omega_notes.ai.field_value(message.clone(), "error")
                                                                 if !err_val.is_null() {
-                                                                    let detail: str = omega_notes.ai.field_str(err_val, "message")
-                                                                    failure_opt = .Some(if detail.is_empty() { "AI_REQUEST_FAILED" } else { detail })
+                                                                    failure_opt = .Some(codex_error_payload(err_val))
                                                                 } else {
                                                                     let result: std.json.Value = omega_notes.ai.field_value(message, "result")
                                                                     account_opt = .Some(omega_notes.ai.field_value(result, "account"))
@@ -1061,8 +1168,9 @@ pub fn codex_worker(
                                             queue_push(responses, error_line(request.id, "AI_START_FAILED"))
                                         } else {
                                             let connection_id: str = connection_opt ?? ""
+                                            let authenticated: bool = omega_notes.ai.field_str(account.clone(), "type") == "chatgpt"
                                             queue_push(responses, request_line(request.id, account_status_json(connection_id.clone(), account)))
-                                            codex_event_loop(move proc, app.clone(), requests, responses, link_answers, stop, connection_id, .None)
+                                            codex_event_loop(move proc, app.clone(), requests, responses, link_answers, stop, connection_id, .None, authenticated)
                                         }
                                     }
                                 }

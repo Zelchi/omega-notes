@@ -24,6 +24,23 @@ def mcp_call(config_arg, name, arguments):
 if "--version" in sys.argv:
     print("2.1.248 (Claude Code)")
     sys.exit(0)
+if len(sys.argv) >= 3 and sys.argv[1] == "auth" and sys.argv[2] == "status":
+    print(json.dumps({"loggedIn": True}))
+    sys.exit(0)
+
+def claude_flags_ok():
+    try:
+        args = sys.argv
+        allowed = args[args.index("--allowedTools") + 1]
+        prompt = args[args.index("--system-prompt") + 1]
+        return ("mcp__omega__list_notes" in allowed
+                and "mcp__omega__read_study_context" not in allowed
+                and "note assistant" in prompt
+                and "--restricted" in args
+                and "--input-format" in args
+                and os.environ.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY") == "1")
+    except Exception:
+        return False
 
 pid = os.getpid()
 for line in sys.stdin:
@@ -76,11 +93,24 @@ for line in sys.stdin:
         send({"type":"stream_event","parent_tool_use_id":None,"index":0,"event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"working "}}})
         time.sleep(60)
         continue
+    if text == "empty":
+        if claude_flags_ok():
+            send({"type":"system","subtype":"init","mcp_servers":[{"name":"omega","status":"connected"}]})
+        send({"type":"result","is_error":False,"result":""})
+        continue
+    if text == "limit":
+        send({"type":"result","is_error":True,"subtype":"rate_limit","result":"usage limit reached"})
+        continue
+    if text == "mcpfail":
+        send({"type":"system","subtype":"init","mcp_servers":[{"name":"omega","status":"failed"}]})
+        time.sleep(10)
+        continue
     send({"type":"system","subtype":"init","mcp_servers":[{"name":"omega","status":"connected"}]})
     send({"type":"stream_event","parent_tool_use_id":None,"index":0,"event":{"type":"message_start","message":{"id":"msg-" + str(pid)}}})
     send({"type":"stream_event","parent_tool_use_id":None,"index":0,"event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"hello "}}})
-    send({"type":"assistant","parent_tool_use_id":None,"message":{"id":"msg-" + str(pid),"content":[{"type":"text","text":"hello world pid=" + str(pid)}]}})
-    send({"type":"result","is_error":False,"result":"hello world pid=" + str(pid)})
+    flags = " flags=" + ("yes" if claude_flags_ok() else "no")
+    send({"type":"assistant","parent_tool_use_id":None,"message":{"id":"msg-" + str(pid),"content":[{"type":"text","text":"hello world pid=" + str(pid) + flags}]}})
+    send({"type":"result","is_error":False,"result":"hello world pid=" + str(pid) + flags})
 '''
 
 
@@ -107,6 +137,13 @@ for line in sys.stdin:
     try: msg = json.loads(line)
     except Exception: continue
     if msg.get("event") != "user":
+        continue
+    text = (msg.get("message") or {}).get("content", "")
+    if text == "empty":
+        send({"event":"result","result":{"status":"SUCCESS","response":""}})
+        continue
+    if text == "limit":
+        send({"event":"result","result":{"status":"ERROR","error":"HTTP 429 quota exceeded"}})
         continue
     send({"event":"init","conversation_id":"conv-" + str(pid)})
     send({"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"agy "}})
@@ -157,8 +194,10 @@ def main():
         return response, events
 
     conn, _ = send("ai_cli_connect", {"providerId": "claude"})
-    assert conn["result"]["connected"] and conn["result"]["connectionId"], conn
+    assert conn["result"]["connected"] and conn["result"]["authenticated"] and conn["result"]["connectionId"], conn
     connection_id = conn["result"]["connectionId"]
+    claude_status, _ = send("ai_cli_status", {"providerId": "claude"})
+    assert claude_status["result"]["connected"] and claude_status["result"]["authenticated"], claude_status
     r, _ = send("create_vault", {"name": "CLI"})
     vid = r["result"]["vaults"][0]["id"]
     send("switch_vault", {"vaultId": vid})
@@ -174,6 +213,7 @@ def main():
     assert r1["result"] == {"threadId": req1}, r1
     assert [e["payload"]["kind"] for e in events1] == ["delta", "message", "completed"], events1
     assert events1[0]["payload"]["text"] == "hello " and events1[1]["payload"]["text"].startswith("hello world pid="), events1
+    assert events1[1]["payload"]["text"].endswith(" flags=yes"), events1
     assert all(e["payload"]["connectionId"] == connection_id and e["payload"]["vaultId"] == vid and e["payload"]["requestId"] == req1 for e in events1), events1
     claude_workspace = docs / "Ômega Notes" / "vaults" / vid / "ia" / "claude-workspace"
     assert claude_workspace.is_dir(), f"missing claude workspace {claude_workspace}"
@@ -182,7 +222,7 @@ def main():
     req2 = str(uuid.uuid4())
     r2, events2 = send("ai_cli_send", {"providerId": "claude", "vaultId": vid, "requestId": req2, "text": "de novo"}, until_event="completed")
     assert r2["result"] == {"threadId": req2}, r2
-    assert events2[1]["payload"]["text"].split("pid=")[1] == pid1, "persistent process should be reused"
+    assert events2[1]["payload"]["text"].split("pid=")[1].split()[0] == pid1, "persistent process should be reused"
 
     req_model = str(uuid.uuid4())
     rm, model_events = send("ai_cli_send", {"providerId": "claude", "vaultId": vid, "requestId": req_model, "text": "modelo", "model": "sonnet"}, until_event="completed")
@@ -236,6 +276,12 @@ def main():
     ra3, agy_events3 = send("ai_cli_send", {"providerId": "antigravity", "vaultId": vid, "requestId": req_agy3, "text": "recuperado"}, until_event="completed")
     assert ra3["result"] == {"threadId": req_agy3}, ra3
     assert any(e["payload"]["kind"] == "completed" for e in agy_events3), agy_events3
+    for text, code in [("empty", "AI_ANTIGRAVITY_EMPTY_RESPONSE"), ("limit", "AI_ANTIGRAVITY_LIMIT_REACHED")]:
+        req_case = str(uuid.uuid4())
+        rc, case_events = send("ai_cli_send", {"providerId": "antigravity", "vaultId": vid, "requestId": req_case, "text": text}, until_event="completed")
+        assert rc["result"] == {"threadId": req_case}, rc
+        completed = next(e["payload"] for e in case_events if e.get("event") == "ai-event" and e["payload"]["kind"] == "completed")
+        assert completed["status"] == "failed" and completed["failed"] is True and completed["errorCode"] == code, completed
     send("ai_cli_disconnect", {"providerId": "antigravity"})
 
     req_bridge = str(uuid.uuid4())
@@ -253,6 +299,13 @@ def main():
     assert link_message.startswith("link="), link_message
     link_payload = json.loads(link_message[len("link="):])
     assert link_payload["applied"] == 1 and link_payload["links"][0]["label"] == "agente", link_payload
+
+    for text, code in [("empty", "AI_CLAUDE_EMPTY_RESPONSE"), ("limit", "AI_CLAUDE_LIMIT_REACHED"), ("mcpfail", "AI_CLAUDE_MCP_FAILED")]:
+        req_case = str(uuid.uuid4())
+        rc, case_events = send("ai_cli_send", {"providerId": "claude", "vaultId": vid, "requestId": req_case, "text": text}, until_event="completed")
+        assert rc["result"] == {"threadId": req_case}, rc
+        completed = next(e["payload"] for e in case_events if e.get("event") == "ai-event" and e["payload"]["kind"] == "completed")
+        assert completed["status"] == "failed" and completed["failed"] is True and completed["errorCode"] == code, completed
 
     req3 = str(uuid.uuid4())
     r3, _ = send("ai_cli_send", {"providerId": "claude", "vaultId": vid, "requestId": req3, "text": "long"})

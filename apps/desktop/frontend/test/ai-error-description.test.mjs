@@ -22,6 +22,7 @@ test('Electron IPC rejections recover the backend error code', () => {
 	assert.equal(describeAiFailure(new Error("Error invoking remote method 'omega:invoke': Error: AI_START_FAILED"), t, provider), 't:key:AI_START_FAILED');
 	assert.equal(describeAiFailure(new Error("Error invoking remote method 'omega:invoke': Error: AI_NOT_FOUND"), t, provider), 't:key:AI_NOT_FOUND');
 	assert.equal(describeAiFailure(new Error("Error invoking remote method 'omega:invoke': Error: AI_OPENCODE_TOOL_CALL_LEAK"), t, provider), 't:key:AI_OPENCODE_TOOL_CALL_LEAK');
+	assert.equal(describeAiFailure(new Error('Error invoking remote method \'omega:invoke\': Error: {"code":"AI_CODEX_REQUEST_REJECTED","detail":"bad request"}'), t, provider), 't:key:AI_CODEX_REQUEST_REJECTED bad request');
 });
 
 test('reference titles collect note links and prefer resolved titles', () => {

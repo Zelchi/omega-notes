@@ -170,6 +170,35 @@ pub fn json_text(value: std.json.Value) -> str {
     std.json.Value.encode(value)
 }
 
+pub fn claude_authenticated(program: str) -> Result<bool, str> needs { std.sys.Process } {
+    let checked = run_cli(program, ["auth", "status"], "", 5_000u64)
+    match checked {
+        .None => .Err("AI_CLAUDE_AUTH_CHECK_FAILED"),
+        .Some(pair) => {
+            let (ok, output) = pair
+            let parsed: std.json.Value = json_value(output)
+            if !parsed.is_object() {
+                return .Err("AI_CLAUDE_AUTH_CHECK_FAILED")
+            }
+            match omega_notes.ai.field_value(parsed, "loggedIn").as_bool() {
+                .Some(logged) => .Ok(ok && logged),
+                .None => .Err("AI_CLAUDE_AUTH_CHECK_FAILED"),
+            }
+        },
+    }
+}
+
+pub fn claude_env() -> Vec<str> needs { std.sys.Env } {
+    let values: Vec<str> = Vec.new()
+    for pair in std.sys.Env.vars() {
+        if pair.0 != "CLAUDE_CODE_DISABLE_AUTO_MEMORY" {
+            values.push("${pair.0}=${pair.1}")
+        }
+    }
+    values.push("CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
+    values
+}
+
 pub fn run_cli(program: str, args: [str], cwd: str, timeout_ms: u64) -> Option<(bool, str)> needs { std.sys.Process } {
     let arg_vec: Vec<str> = Vec.new()
     for arg in args { arg_vec.push(arg.clone()) }
@@ -204,10 +233,12 @@ pub fn ai_cli_connect(
     provider: str,
 ) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
     let program: str = match cli_program(provider) { .Some(p) => p, .None => fail aerr("AI_INVALID_PROVIDER") }
-    if find_cli_program(program.clone()) is .None {
+    let binary_opt: Option<str> = find_cli_program(program.clone())
+    if binary_opt is .None {
         fail aerr("AI_START_FAILED")
     }
-    let checked = run_cli(program.clone(), ["--version"], "", 5_000)
+    let binary: str = binary_opt ?? program
+    let checked = run_cli(binary.clone(), ["--version"], "", 5_000)
     if checked is .None {
         fail aerr("AI_START_FAILED")
     }
@@ -219,17 +250,34 @@ pub fn ai_cli_connect(
         .Some(code) => fail aerr(code),
         .None => {},
     }
+    let mut_authenticated: bool = true
+    if provider == "claude" {
+        match claude_authenticated(binary) {
+            .Ok(value) => mut_authenticated = value,
+            .Err(code) => fail aerr(code),
+        }
+    }
     let connection_id: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail aerr("AI_START_FAILED") }
     app.ai.cli_connections.insert(provider.clone(), connection_id.clone())
-    json_value("{\"connected\":true,\"authenticated\":true,\"connectionId\":\"${connection_id}\"}")
+    json_value("{\"connected\":true,\"authenticated\":${mut_authenticated},\"connectionId\":\"${connection_id}\"}")
 }
 
-pub fn ai_cli_status(app: omega_notes.app.runtime.AppContext, provider: str) -> std.json.Value fails { omega_notes.app.runtime.RuntimeError } {
+pub fn ai_cli_status(app: omega_notes.app.runtime.AppContext, provider: str) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
     if cli_program(provider) is .None {
         fail aerr("AI_INVALID_PROVIDER")
     }
-    match app.ai.cli_connections.lookup(provider) {
-        .Some(connection_id) => json_value("{\"connected\":true,\"authenticated\":true,\"connectionId\":\"${connection_id}\"}"),
+    match app.ai.cli_connections.lookup(provider.clone()) {
+        .Some(connection_id) => {
+            let authenticated: bool = true
+            if provider == "claude" {
+                let binary: str = find_cli_program("claude") ?? "claude"
+                match claude_authenticated(binary) {
+                    .Ok(value) => authenticated = value,
+                    .Err(code) => fail aerr(code),
+                }
+            }
+            json_value("{\"connected\":true,\"authenticated\":${authenticated},\"connectionId\":\"${connection_id}\"}")
+        },
         .None => fail aerr("AI_DISCONNECTED"),
     }
 }

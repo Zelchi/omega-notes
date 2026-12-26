@@ -320,6 +320,100 @@ priv fn configure_antigravity(
     ok
 }
 
+pub fn claude_error_code(kind: str, message: str) -> str {
+    let lowered_kind: str = std.text.ascii_lower_str(kind)
+    let lowered: str = std.text.ascii_lower_str(message)
+    if lowered_kind == "authentication_failed"
+        || lowered.contains("invalid api key")
+        || lowered.contains("not logged in")
+        || lowered.contains("authentication failed") {
+        "AI_CLAUDE_AUTH_FAILED"
+    } else if lowered_kind == "billing_error"
+        || lowered.contains("credit balance")
+        || lowered.contains("insufficient credit") {
+        "AI_CLAUDE_BILLING_FAILED"
+    } else if lowered_kind == "rate_limit"
+        || lowered.contains("rate limit")
+        || lowered.contains("usage limit") {
+        "AI_CLAUDE_LIMIT_REACHED"
+    } else if lowered_kind == "server_error" {
+        "AI_CLAUDE_SERVICE_FAILED"
+    } else {
+        "AI_CLAUDE_REQUEST_FAILED"
+    }
+}
+
+priv fn claude_message_text(message: std.json.Value) -> str {
+    let out: str = ""
+    let content: std.json.Value = omega_notes.ai.field_value(message, "content")
+    match content {
+        std.json.Value.List { items } => {
+            let idx: u64 = 0u64
+            while idx < items.len() {
+                let block: std.json.Value = items.get(idx)
+                if omega_notes.ai.field_str(block.clone(), "type") == "text" {
+                    let text: str = omega_notes.ai.field_str(block, "text")
+                    if !text.is_empty() {
+                        if !out.is_empty() { out.push("\n") }
+                        out.push(text)
+                    }
+                }
+                idx += 1u64
+            }
+        },
+        _ => {},
+    }
+    out
+}
+
+priv fn claude_result_error_detail(value: std.json.Value) -> str {
+    let out: str = ""
+    let errors_val: std.json.Value = omega_notes.ai.field_value(value.clone(), "errors")
+    match errors_val {
+        std.json.Value.List { items } => {
+            let idx: u64 = 0u64
+            while idx < items.len() {
+                let item: std.json.Value = items.get(idx)
+                match item.as_str() {
+                    .Some(text) => if !text.is_empty() {
+                        if !out.is_empty() { out.push("\n") }
+                        out.push(text)
+                    },
+                    .None => {},
+                }
+                idx += 1u64
+            }
+        },
+        _ => {},
+    }
+    if !out.is_empty() { return out }
+    let result_text: str = omega_notes.ai.field_str(value.clone(), "result")
+    if !result_text.is_empty() { return result_text }
+    let subtype: str = omega_notes.ai.field_str(value, "subtype")
+    if subtype.is_empty() { "Request failed" } else { subtype }
+}
+
+priv fn claude_mcp_failed(value: std.json.Value) -> bool {
+    let servers: std.json.Value = omega_notes.ai.field_value(value, "mcp_servers")
+    match servers {
+        std.json.Value.List { items } => {
+            let idx: u64 = 0u64
+            while idx < items.len() {
+                let server: std.json.Value = items.get(idx)
+                if omega_notes.ai.field_str(server.clone(), "name") == "omega" {
+                    let status: str = omega_notes.ai.field_str(server, "status")
+                    if status == "failed" || status == "needs-auth" || status == "disabled" {
+                        return true
+                    }
+                }
+                idx += 1u64
+            }
+        },
+        _ => {},
+    }
+    false
+}
+
 pub fn antigravity_error_code(message: str) -> str {
     let lowered: str = std.text.ascii_lower_str(message.clone())
     if lowered.contains("invalid utf-8") || lowered.contains("invalid utf8") {
@@ -493,6 +587,7 @@ priv fn cli_session_loop(
     let error_code: str = ""
     let error_detail: str = ""
     let message_id: str = "answer"
+    let turn_started: u64 = std.sys.Clock.now()
     let pending: std.bytes.Bytes = std.bytes.Bytes.new()
     let wrote: bool = write_proc_line(mut proc, user_line(provider.clone(), first_text.clone()))
     if !wrote {
@@ -501,6 +596,11 @@ priv fn cli_session_loop(
         return listener
     }
     while active && !stop_requested(stop) {
+        if busy && !completed && std.sys.Clock.now() - turn_started > 900_000_000_000u64 {
+            emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), "failed", true, "AI_TIMEOUT", "")
+            active = false
+            break
+        }
         let accepted_opt: Option<std.os.Fd> = try {
             .Some(std.sys.Net.accept(listener)?)
         } catch {
@@ -549,6 +649,7 @@ priv fn cli_session_loop(
                                         error_code = ""
                                         error_detail = ""
                                         message_id = "answer"
+                                        turn_started = std.sys.Clock.now()
                                         queue_push(responses, request_line(request.id, "{\"threadId\":${std.json.encode<str>(req_id)}}"))
                                     }
                                 }
@@ -587,7 +688,8 @@ priv fn cli_session_loop(
             .WouldBlock => 0u64,
             .Closed => {
                 if busy && !completed && !active_request.is_empty() {
-                    emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), "failed", true, "AI_REQUEST_FAILED", "")
+                    let closed_code: str = if provider == "claude" { "AI_CLAUDE_CLI_FAILED" } else { "AI_REQUEST_FAILED" }
+                    emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), "failed", true, closed_code, "")
                 }
                 active = false
                 break
@@ -604,9 +706,20 @@ priv fn cli_session_loop(
                         let parsed_opt: Option<std.json.Value> = try { .Some(std.json.Value.parse(line_text)?) } catch { std.json.Bad { .. } => .None }
                         match parsed_opt {
                             .Some(value) => {
+                                if busy {
                                 if provider == "claude" {
                                     let vtype: str = omega_notes.ai.field_str(value.clone(), "type")
-                                    if vtype == "stream_event" {
+                                    if vtype == "system" {
+                                        if omega_notes.ai.field_str(value.clone(), "subtype") == "init" && claude_mcp_failed(value.clone()) {
+                                            completed = true
+                                            failed = true
+                                            error_code = "AI_CLAUDE_MCP_FAILED"
+                                            error_detail = ""
+                                            emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), "failed", true, "AI_CLAUDE_MCP_FAILED", "")
+                                            busy = false
+                                            active = false
+                                        }
+                                    } else if vtype == "stream_event" {
                                         if omega_notes.ai.field_value(value.clone(), "parent_tool_use_id").is_null() {
                                             let event_val: std.json.Value = omega_notes.ai.field_value(value.clone(), "event")
                                             let et: str = omega_notes.ai.field_str(event_val.clone(), "type")
@@ -627,10 +740,14 @@ priv fn cli_session_loop(
                                     } else if vtype == "assistant" {
                                         if omega_notes.ai.field_value(value.clone(), "parent_tool_use_id").is_null() {
                                             let err_val: std.json.Value = omega_notes.ai.field_value(value.clone(), "error")
-                                            if let_error(err_val.clone()) {
+                                            if !err_val.is_null() {
+                                                let kind: str = err_val.as_str() ?? ""
+                                                let msg_val: std.json.Value = omega_notes.ai.field_value(value.clone(), "message")
+                                                let block_detail: str = claude_message_text(msg_val)
+                                                let detail: str = if !block_detail.is_empty() { block_detail } else if !kind.is_empty() { kind.clone() } else { omega_notes.ai.field_str(value.clone(), "error") }
                                                 failed = true
-                                                error_code = "AI_CLAUDE_REQUEST_FAILED"
-                                                error_detail = omega_notes.ai.field_str(value.clone(), "error")
+                                                error_code = claude_error_code(kind, detail.clone())
+                                                error_detail = detail
                                             } else {
                                                 let msg: std.json.Value = omega_notes.ai.field_value(value.clone(), "message")
                                                 let mid: str = omega_notes.ai.field_str(msg.clone(), "id")
@@ -656,12 +773,15 @@ priv fn cli_session_loop(
                                         }
                                     } else if vtype == "result" {
                                         completed = true
-                                        if omega_notes.ai.field_value(value.clone(), "is_error").as_bool() == .Some(true) {
+                                        let is_error: bool = omega_notes.ai.field_value(value.clone(), "is_error").as_bool() == .Some(true)
+                                        if is_error {
                                             failed = true
-                                            let subtype: str = omega_notes.ai.field_str(value.clone(), "subtype")
-                                            error_code = "AI_CLAUDE_REQUEST_FAILED"
-                                            let detail: str = omega_notes.ai.field_str(value.clone(), "result")
-                                            error_detail = if detail.is_empty() { subtype } else { detail }
+                                            if error_code.is_empty() {
+                                                let subtype: str = omega_notes.ai.field_str(value.clone(), "subtype")
+                                                let detail: str = claude_result_error_detail(value.clone())
+                                                error_code = claude_error_code(subtype, detail.clone())
+                                                error_detail = detail
+                                            }
                                         } else if !answered && !failed {
                                             let text: str = omega_notes.ai.field_str(value.clone(), "result")
                                             if !text.is_empty() {
@@ -669,7 +789,11 @@ priv fn cli_session_loop(
                                                 emit_event(connection_id.clone(), vault_id.clone(), active_request.clone(), "message", "\"itemId\":\"answer\",\"text\":${std.json.encode<str>(text)}")
                                             }
                                         }
-                                        let failed_final: bool = failed || (omega_notes.ai.field_value(value.clone(), "is_error").as_bool() == .Some(true))
+                                        if !failed && !answered {
+                                            failed = true
+                                            error_code = "AI_CLAUDE_EMPTY_RESPONSE"
+                                        }
+                                        let failed_final: bool = failed || is_error
                                         let ec: str = if failed_final { if error_code.is_empty() { "AI_CLAUDE_REQUEST_FAILED" } else { error_code.clone() } } else { "" }
                                         emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), if failed_final { "failed" } else { "completed" }, failed_final, ec, error_detail.clone())
                                         busy = false
@@ -695,12 +819,19 @@ priv fn cli_session_loop(
                                         } else {
                                             let text: str = omega_notes.ai.field_str(result_val, "response")
                                             answered = !text.trim().is_empty()
-                                            emit_event(connection_id.clone(), vault_id.clone(), active_request.clone(), "message", "\"itemId\":\"answer\",\"text\":${std.json.encode<str>(text)}")
+                                            if !text.is_empty() {
+                                                emit_event(connection_id.clone(), vault_id.clone(), active_request.clone(), "message", "\"itemId\":\"answer\",\"text\":${std.json.encode<str>(text)}")
+                                            }
+                                        }
+                                        if !failed && !answered {
+                                            failed = true
+                                            error_code = "AI_ANTIGRAVITY_EMPTY_RESPONSE"
                                         }
                                         let ec: str = if failed { if error_code.is_empty() { "AI_ANTIGRAVITY_REQUEST_FAILED" } else { error_code.clone() } } else { "" }
                                         emit_completed(connection_id.clone(), vault_id.clone(), active_request.clone(), if failed { "failed" } else { "completed" }, failed, ec, error_detail.clone())
                                         busy = false
                                     }
+                                }
                                 }
                             },
                             .None => {},
@@ -713,10 +844,6 @@ priv fn cli_session_loop(
     }
     proc.abort()
     listener
-}
-
-priv fn let_error(value: std.json.Value) -> bool {
-    !value.is_null()
 }
 
 pub fn cli_worker(
@@ -784,7 +911,11 @@ pub fn cli_worker(
                                             queue_push(responses, error_line(request.id, "AI_INVALID_VAULT"))
                                         } else {
                                             let root: str = workspace_opt ?? ""
-                                            let first_prompt: str = prompt_with_history(app.clone(), vault_id.clone(), provider_id.clone(), request_id.clone(), purpose.clone(), text.trim().clone())
+                                            let first_prompt: str = if provider_id == "opencode" {
+                                                text.trim().clone()
+                                            } else {
+                                                prompt_with_history(app.clone(), vault_id.clone(), provider_id.clone(), request_id.clone(), purpose.clone(), text.trim().clone())
+                                            }
                                             if provider_id == "opencode" {
                                                 if !opencode_model_valid(model_opt.clone()) {
                                                     queue_push(responses, error_line(request.id, "AI_OPENCODE_MODELS_UNAVAILABLE"))
@@ -800,6 +931,15 @@ pub fn cli_worker(
                                             let setup_ok: bool = true
                                             if provider_id == "claude" {
                                                 let mcp: str = "{\"mcpServers\":{\"omega\":{\"command\":${std.json.encode<str>(self_exe.clone())},\"args\":[\"--ai-mcp\",${std.json.encode<str>(app_dir)},\"${vault_id}\",\"${bridge_port}\",${std.json.encode<str>(bridge_token.clone())},${std.json.encode<str>(purpose.clone())}]}}}"
+                                                let allowed: str = ""
+                                                for tool_name in agy_tool_names() {
+                                                    if agy_allowed(purpose.clone(), tool_name.clone()) {
+                                                        if !allowed.is_empty() { allowed.push(",") }
+                                                        allowed.push("mcp__omega__")
+                                                        allowed.push(tool_name)
+                                                    }
+                                                }
+                                                command.env = .Some(omega_notes.ai.claude_env())
                                                 args.push("--restricted")
                                                 args.push("--setting-sources")
                                                 args.push("")
@@ -819,6 +959,10 @@ pub fn cli_worker(
                                                 args.push("--strict-mcp-config")
                                                 args.push("--permission-mode")
                                                 args.push("dontAsk")
+                                                args.push("--allowedTools")
+                                                args.push(allowed)
+                                                args.push("--system-prompt")
+                                                args.push(omega_notes.ai.ai_instructions_for_purpose(purpose.clone()))
                                                 args.push("--mcp-config")
                                                 args.push(mcp)
                                                 match model_opt.clone() { .Some(m) => { args.push("--model"); args.push(m) }, .None => {} }

@@ -176,21 +176,22 @@ if len(sys.argv) >= 2 and sys.argv[1] == "serve":
             elif path == "/api/session/ses_smoke/prompt":
                 text = body.get("text", "")
                 log("prompt:" + text)
+                command_text = text.split("\n\nCurrent user message:\n", 1)[-1]
                 message_id = body.get("id", "msg_smoke")
                 self.reply(200, {"data": {"id": message_id, "sessionID": "ses_smoke", "type": "user"}})
                 sse_ready.wait(2)
                 sid = "ses_smoke"
                 assistant = {"sessionID": sid, "assistantMessageID": "msg_assistant", "ordinal": 0}
-                if text == "fail":
+                if command_text == "fail":
                     broadcast([
                         {"type": "session.execution.started", "data": {"sessionID": sid}},
                         {"type": "session.execution.failed", "data": {"sessionID": sid, "error": {"type": "provider.auth", "message": "Invalid API key provided", "status": 401}}},
                     ])
-                elif text == "long":
+                elif command_text == "long":
                     broadcast([
                         {"type": "session.text.delta", "data": {**assistant, "delta": "working "}},
                     ])
-                elif text == "leak":
+                elif command_text == "leak":
                     broadcast([
                         {"type": "session.text.delta", "data": {**assistant, "delta": "Vou consultar.<tool_c"}},
                         {"type": "session.text.delta", "data": {**assistant, "delta": "alls:6124c78e><tool_call:6124c78e>functions.search_notes<arg_key:6124c78e>query</arg_key:6124c78e><arg_value:6124c78e>Cataclisma</arg_value:6124c78e></tool_call:6124c78e></tool_calls:6124c78e>"}},
@@ -257,6 +258,8 @@ def main():
     r, _ = send("create_vault", {"name": "OC"})
     vid = r["result"]["vaults"][0]["id"]
     send("switch_vault", {"vaultId": vid})
+    saved_chat, _ = send("save_ai_chat", {"vaultId": vid, "providerId": "opencode", "chat": {"messages": [{"id": "old-1", "role": "user", "text": "contexto antigo"}], "referenceTitles": {}, "draft": "", "model": "", "effort": "", "fast": False}})
+    assert saved_chat.get("result") is None, saved_chat
 
     req1 = str(uuid.uuid4())
     r1, events1 = send("ai_cli_send", {"providerId": "opencode", "vaultId": vid, "requestId": req1, "text": "oi", "model": "opencode-go/gpt-test"}, until_event="completed")
@@ -309,6 +312,10 @@ def main():
     assert lines.count("delete") == 1, lines
     assert sum(1 for line in lines if line.startswith("prompt:")) == 5, lines
     assert any(line == "interrupt" for line in lines), lines
+    prompts = [line[len("prompt:"):] for line in lines if line.startswith("prompt:")]
+    assert len(prompts) == 5, prompts
+    assert "Previous conversation from this vault" in prompts[0] and "contexto antigo" in log_file.read_text(), prompts[0]
+    assert prompts[1] == "de novo", prompts[1]
 
     disc, _ = send("ai_cli_disconnect", {"providerId": "opencode"})
     assert disc["result"] is None, disc

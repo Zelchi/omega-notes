@@ -33,6 +33,24 @@ test "opencode v2 errors config merge and instructions match the CLI contract" {
     assert fragments.contains("\"providers\"") && fragments.contains("http://127.0.0.1:9/v1") && fragments.contains("\"model\":\"custom/model\"") && !fragments.contains("***")
 }
 
+test "claude and codex provider error classification matches contracts" {
+    assert omega_notes.cli_session.claude_error_code("authentication_failed", "") == "AI_CLAUDE_AUTH_FAILED"
+    assert omega_notes.cli_session.claude_error_code("", "Invalid API key") == "AI_CLAUDE_AUTH_FAILED"
+    assert omega_notes.cli_session.claude_error_code("billing_error", "") == "AI_CLAUDE_BILLING_FAILED"
+    assert omega_notes.cli_session.claude_error_code("rate_limit", "") == "AI_CLAUDE_LIMIT_REACHED"
+    assert omega_notes.cli_session.claude_error_code("server_error", "") == "AI_CLAUDE_SERVICE_FAILED"
+    assert omega_notes.cli_session.claude_error_code("other", "boom") == "AI_CLAUDE_REQUEST_FAILED"
+    let limit_err: std.json.Value = std.json.Value.parse("{\"message\":\"usage limit reached\",\"codexErrorInfo\":\"usageLimitExceeded\"}")?
+    assert omega_notes.ai_session.codex_error_code(limit_err.clone()) == "AI_CODEX_LIMIT_REACHED"
+    let payload: str = omega_notes.ai_session.codex_error_payload(limit_err)
+    assert payload.contains("\"code\":\"AI_CODEX_LIMIT_REACHED\"") && payload.contains("usage limit reached")
+    assert omega_notes.ai_session.codex_error_code(std.json.Value.parse("{\"codexErrorInfo\":\"contextWindowExceeded\"}")?) == "AI_CODEX_CONTEXT_LIMIT"
+    assert omega_notes.ai_session.codex_error_code(std.json.Value.parse("{\"codexErrorInfo\":{\"badRequest\":{}}}")?) == "AI_CODEX_REQUEST_REJECTED"
+    assert omega_notes.ai_session.codex_error_code(std.json.Value.parse("{\"codexErrorInfo\":\"internalServerError\"}")?) == "AI_CODEX_SERVICE_FAILED"
+    assert omega_notes.ai_session.codex_error_code(std.json.Value.parse("{\"codexErrorInfo\":\"httpConnectionFailed\"}")?) == "AI_CODEX_CONNECTION_FAILED"
+    assert omega_notes.ai_session.codex_error_code(std.json.Value.parse("{\"codexErrorInfo\":\"unauthorized\"}")?) == "AI_SIGN_IN_REQUIRED"
+}
+
 test "opencode stream filter suppresses leaked tool-call markup across chunks" {
     let sample: str = "<tool_calls:6124c78e><tool_call:6124c78e>functions.search_notes<arg_key:6124c78e>query</arg_key:6124c78e><arg_value:6124c78e>Cataclisma</arg_value:6124c78e></tool_call:6124c78e></tool_calls:6124c78e>"
     assert omega_notes.cli_session.opencode_text_has_tool_call_leak(sample)

@@ -42,17 +42,24 @@ while True:
     elif m=='account/login/start':
         send({'id':i,'result':{'authUrl':'https://auth.openai.com/login'}})
     elif m=='model/list':
-        send({'id':i,'result':{'data':[{'model':'gpt-5','displayName':'GPT-5','isDefault':True}]}})
+        send({'id':i,'result':{'data':[{'model':'gpt-5','displayName':'GPT-5','isDefault':True,'defaultReasoningEffort':'medium','supportedReasoningEfforts':[{'reasoningEffort':'low'},{'reasoningEffort':'medium'},{'reasoningEffort':'high'}],'serviceTiers':[{'id':'fast'}]}]}})
     elif m=='config/read':
         send({'id':i,'result':{'config':{'mcp_servers':{'local':{'command':'npx','args':['server']},'remote':{'url':'https://mcp.example'}}}}})
     elif m=='thread/start':
-        cfg = msg.get('params', {}).get('config', {})
+        params = msg.get('params', {})
+        cfg = params.get('config', {})
         servers = cfg.get('mcp_servers', {})
         local = servers.get('local', {})
         remote = servers.get('remote', {})
+        dev = params.get('developerInstructions', '')
+        base = params.get('baseInstructions', '')
+        instructions_ok = ('This thread is bound by the host' in dev
+                           and ('note assistant' in base or 'structured study material' in base
+                                or 'evaluate one study answer' in base))
         if (local.get('enabled') is not False or local.get('command') != 'npx'
                 or remote.get('enabled') is not False or remote.get('url') != 'https://mcp.example'
-                or cfg.get('features.fast_mode') is not True or cfg.get('web_search') != 'disabled'):
+                or cfg.get('features.fast_mode') is not True or cfg.get('web_search') != 'disabled'
+                or not instructions_ok):
             send({'id':i,'error':{'message':'MCP_CONFIG_BAD'}})
         else:
             thread_id = 'thread-' + str(i)
@@ -61,6 +68,20 @@ while True:
         params = msg.get('params', {})
         text = params.get('input', [{}])[0].get('text', '')
         thread_id = params.get('threadId', 'thread-1')
+        if text == 'turn_error':
+            send({'id':i,'result':{'turn':{'id':'turn-error'}}})
+            send({'method':'turn/completed','params':{'threadId':thread_id,'turn':{'id':'turn-error','status':'failed','error':{'message':'usage limit reached','codexErrorInfo':'usageLimitExceeded'}}}})
+            continue
+        if text == 'empty':
+            send({'id':i,'result':{'turn':{'id':'turn-empty'}}})
+            send({'method':'turn/completed','params':{'threadId':thread_id,'turn':{'id':'turn-empty','status':'completed','error':None}}})
+            continue
+        if text == 'rpc_error':
+            send({'id':i,'error':{'message':'bad request','codexErrorInfo':'badRequest'}})
+            continue
+        if text == 'disconnect':
+            send({'id':i,'result':{'turn':{'id':'turn-disconnect'}}})
+            sys.exit(0)
         if text == 'estudo':
             send({'id':i,'result':{'turn':{'id':'turn-study'}}})
             study_reply=call_tool(110, thread_id, 'turn-study', 'read_study_context', {'itemId':'item-1'})
@@ -142,6 +163,7 @@ def main():
     assert r["result"]["email"] == "a@b.c", r
     r, _ = send("ai_models")
     assert r["result"][0]["id"] == "gpt-5", r
+    assert r["result"][0]["defaultEffort"] == "medium" and r["result"][0]["efforts"] == ["low", "medium", "high"] and r["result"][0]["serviceTiers"] == ["fast"], r
     r, _ = send("ai_login")
     assert r["result"] == "https://auth.openai.com/login", r
     r, _ = send("create_vault", {"name": "V"})
@@ -190,6 +212,22 @@ def main():
     assert "prepared-study-context" in study_ai_events[1]["payload"]["text"] and "\"sourceId\":\"N1\"" in study_ai_events[1]["payload"]["text"], study_ai_events[1]
     released = send("release_study_context", {"requestId": study_request})
     assert released[0].get("result") is None, released[0]
+    for text, code, detail in [
+        ("turn_error", "AI_CODEX_LIMIT_REACHED", "usage limit reached"),
+        ("empty", "AI_EMPTY_RESPONSE", None),
+    ]:
+        req = str(uuid.uuid4())
+        r, err_events = send("ai_send", {"vaultId": vid, "requestId": req, "text": text}, until_event="completed")
+        assert r["result"]["threadId"].startswith("thread-"), r
+        ai_err = [e["payload"] for e in err_events if e.get("event") == "ai-event"]
+        completed = [e for e in ai_err if e["kind"] == "completed"][-1]
+        assert completed["status"] == "failed" and completed["failed"] is True and completed["errorCode"] == code, completed
+        if detail is not None:
+            assert completed["errorDetail"] == detail, completed
+    rpc_req = str(uuid.uuid4())
+    rpc_res, _ = send("ai_send", {"vaultId": vid, "requestId": rpc_req, "text": "rpc_error"})
+    rpc_error = json.loads(rpc_res["error"])
+    assert rpc_error["code"] == "AI_CODEX_REQUEST_REJECTED" and rpc_error["detail"] == "bad request", rpc_error
     long_request = str(uuid.uuid4())
     r, _ = send("ai_send", {"vaultId": vid, "requestId": long_request, "text": "long"})
     assert r["result"]["threadId"].startswith("thread-"), r
@@ -203,8 +241,16 @@ def main():
     assert any(e["payload"].get("status") == "interrupted" for e in cancel_ai_events), cancel_ai_events
     r, _ = send("ai_steer", {"vaultId": vid, "requestId": long_request, "text": "late"})
     assert r["error"] == "AI_TURN_FINISHED", r
+    disc_request = str(uuid.uuid4())
+    r, disc_events = send("ai_send", {"vaultId": vid, "requestId": disc_request, "text": "disconnect"}, until_event="completed")
+    assert r["result"]["threadId"].startswith("thread-"), r
+    disc_payloads = [e["payload"] for e in disc_events if e.get("event") == "ai-event"]
+    disc_completed = [e for e in disc_payloads if e["kind"] == "completed"][-1]
+    assert disc_completed["status"] == "failed" and disc_completed["errorCode"] == "AI_DISCONNECTED", disc_completed
+    extra_disconnect = json.loads(p.stdout.readline())
+    assert extra_disconnect.get("event") == "ai-event" and extra_disconnect["payload"]["kind"] == "disconnected", extra_disconnect
     p.stdin.close(); p.wait(timeout=5)
-    print("ai codex smoke ok: persistent connect/status/models/send/history/tool-call/link-approval/study-context/steer/cancel")
+    print("ai codex smoke ok: persistent connect/status/models/send/history/tool-call/link-approval/study-context/steer/cancel/errors/disconnect")
 
 if __name__ == "__main__":
     main()
