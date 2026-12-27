@@ -73,11 +73,11 @@ const ChatComposer: Component<Pick<Props, "aiChat" | "t"> & { onSend: () => void
             <div class={styles.caretClip} aria-hidden="true"><TextCaret geometry={messageCaret.caret()} /></div>
             <CustomScrollbars scroll={composerScroll} compact />
         </div>
-        <Button class={styles.button} type="submit"
-            disabled={!props.aiChat.status().authenticated || !props.aiChat.chat().draft.trim() || props.aiChat.pending() || props.aiChat.sending()
-                || (props.aiChat.chat().busy && !props.aiChat.provider.steer)}
-            aria-label={props.t(props.aiChat.chat().busy ? "aiSteer" : "aiSend")}><Icon name="send" size={18} /></Button>
-        <Show when={props.aiChat.chat().busy}>
+        <Show when={props.aiChat.chat().busy} fallback={
+            <Button class={styles.button} type="submit"
+                disabled={!props.aiChat.status().authenticated || !props.aiChat.chat().draft.trim() || props.aiChat.pending() || props.aiChat.sending()}
+                aria-label={props.t("aiSend")}><Icon name="send" size={18} /></Button>
+        }>
             <Button class={styles.button} type="button" disabled={props.aiChat.pending()} aria-label={props.t("aiStop")} onClick={() => void props.aiChat.cancel()}><Icon name="stop" size={18} /></Button>
         </Show>
     </form>;
