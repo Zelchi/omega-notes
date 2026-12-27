@@ -5,10 +5,6 @@ pub struct StorageError {
     pub message: str
 }
 
-pub fn storage_error(message: str) -> StorageError {
-    StorageError { message: message.clone() }
-}
-
 pub fn read_optional(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
     let exists: bool = try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
     if !exists {

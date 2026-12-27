@@ -29,12 +29,7 @@ pub fn resolve_note_image_path(
     notes_directory: str,
     image_id: str,
 ) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
-    let canonical: bool = try {
-        let parsed: std.Uuid = std.Uuid.parse(image_id)?
-        parsed.text() == image_id
-    } catch {
-        std.Malformed { .. } => false,
-    }
+    let canonical: bool = omega_notes.util.canonical_uuid(image_id)
     if !canonical {
         fail ierr("Identificador de imagem inválido.")
     }
@@ -95,15 +90,10 @@ priv fn remove_media_references_from_note_directory(
             fail ierr("Um arquivo de nota não é seguro.")
         }
         let note_id: str = omega_notes.notes.note_file_stem(path) ?? ""
-        let valid: bool = try { omega_notes.notes.validate_note_id(note_id)?; true } catch { omega_notes.notes.NoteError { .. } => false }
-        if !valid {
+        if !omega_notes.notes.valid_note_id(note_id.clone()) {
             continue
         }
-        let removed: Option<omega_notes.notes.StudyNote> = try {
-            omega_notes.notes.remove_media_reference_from_note_file(path, note_id, media_type, media_id)?
-        } catch {
-            omega_notes.notes.NoteError { message } => fail ierr(message),
-        }
+        let removed: Option<omega_notes.notes.StudyNote> = remove_note_media_reference(path, note_id, media_type, media_id)?
         if removed is .Some(note) {
             changed.push(note)
         }
@@ -135,15 +125,10 @@ priv fn remove_media_references_from_directory(
                 continue
             }
             if omega_notes.notes.note_id_from_backup(path) is .Some(note_id) {
-                let valid: bool = try { omega_notes.notes.validate_note_id(note_id)?; true } catch { omega_notes.notes.NoteError { .. } => false }
-                if !valid {
+                if !omega_notes.notes.valid_note_id(note_id.clone()) {
                     continue
                 }
-                let removed: Option<omega_notes.notes.StudyNote> = try {
-                    omega_notes.notes.remove_media_reference_from_note_file(path, note_id, media_type, media_id)?
-                } catch {
-                    omega_notes.notes.NoteError { message } => fail ierr(message),
-                }
+                let removed: Option<omega_notes.notes.StudyNote> = remove_note_media_reference(path, note_id, media_type, media_id)?
                 let _ = removed
             }
         }
@@ -202,4 +187,17 @@ pub fn delete_media_from_all_vaults(
         }
     }
     changed_notes
+}
+
+priv fn remove_note_media_reference(
+    path: str,
+    note_id: str,
+    media_type: str,
+    media_id: str,
+) -> Option<omega_notes.notes.StudyNote> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    try {
+        omega_notes.notes.remove_media_reference_from_note_file(path, note_id, media_type, media_id)?
+    } catch {
+        omega_notes.notes.NoteError { message } => fail ierr(message),
+    }
 }

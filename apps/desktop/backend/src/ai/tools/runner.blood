@@ -1,5 +1,12 @@
 namespace omega_notes.ai
 
+priv fn tool_note(directory: str, args: std.json.Value) -> Result<omega_notes.notes.StudyNote, str> needs { std.sys.Fs } {
+    let note_id: str = field_str(args, "noteId")
+    let note_opt: Option<omega_notes.notes.StudyNote> = omega_notes.notes.load_vault_note(directory, note_id)
+    if note_opt is .None { return .Err("AI_NOTE_NOT_FOUND") }
+    .Ok(note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 })
+}
+
 priv fn tool_list_or_search_notes(directory: str, tool: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
     let query: str = if tool == "search_notes" { std.text.lower(field_str(args.clone(), "query").trim()) } else { "" }
     if tool == "search_notes" && query.is_empty() { return .Err("AI_INVALID_QUERY") }
@@ -51,10 +58,8 @@ priv fn clamp_tool_limit(raw: Option<u64>, default_limit: u64, max_limit: u64) -
 }
 
 priv fn tool_get_note_segments(directory: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
-    let note_id: str = field_str(args, "noteId")
-    let note_opt: Option<omega_notes.notes.StudyNote> = omega_notes.notes.load_vault_note(directory, note_id)
-    if note_opt is .None { return .Err("AI_NOTE_NOT_FOUND") }
-    let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
+    let note_res: Result<omega_notes.notes.StudyNote, str> = tool_note(directory, args.clone())
+    let note: omega_notes.notes.StudyNote = match note_res { .Ok(value) => value, .Err(code) => return .Err(code) }
     let contents: str = omega_notes.notes.document_text(note.document.clone())
     let segments: Vec<AiSegment> = ai_markdown_segments(contents.clone())
     let total: u64 = segments.len()
@@ -76,10 +81,8 @@ priv fn tool_get_note_segments(directory: str, args: std.json.Value) -> Result<s
 }
 
 priv fn tool_read_note_segment(directory: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
-    let note_id: str = field_str(args, "noteId")
-    let note_opt: Option<omega_notes.notes.StudyNote> = omega_notes.notes.load_vault_note(directory, note_id)
-    if note_opt is .None { return .Err("AI_NOTE_NOT_FOUND") }
-    let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
+    let note_res: Result<omega_notes.notes.StudyNote, str> = tool_note(directory, args.clone())
+    let note: omega_notes.notes.StudyNote = match note_res { .Ok(value) => value, .Err(code) => return .Err(code) }
     let segment_opt: Option<u64> = field_value(args.clone(), "segmentId").as_u64()
     if segment_opt is .None { return .Err("AI_INVALID_ARGUMENTS") }
     let segment_id: u64 = segment_opt ?? 0u64
@@ -209,10 +212,8 @@ priv fn tool_get_kanban_board(app: omega_notes.app.runtime.AppContext, vault_id:
 }
 
 priv fn tool_get_note_outline(directory: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
-    let note_id: str = field_str(args, "noteId")
-    let note_opt: Option<omega_notes.notes.StudyNote> = omega_notes.notes.load_vault_note(directory, note_id)
-    if note_opt is .None { return .Err("AI_NOTE_NOT_FOUND") }
-    let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
+    let note_res: Result<omega_notes.notes.StudyNote, str> = tool_note(directory, args.clone())
+    let note: omega_notes.notes.StudyNote = match note_res { .Ok(value) => value, .Err(code) => return .Err(code) }
     let contents: str = omega_notes.notes.document_text(note.document.clone())
     let headings: AiHeadings = ai_headings(contents.clone())
     let total: u64 = headings.levels.len()
@@ -262,10 +263,8 @@ priv fn tool_get_note_outline(directory: str, args: std.json.Value) -> Result<st
 }
 
 priv fn tool_read_note_section(directory: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
-    let note_id: str = field_str(args, "noteId")
-    let note_opt: Option<omega_notes.notes.StudyNote> = omega_notes.notes.load_vault_note(directory, note_id)
-    if note_opt is .None { return .Err("AI_NOTE_NOT_FOUND") }
-    let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
+    let note_res: Result<omega_notes.notes.StudyNote, str> = tool_note(directory, args.clone())
+    let note: omega_notes.notes.StudyNote = match note_res { .Ok(value) => value, .Err(code) => return .Err(code) }
     let section_opt: Option<u64> = field_value(args.clone(), "sectionId").as_u64()
     if section_opt is .None { return .Err("AI_INVALID_ARGUMENTS") }
     let section: u64 = section_opt ?? 0u64

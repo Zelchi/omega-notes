@@ -173,12 +173,7 @@ pub fn resolve_image_path(notes_directory: str, image_id: str) -> str needs { st
 }
 
 pub fn remove_image(notes_directory: str, image_id: str) -> u64 needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
-    let canonical: bool = try {
-        let parsed: std.Uuid = std.Uuid.parse(image_id)?
-        parsed.text() == image_id
-    } catch {
-        std.Malformed { .. } => false,
-    }
+    let canonical: bool = omega_notes.util.canonical_uuid(image_id)
     if !canonical {
         fail ierr("Identificador de imagem inválido.")
     }

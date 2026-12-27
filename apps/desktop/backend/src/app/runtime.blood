@@ -55,10 +55,6 @@ pub struct AppContext {
     pub note_reads: NoteReadRegistry
 }
 
-pub fn new_app_context(documents: str, cache: str) -> AppContext needs { std.sys.Random } {
-    new_app_context_mode(documents, cache, false)
-}
-
 pub fn new_app_context_mode(documents: str, cache: str, dev_mode: bool) -> AppContext needs { std.sys.Random } {
     AppContext { documents: documents.clone(), cache: cache.clone(), dev_mode: dev_mode, active: .None, pomodoro: omega_notes.pomodoro.new_timer(), updates: omega_notes.updates.new_update_state(), ai: omega_notes.ai.new_ai_state(), observers: omega_notes.notes.new_external_observer_state(), media_stream: omega_notes.media.stream.new_media_stream(0, ""), note_reads: new_note_read_registry() }
 }

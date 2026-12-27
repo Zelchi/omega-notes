@@ -16,6 +16,10 @@ pub fn validate_note_id(note_id: str) -> () fails { NoteError } {
     }
 }
 
+pub fn valid_note_id(note_id: str) -> bool {
+    try { validate_note_id(note_id)?; true } catch { NoteError { .. } => false }
+}
+
 pub fn validate_note_title(title: str) -> () fails { NoteError } {
     if title.trim().is_empty() {
         fail NoteError { message: "EMPTY_TITLE" }

@@ -23,37 +23,6 @@ pub fn remote_url(mut stream: MediaStream, source: str) -> Option<str> needs { s
     .Some("http://127.0.0.1:${stream.port}/music/${stream.token}/${id}")
 }
 
-pub fn remote_source_for(stream: MediaStream, source_id: str) -> Option<str> {
-    match stream.remote_source {
-        .Some(found) => if found.0 == source_id { .Some(found.1.clone()) } else { .None },
-        .None => .None,
-    }
-}
-
-/// Handles one buffered HTTP/1.1 request. `resolve_media_path` is called for `/media/...`
-/// routes; music paths return 502 (remote proxy requires live fetch wiring).
-pub fn serve_request(
-    request: str,
-    token: str,
-    remote_source: Option<(str, str)>,
-    resolve_media_path: (str, str) -> Option<str>,
-) -> Vec<u8> needs { std.sys.Fs } {
-    let _ = remote_source
-    let prepared = prepare_media_response(request.clone(), token, resolve_media_path)
-    let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    out.push_bytes(prepared.0.view_of())
-    match prepared.1 {
-        .Some(plan) => if plan.3 && plan.2 > 0u64 {
-            let bytes: Vec<u8> = try { std.sys.Fs.read(plan.0.clone())? } catch { std.sys.IoError { .. } => [] }
-            if plan.1 + plan.2 <= bytes.len() {
-                out.push_bytes(bytes[plan.1..plan.1 + plan.2])
-            }
-        },
-        .None => {},
-    }
-    std.bytes.Bytes.into_vec(out)
-}
-
 pub fn bind_loopback_listener() -> (std.os.Fd, u16) needs { std.sys.Net } fails { std.sys.IoError } {
     let listener: std.os.Fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})?
     let port_opt: Option<u16> = try { .Some(std.sys.Net.local_port(listener)?) } catch {

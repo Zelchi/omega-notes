@@ -72,18 +72,11 @@ pub fn perr(message: str) -> omega_notes.app.runtime.RuntimeError {
 }
 
 pub fn char_count(value: str) -> u64 {
-    let count: u64 = 0
-    for _c in value.chars() { count += 1 }
-    count
+    omega_notes.util.char_count(value)
 }
 
 pub fn canonical_uuid(value: str) -> bool {
-    try {
-        let parsed: std.Uuid = std.Uuid.parse(value)?
-        parsed.text() == value
-    } catch {
-        std.Malformed { .. } => false,
-    }
+    omega_notes.util.canonical_uuid(value)
 }
 
 pub fn vault_root(app: omega_notes.app.runtime.AppContext, vault_id: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
@@ -220,8 +213,7 @@ pub fn normalize_title(title: str) -> str fails { omega_notes.app.runtime.Runtim
 }
 
 pub fn now_ms() -> u64 needs { std.sys.Clock } {
-    let ns: i64 = std.sys.Clock.wall().ns
-    if ns <= 0 { 0 } else { (ns / 1_000_000).to_u64() }
+    omega_notes.util.now_ms()
 }
 
 pub fn read_pdf_documents(app: omega_notes.app.runtime.AppContext, vault_id: str) -> Vec<PdfDocument> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
@@ -296,17 +288,22 @@ pub fn import_pdf_document(
     document
 }
 
-pub fn rename_pdf_document(app: omega_notes.app.runtime.AppContext, vault_id: str, document_id: str, title: str) -> Vec<PdfDocument> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
-    let normalized_title: str = normalize_title(title)?
+priv fn load_pdf_for_update(
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    document_id: str,
+) -> (str, Vec<PdfDocument>, u64, PdfDocument) needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     let root: str = vault_root(app, vault_id)?
     let catalog: PdfCatalog = read_catalog(root)?
     let documents: Vec<PdfDocument> = catalog.documents
-    let index: Option<u64> = .None
-    for i in 0..documents.len() {
-        if documents[i].id == document_id { index = .Some(i) }
-    }
-    let idx: u64 = match index { .Some(i) => i, .None => fail perr("PDF_NOT_FOUND") }
+    let idx: u64 = pdf_document_index(documents.clone(), document_id)?
     let old: PdfDocument = documents[idx].clone()
+    (root, documents, idx, old)
+}
+
+pub fn rename_pdf_document(app: omega_notes.app.runtime.AppContext, vault_id: str, document_id: str, title: str) -> Vec<PdfDocument> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
+    let normalized_title: str = normalize_title(title)?
+    let (root, documents, idx, old) = load_pdf_for_update(app, vault_id, document_id)?
     documents[idx] = PdfDocument {
         id: old.id, title: normalized_title, size_bytes: old.size_bytes, imported_at: old.imported_at, last_page: old.last_page, page_count: old.page_count,
     }
@@ -321,11 +318,7 @@ pub fn delete_pdf_document(app: omega_notes.app.runtime.AppContext, vault_id: st
     let root: str = vault_root(app, vault_id)?
     let catalog: PdfCatalog = read_catalog(root)?
     let documents: Vec<PdfDocument> = catalog.documents
-    let index: Option<u64> = .None
-    for i in 0..documents.len() {
-        if documents[i].id == document_id { index = .Some(i) }
-    }
-    let idx: u64 = match index { .Some(i) => i, .None => fail perr("PDF_NOT_FOUND") }
+    let idx: u64 = pdf_document_index(documents.clone(), document_id.clone())?
     let directory: str = pdf_directory(root, false)?
     let original: str = std.path.join(directory, "${document_id}.pdf")
     let original_highlights: str = std.path.join(directory, "${document_id}${HIGHLIGHTS_SUFFIX}")
@@ -345,15 +338,7 @@ pub fn save_pdf_progress(app: omega_notes.app.runtime.AppContext, vault_id: str,
     if page == 0 || page_count == 0 || page > page_count || page_count > 1_000_000 {
         fail perr("PDF_PROGRESS_INVALID")
     }
-    let root: str = vault_root(app, vault_id)?
-    let catalog: PdfCatalog = read_catalog(root)?
-    let documents: Vec<PdfDocument> = catalog.documents
-    let index: Option<u64> = .None
-    for i in 0..documents.len() {
-        if documents[i].id == document_id { index = .Some(i) }
-    }
-    let idx: u64 = match index { .Some(i) => i, .None => fail perr("PDF_NOT_FOUND") }
-    let old: PdfDocument = documents[idx].clone()
+    let (root, documents, idx, old) = load_pdf_for_update(app, vault_id, document_id)?
     documents[idx] = PdfDocument {
         id: old.id, title: old.title, size_bytes: old.size_bytes, imported_at: old.imported_at, last_page: page, page_count,
     }
@@ -515,4 +500,12 @@ pub fn pdf_document_path(app: omega_notes.app.runtime.AppContext, vault_id: str,
         fail perr("PDF_NOT_FOUND")
     }
     pdf_path(root, document_id)?
+}
+
+priv fn pdf_document_index(documents: Vec<PdfDocument>, document_id: str) -> u64 fails { omega_notes.app.runtime.RuntimeError } {
+    let index: Option<u64> = .None
+    for i in 0..documents.len() {
+        if documents[i].id == document_id { index = .Some(i) }
+    }
+    match index { .Some(i) => i, .None => fail perr("PDF_NOT_FOUND") }
 }

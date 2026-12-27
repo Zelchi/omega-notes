@@ -20,12 +20,7 @@ pub fn valid_header_name(name: str) -> bool {
 }
 
 priv fn canonical_uuid(value: str) -> bool {
-    try {
-        let parsed: std.Uuid = std.Uuid.parse(value)?
-        parsed.text() == value
-    } catch {
-        std.Malformed { .. } => false,
-    }
+    omega_notes.util.canonical_uuid(value)
 }
 
 /// Returns (media_type, media_id, extension).

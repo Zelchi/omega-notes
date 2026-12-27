@@ -95,27 +95,6 @@ priv fn verify_minisign_global(parsed: MinisignParsed) -> bool {
     std.crypto.ed25519_verify_bytes(parsed.public_key, global_message.view_of(), parsed.global_signature) is .Valid
 }
 
-/// Verifies an in-memory payload using pure Blood `std.crypto` (BLAKE2b-512 + Ed25519).
-pub fn verify_minisign(bytes: [u8], signature_b64: str, public_key_b64: str) -> bool {
-    let parsed_opt: Option<MinisignParsed> = parse_minisign(signature_b64, public_key_b64)
-    if parsed_opt is .None {
-        return false
-    }
-    let parsed: MinisignParsed = parsed_opt ?? MinisignParsed { public_key: [0u8; 32], signature: [0u8; 64], global_signature: [0u8; 64], trusted_body: "", prehashed: false, legacy: false }
-    let message_ok: bool = if parsed.prehashed {
-        let digest: [u8; 64] = std.crypto.blake2b_512(bytes)
-        std.crypto.ed25519_verify_bytes(parsed.public_key, digest, parsed.signature) is .Valid
-    } else if parsed.legacy {
-        std.crypto.ed25519_verify_bytes(parsed.public_key, bytes, parsed.signature) is .Valid
-    } else {
-        false
-    }
-    if !message_ok {
-        return false
-    }
-    verify_minisign_global(parsed)
-}
-
 /// Verifies a package on disk in pure Blood. Pre-hashed signatures (`ED`) stream 64 KiB chunks
 /// through an incremental `std.crypto.Blake2b` hasher so large packages never need to fit in RAM.
 pub fn verify_minisign_file(path: str, signature_b64: str, public_key_b64: str) -> bool needs { std.sys.Fs } {

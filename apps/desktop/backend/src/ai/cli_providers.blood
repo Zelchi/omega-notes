@@ -466,14 +466,7 @@ pub fn windows_login_command(powershell: str, binary: str, provider: str) -> std
 
 pub fn launch_windows_login(powershell: str, binary: str, provider: str) -> bool needs { std.sys.Process } {
     let cmd: std.sys.Command = windows_login_command(powershell, binary, provider)
-    let opts: std.sys.SpawnOptions = std.sys.SpawnOptions {
-        stdin: std.sys.StdinMode.Null,
-        stdout: std.sys.Stream.Null,
-        stderr: std.sys.Stream.Null,
-        own_group: false,
-        reset_sigpipe: false,
-        detached: true,
-    }
+    let opts: std.sys.SpawnOptions = omega_notes.util.detached_spawn_options()
     let spawned: Option<std.sys.IoChild> = try { .Some(std.sys.spawn_io(cmd, opts)?) } catch { std.sys.IoError { .. } => .None }
     match spawned {
         .Some(child) => match child.detach() {
@@ -486,6 +479,24 @@ pub fn launch_windows_login(powershell: str, binary: str, provider: str) -> bool
         },
         .None => false,
     }
+}
+
+pub fn launch_login_terminal(terminal_path: str, separator: str, binary: str, provider: str) -> bool needs { std.sys.Process } {
+    let mut_script: str = "${shell_quote(terminal_path)} ${shell_quote(separator)} ${shell_quote(binary)}"
+    if provider != "antigravity" {
+        mut_script = "${mut_script} ${shell_quote("auth")} ${shell_quote("login")}"
+    }
+    mut_script = "${mut_script} >/dev/null 2>&1 &"
+    let cmd: std.sys.Command = std.sys.Command {
+        program: "/bin/sh",
+        args: ["-c", mut_script],
+        cwd: "",
+        env: .None,
+        stdout: .Null,
+        stderr: .Null,
+        timeout_ns: 5_000_000_000u64,
+    }
+    try { let _ = std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
 }
 
 pub fn ai_cli_login(
@@ -513,25 +524,8 @@ pub fn ai_cli_login(
     let ti: u64 = 0u64
     while ti < 5u64 {
         let terminal: str = terminals[ti].clone()
-        let terminal_path_opt: Option<str> = std.sys.which(terminal, .AllowScripts)
-        if terminal_path_opt is .Some(tpath) {
-            let terminal_path: str = tpath
-            let mut_script: str = "${shell_quote(terminal_path.clone())} ${shell_quote(separators[ti].clone())} ${shell_quote(binary.clone())}"
-            if provider != "antigravity" {
-                mut_script = "${mut_script} ${shell_quote("auth")} ${shell_quote("login")}"
-            }
-            mut_script = "${mut_script} >/dev/null 2>&1 &"
-            let cmd: std.sys.Command = std.sys.Command {
-                program: "/bin/sh",
-                args: ["-c", mut_script],
-                cwd: "",
-                env: .None,
-                stdout: .Null,
-                stderr: .Null,
-                timeout_ns: 5_000_000_000u64,
-            }
-            let launched: bool = try { let _ = std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
-            if launched {
+        if std.sys.which(terminal, .AllowScripts) is .Some(tpath) {
+            if launch_login_terminal(tpath, separators[ti].clone(), binary.clone(), provider.clone()) {
                 return
             }
         }

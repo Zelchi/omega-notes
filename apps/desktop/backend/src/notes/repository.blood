@@ -12,10 +12,6 @@ pub fn note_backup_exists(backups_directory: str, note_id: str) -> bool needs { 
     stat_is_regular_file(note_backup_path(backups_directory, note_id))
 }
 
-pub fn note_file_exists(directory: str, note_id: str) -> bool needs { std.sys.Fs } {
-    file_exists(note_path(directory, note_id))
-}
-
 pub fn note_paths(directory: str) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } fails { NoteError } {
     let listing: std.os.DirListing = try { std.sys.Fs.list_lossless(directory)? } catch {
         std.sys.IoError { .. } => fail NoteError { message: "Não foi possível ler o diretório de notas." },
@@ -65,10 +61,6 @@ pub fn read_file_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { NoteEr
 
 pub fn restore_file(path: str, contents: [u8]) -> () needs { std.sys.Fs } fails { NoteError } {
     atomic_write(path, contents)?
-}
-
-pub fn preserve_recovery_copy_path(path: str, directory: str) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { NoteError } {
-    preserve_recovery_copy(path, directory)?
 }
 
 pub fn decode_note_file(stored: str) -> OmegaNoteFile fails { NoteError } {

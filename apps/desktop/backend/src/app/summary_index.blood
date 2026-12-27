@@ -43,19 +43,15 @@ pub fn serr(message: str) -> omega_notes.app.runtime.RuntimeError {
 }
 
 pub fn canonical_note_id(id: str) -> bool {
-    try { omega_notes.notes.validate_note_id(id)?; true } catch { omega_notes.notes.NoteError { .. } => false }
+    omega_notes.notes.valid_note_id(id)
 }
 
 pub fn read_summary_index(directory: str) -> Option<SummaryIndex> needs { std.sys.Fs } {
     let path: str = std.path.join(directory, SUMMARY_INDEX_FILE)
-    if !omega_notes.storage.is_safe_regular_file(path) {
-        return .None
+    let info: std.sys.Stat = match safe_regular_stat(path) {
+        .Some(value) => value,
+        .None => return .None,
     }
-    let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch { std.sys.IoError { .. } => .None }
-    if st is .None {
-        return .None
-    }
-    let info: std.sys.Stat = st ?? std.sys.Stat { kind: .File, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 }
     if info.len > SUMMARY_INDEX_MAX_BYTES {
         return .None
     }
@@ -104,14 +100,10 @@ pub fn write_summary_index(directory: str, index: SummaryIndex) needs { std.sys.
 }
 
 pub fn file_stamp(path: str) -> Option<FileStamp> needs { std.sys.Fs } {
-    if !omega_notes.storage.is_safe_regular_file(path) {
-        return .None
+    let info: std.sys.Stat = match safe_regular_stat(path) {
+        .Some(value) => value,
+        .None => return .None,
     }
-    let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch { std.sys.IoError { .. } => .None }
-    if st is .None {
-        return .None
-    }
-    let info: std.sys.Stat = st ?? std.sys.Stat { kind: .File, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 }
     let file_name: str = try { std.path.file_name(path)? } catch { NotFound { .. } => return .None }
     let ns: i64 = info.modified.ns
     let modified_nanos: u64 = if ns <= 0 { 0 } else { ns.to_u64() }
@@ -232,4 +224,11 @@ pub fn content_stats(directory: str) -> Option<omega_notes.notes.NoteContentStat
         video_count: video.len(),
         character_count: characters,
     })
+}
+
+priv fn safe_regular_stat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    if !omega_notes.storage.is_safe_regular_file(path) {
+        return .None
+    }
+    try { .Some(std.sys.Fs.lstat(path)?) } catch { std.sys.IoError { .. } => .None }
 }

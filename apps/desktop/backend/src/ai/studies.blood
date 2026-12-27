@@ -16,26 +16,16 @@ pub fn study_kind_valid(kind: str) -> bool {
 
 pub fn study_progress_valid(progress: std.json.Value, deck: std.json.Value) -> bool {
     let items_val: std.json.Value = field_value(deck.clone(), "items")
-    let deck_items: Vec<std.json.Value> = match items_val {
-        std.json.Value.List { items } => {
-            let out: Vec<std.json.Value> = Vec.new()
-            let i: u64 = 0u64
-            while i < items.len() { out.push(items.get(i).clone()); i += 1u64 }
-            out
-        },
-        _ => return false,
+    let deck_items: Vec<std.json.Value> = match json_list_values(items_val) {
+        .Some(values) => values,
+        .None => return false,
     };
     let item_count: u64 = deck_items.len()
     let kind: str = field_str(deck.clone(), "kind")
     let progress_items_val: std.json.Value = field_value(progress.clone(), "items")
-    let progress_items: Vec<std.json.Value> = match progress_items_val {
-        std.json.Value.List { items } => {
-            let out: Vec<std.json.Value> = Vec.new()
-            let i: u64 = 0u64
-            while i < items.len() { out.push(items.get(i).clone()); i += 1u64 }
-            out
-        },
-        _ => return false,
+    let progress_items: Vec<std.json.Value> = match json_list_values(progress_items_val) {
+        .Some(values) => values,
+        .None => return false,
     };
     if progress_items.len() > item_count { return false }
     let seen: Set<u64> = Set.new<u64>()
@@ -237,14 +227,9 @@ pub fn study_deck_valid(deck: std.json.Value) -> bool {
         }
     }
     let items_val: std.json.Value = field_value(deck.clone(), "items")
-    let items_list: Vec<std.json.Value> = match items_val {
-        std.json.Value.List { items } => {
-            let out: Vec<std.json.Value> = Vec.new()
-            let i: u64 = 0u64
-            while i < items.len() { out.push(items.get(i).clone()); i += 1u64 }
-            out
-        },
-        _ => return false,
+    let items_list: Vec<std.json.Value> = match json_list_values(items_val) {
+        .Some(values) => values,
+        .None => return false,
     };
     if items_list.len() != 1u64 { return false }
     let item: std.json.Value = items_list[0].clone()

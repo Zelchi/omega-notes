@@ -1,11 +1,7 @@
 namespace omega_notes.vaults
 
 pub fn char_count(value: str) -> u64 {
-    let count: u64 = 0
-    for _c in value.chars() {
-        count += 1
-    }
-    count
+    omega_notes.util.char_count(value)
 }
 
 pub fn active_vault_directories(directory: str, vault: Vault) -> (str, str) needs { std.sys.Fs } fails { VaultError } {
@@ -114,11 +110,7 @@ pub fn reorder_vaults(directory: str, vault_ids: Vec<str>) -> VaultLibrary needs
 
 /// Switches the active vault in the registry and returns the library plus the active directories.
 pub fn switch_vault(directory: str, vault_id: str) -> (VaultLibrary, str, str) needs { std.sys.Fs } fails { VaultError } {
-    if !valid_canonical_uuid(vault_id) {
-        try { let _ = std.Uuid.parse(vault_id)? } catch {
-            std.Malformed { .. } => fail verr("Identificador de vault inválido."),
-        }
-    }
+    ensure_vault_id_parseable(vault_id)?
     let registry: VaultRegistry = read_vault_registry(directory)?
     recover_vault_deletions(directory, registry.clone())?
     let found: Option<Vault> = .None
@@ -138,11 +130,7 @@ pub fn switch_vault(directory: str, vault_id: str) -> (VaultLibrary, str, str) n
 }
 
 pub fn rename_vault(directory: str, vault_id: str, vault_name: str) -> VaultLibrary needs { std.sys.Fs } fails { VaultError } {
-    if !valid_canonical_uuid(vault_id) {
-        try { let _ = std.Uuid.parse(vault_id)? } catch {
-            std.Malformed { .. } => fail verr("Identificador de vault inválido."),
-        }
-    }
+    ensure_vault_id_parseable(vault_id)?
     let trimmed: str = vault_name.trim()
     if trimmed.is_empty() {
         fail verr("EMPTY_VAULT_NAME")
@@ -151,15 +139,7 @@ pub fn rename_vault(directory: str, vault_id: str, vault_name: str) -> VaultLibr
         fail verr("VAULT_NAME_TOO_LONG")
     }
     let registry: VaultRegistry = read_vault_registry(directory)?
-    let index: Option<u64> = .None
-    for i in 0..registry.vaults.len() {
-        if registry.vaults[i].id == vault_id {
-            index = .Some(i)
-        }
-    }
-    if index is .None {
-        fail verr("VAULT_NOT_FOUND")
-    }
+    let idx: u64 = require_vault_index(registry.clone(), vault_id.clone())?
     let normalized_name: str = omega_notes.notes.normalize_name(trimmed)
     for vault in registry.vaults {
         if vault.id != vault_id && omega_notes.notes.normalize_name(vault.name) == normalized_name {
@@ -167,7 +147,6 @@ pub fn rename_vault(directory: str, vault_id: str, vault_name: str) -> VaultLibr
         }
     }
     let vaults: Vec<Vault> = registry.vaults.clone()
-    let idx: u64 = index ?? 0
     vaults[idx] = Vault { id: vault_id.clone(), name: trimmed.clone() }
     let next: VaultRegistry = VaultRegistry { version: registry.version, active_vault_id: registry.active_vault_id.clone(), vaults: vaults.clone() }
     write_vault_registry(directory, next)?
@@ -177,23 +156,10 @@ pub fn rename_vault(directory: str, vault_id: str, vault_name: str) -> VaultLibr
 /// Deletes the vault from the registry and filesystem. The caller must clear the active
 /// vault if `was_active` is true.
 pub fn delete_vault(directory: str, vault_id: str) -> (VaultDeleteResult, bool) needs { std.sys.Fs } fails { VaultError } {
-    if !valid_canonical_uuid(vault_id) {
-        try { let _ = std.Uuid.parse(vault_id)? } catch {
-            std.Malformed { .. } => fail verr("Identificador de vault inválido."),
-        }
-    }
+    ensure_vault_id_parseable(vault_id)?
     let registry: VaultRegistry = read_vault_registry(directory)?
     recover_vault_deletions(directory, registry.clone())?
-    let index: Option<u64> = .None
-    for i in 0..registry.vaults.len() {
-        if registry.vaults[i].id == vault_id {
-            index = .Some(i)
-        }
-    }
-    if index is .None {
-        fail verr("VAULT_NOT_FOUND")
-    }
-    let idx: u64 = index ?? 0
+    let idx: u64 = require_vault_index(registry.clone(), vault_id.clone())?
     let vault: Vault = registry.vaults[idx].clone()
     let deletion_stage: Option<VaultDeletionStage> = stage_vault_deletion(directory, vault.clone())?
     let vaults: Vec<Vault> = Vec.new()
@@ -227,4 +193,20 @@ pub fn delete_vault(directory: str, vault_id: str) -> (VaultDeleteResult, bool) 
         .Some(std.text.join(cleanup_errors, " "))
     }
     (VaultDeleteResult { library: VaultLibrary { vaults, active_vault_id: next_active }, cleanup_error }, was_active)
+}
+
+priv fn ensure_vault_id_parseable(vault_id: str) fails { VaultError } {
+    try { let _ = std.Uuid.parse(vault_id)? } catch {
+        std.Malformed { .. } => fail verr("Identificador de vault inválido."),
+    }
+}
+
+priv fn require_vault_index(registry: VaultRegistry, vault_id: str) -> u64 fails { VaultError } {
+    let index: Option<u64> = .None
+    for i in 0..registry.vaults.len() {
+        if registry.vaults[i].id == vault_id {
+            index = .Some(i)
+        }
+    }
+    match index { .Some(value) => value, .None => fail verr("VAULT_NOT_FOUND") }
 }

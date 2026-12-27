@@ -4,14 +4,6 @@ pub fn verr(message: str) -> VaultError {
     VaultError { message: message.clone() }
 }
 
-pub fn path_file_name(path: str) -> Option<str> {
-    try { .Some(std.path.file_name(path)?) } catch { NotFound { .. } => .None }
-}
-
-pub fn path_parent(path: str) -> Option<str> {
-    try { .Some(std.path.parent(path)?) } catch { NotFound { .. } => .None }
-}
-
 pub fn vault_deletion_manifest_path(vaults_directory: str, vault_id: str) -> str {
     std.path.join(vaults_directory, ".vault-delete-${vault_id}.json")
 }
@@ -86,12 +78,7 @@ pub fn write_vault_registry(directory: str, registry: VaultRegistry) needs { std
 }
 
 pub fn valid_canonical_uuid(value: str) -> bool {
-    try {
-        let parsed: std.Uuid = std.Uuid.parse(value)?
-        parsed.text() == value
-    } catch {
-        std.Malformed { .. } => false,
-    }
+    omega_notes.util.canonical_uuid(value)
 }
 
 pub fn vault_directory(directory: str, vault: Vault) -> str fails { VaultError } {

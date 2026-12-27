@@ -198,29 +198,13 @@ pub fn prepare_study_context(app: omega_notes.app.runtime.AppContext, vault_id: 
         let item_id: str = field_str(raw.clone(), "itemId")
         let candidate_id: str = field_str(raw.clone(), "candidateId")
         let note_id: str = field_str(raw.clone(), "noteId")
-        let source_ids: Vec<str> = match field_value(raw.clone(), "sourceIds") {
-            std.json.Value.List { items: list } => {
-                let out: Vec<str> = Vec.new()
-                let i: u64 = 0u64
-                while i < list.len() {
-                    match list.get(i).as_str() { .Some(v) => out.push(v), .None => {} }
-                    i += 1u64
-                }
-                out
-            },
-            _ => fail aerr("AI_INVALID_MESSAGE"),
+        let source_ids: Vec<str> = match json_str_list(field_value(raw.clone(), "sourceIds")) {
+            .Some(values) => values,
+            .None => fail aerr("AI_INVALID_MESSAGE"),
         }
-        let supporting: Vec<str> = match field_value(raw.clone(), "supportingNoteIds") {
-            std.json.Value.List { items: list } => {
-                let out: Vec<str> = Vec.new()
-                let i: u64 = 0u64
-                while i < list.len() {
-                    match list.get(i).as_str() { .Some(v) => out.push(v), .None => {} }
-                    i += 1u64
-                }
-                out
-            },
-            _ => fail aerr("AI_INVALID_MESSAGE"),
+        let supporting: Vec<str> = match json_str_list(field_value(raw.clone(), "supportingNoteIds")) {
+            .Some(values) => values,
+            .None => fail aerr("AI_INVALID_MESSAGE"),
         }
         if item_id.is_empty() || item_id.len() > 64u64 || seen_item_ids.contains(item_id.clone())
             || !study_source_ids_match(source_ids.clone(), note_id.clone()) || source_ids.len() > 16u64 {
@@ -406,33 +390,18 @@ pub fn read_study_context_tool(
     if !mut_found { return .Err("AI_STUDY_ITEM_NOT_FOUND") }
     let item: std.json.Value = mut_item.clone()
     let primary_note_id: str = field_str(item.clone(), "noteId")
-    let source_ids: Vec<str> = match field_value(item.clone(), "sourceIds") {
-        std.json.Value.List { items } => {
-            let out: Vec<str> = Vec.new()
-            let i: u64 = 0u64
-            while i < items.len() { match items.get(i).as_str() { .Some(v) => out.push(v), .None => {} }; i += 1u64 }
-            out
-        },
-        _ => Vec.new(),
+    let source_ids: Vec<str> = match json_str_list(field_value(item.clone(), "sourceIds")) {
+        .Some(values) => values,
+        .None => Vec.new(),
     }
-    let supporting_ids: Vec<str> = match field_value(item.clone(), "supportingNoteIds") {
-        std.json.Value.List { items } => {
-            let out: Vec<str> = Vec.new()
-            let i: u64 = 0u64
-            while i < items.len() { match items.get(i).as_str() { .Some(v) => out.push(v), .None => {} }; i += 1u64 }
-            out
-        },
-        _ => Vec.new(),
+    let supporting_ids: Vec<str> = match json_str_list(field_value(item.clone(), "supportingNoteIds")) {
+        .Some(values) => values,
+        .None => Vec.new(),
     }
     let notes_val: std.json.Value = field_value(ctx, "notes")
-    let notes_items: Vec<std.json.Value> = match notes_val {
-        std.json.Value.List { items } => {
-            let out: Vec<std.json.Value> = Vec.new()
-            let i: u64 = 0u64
-            while i < items.len() { out.push(items.get(i).clone()); i += 1u64 }
-            out
-        },
-        _ => Vec.new(),
+    let notes_items: Vec<std.json.Value> = match json_list_values(notes_val) {
+        .Some(values) => values,
+        .None => Vec.new(),
     }
     let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
     let source_arg: str = field_str(args.clone(), "sourceId")

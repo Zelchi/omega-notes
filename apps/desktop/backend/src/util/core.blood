@@ -1,0 +1,102 @@
+namespace omega_notes.util
+
+/// True when `value` is the canonical lowercase hyphenated form of a UUID.
+pub fn canonical_uuid(value: str) -> bool {
+    try {
+        let parsed: std.Uuid = std.Uuid.parse(value)?
+        parsed.text() == value
+    } catch {
+        std.Malformed { .. } => false,
+    }
+}
+
+pub fn char_count(value: str) -> u64 {
+    let count: u64 = 0
+    for _c in value.chars() { count += 1 }
+    count
+}
+
+pub fn now_ms() -> u64 needs { std.sys.Clock } {
+    let ns: i64 = std.sys.Clock.wall().ns
+    if ns <= 0 { 0 } else { (ns / 1_000_000).to_u64() }
+}
+
+pub fn find_newline(view: [u8]) -> Option<u64> {
+    let nl: Option<u64> = .None
+    for i in 0..view.len() {
+        if view[i] == '\n' { nl = .Some(i); break }
+    }
+    nl
+}
+
+pub fn split_pending_line(pending: std.bytes.Bytes, cut: u64) -> (str, std.bytes.Bytes) {
+    let view: [u8] = pending.view_of()
+    let line_text: str = std.text.from_utf8_lossy(view[0..cut])
+    let tail: std.bytes.Bytes = std.bytes.Bytes.new()
+    if cut + 1u64 < view.len() { tail.push_bytes(view[cut + 1u64..]) }
+    (line_text, tail)
+}
+
+pub fn take_pending_line(mut pending: std.bytes.Bytes, cut: u64) -> str {
+    let (line_text, tail) = split_pending_line(pending, cut)
+    pending.clear()
+    pending.push_bytes(tail.view_of())
+    line_text
+}
+
+pub enum LineRead {
+    Line { text: str },
+    Malformed,
+    Missing,
+}
+
+pub fn read_net_line_nonblocking(
+    fd: std.os.Fd,
+    max_bytes: u64,
+    timeout_ns: u64,
+    sleep_ns: u64,
+) -> LineRead needs { std.sys.Net, std.sys.Clock } {
+    try { std.sys.Net.set_nonblocking(fd, true)? } catch { std.sys.IoError { .. } => {} }
+    let data: std.bytes.Bytes = std.bytes.Bytes.new()
+    let start_ns: u64 = std.sys.Clock.now()
+    let got_line: bool = false
+    let closed: bool = false
+    while !got_line && !closed && data.len() < max_bytes && std.sys.Clock.now() - start_ns < timeout_ns {
+        let prev_len: u64 = data.len()
+        let read_opt: Option<u64> = try {
+            let n: u64 = std.sys.Net.recv_upto(fd, mut data, max_bytes - prev_len)?
+            if n == 0u64 { .None } else { .Some(n) }
+        } catch {
+            std.sys.IoError { kind, .. } => if kind is .WouldBlock || kind is .TimedOut { .Some(0u64) } else { .None },
+        }
+        match read_opt {
+            .None => closed = true,
+            .Some(n) => {
+                if n == 0u64 {
+                    std.sys.Clock.sleep(std.time.Duration { ns: sleep_ns.to_i64() })
+                } else {
+                    let view: [u8] = data.view_of()
+                    let i: u64 = prev_len
+                    while i < view.len() {
+                        if view[i] == '\n' { got_line = true; break }
+                        i += 1u64
+                    }
+                }
+            },
+        }
+    }
+    if !got_line { return .Missing }
+    let text: str = data.to_str() catch { std.Malformed { .. } => return .Malformed }
+    .Line { text }
+}
+
+pub fn detached_spawn_options() -> std.sys.SpawnOptions {
+    std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null,
+        stdout: std.sys.Stream.Null,
+        stderr: std.sys.Stream.Null,
+        own_group: false,
+        reset_sigpipe: false,
+        detached: true,
+    }
+}

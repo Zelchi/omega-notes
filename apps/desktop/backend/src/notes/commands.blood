@@ -4,20 +4,11 @@ pub fn cerr(message: str) -> omega_notes.app.runtime.RuntimeError {
     omega_notes.app.runtime.RuntimeError { message: message.clone() }
 }
 
-pub fn from_note(error: omega_notes.notes.NoteError) -> omega_notes.app.runtime.RuntimeError {
-    omega_notes.app.runtime.RuntimeError { message: error.message.clone() }
-}
-
 pub const NOTE_READ_TTL_NS: u64 = 30_000_000_000u64
 pub const MAX_NOTE_READ_OPERATIONS: u64 = 256u64
 
 pub fn valid_operation_id(operation_id: str) -> bool {
-    try {
-        let parsed: std.Uuid = std.Uuid.parse(operation_id)?
-        parsed.text() == operation_id
-    } catch {
-        std.Malformed { .. } => false,
-    }
+    omega_notes.util.canonical_uuid(operation_id)
 }
 
 pub fn prune_note_reads(mut app: omega_notes.app.runtime.AppContext, now_ns: u64) {
@@ -178,6 +169,20 @@ pub fn list_notes(
     }
 }
 
+priv fn begin_note_read_checked(
+    mut app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    operation_id: Option<str>,
+) -> () needs { std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    begin_note_read(mut app, operation_id.clone())?
+    let cancelled: bool = note_read_cancelled(app.clone(), operation_id.clone())
+    finish_note_read(mut app, operation_id)
+    if cancelled {
+        fail cerr("NOTE_READ_CANCELLED")
+    }
+    require_vault_active(app.clone(), vault_id, "NOTE_LOAD_VAULT_CHANGED")?
+}
+
 pub fn get_note(
     mut app: omega_notes.app.runtime.AppContext,
     vault_id: str,
@@ -186,13 +191,7 @@ pub fn get_note(
 ) -> omega_notes.notes.StudyNote
     needs { std.sys.Fs, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
 {
-    begin_note_read(mut app, operation_id.clone())?
-    let cancelled: bool = note_read_cancelled(app.clone(), operation_id.clone())
-    finish_note_read(mut app, operation_id)
-    if cancelled {
-        fail cerr("NOTE_READ_CANCELLED")
-    }
-    require_vault_active(app.clone(), vault_id, "NOTE_LOAD_VAULT_CHANGED")?
+    begin_note_read_checked(mut app, vault_id, operation_id)?
     try { omega_notes.notes.validate_note_id(note_id)? } catch {
         omega_notes.notes.NoteError { .. } => fail cerr("NOTE_READ_FAILED"),
     }
@@ -222,13 +221,7 @@ pub fn list_deleted_note_ids(
 ) -> Vec<str>
     needs { std.sys.Fs, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
 {
-    begin_note_read(mut app, operation_id.clone())?
-    let cancelled: bool = note_read_cancelled(app.clone(), operation_id.clone())
-    finish_note_read(mut app, operation_id)
-    if cancelled {
-        fail cerr("NOTE_READ_CANCELLED")
-    }
-    require_vault_active(app.clone(), vault_id, "NOTE_LOAD_VAULT_CHANGED")?
+    begin_note_read_checked(mut app, vault_id, operation_id)?
     let (directory, _) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
     let archive: str = omega_notes.notes.deleted_notes_directory(directory)
     if !omega_notes.storage.is_safe_directory(archive) {

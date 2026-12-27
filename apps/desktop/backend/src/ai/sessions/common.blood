@@ -57,21 +57,10 @@ pub fn write_proc_line(mut proc: std.sys.PipeChild, line: str) -> bool needs { s
 
 pub fn take_line(move pending: std.bytes.Bytes) -> (Option<str>, std.bytes.Bytes) {
     let view: [u8] = pending.view_of()
-    let nl: Option<u64> = .None
-    for i in 0..view.len() {
-        if view[i] == '\n' {
-            nl = .Some(i)
-            break
-        }
-    }
-    match nl {
+    match omega_notes.util.find_newline(view) {
         .None => (.None, pending),
         .Some(cut) => {
-            let line_text: str = std.text.from_utf8_lossy(view[0..cut])
-            let tail: std.bytes.Bytes = std.bytes.Bytes.new()
-            if cut + 1u64 < view.len() {
-                tail.push_bytes(view[cut + 1u64..])
-            }
+            let (line_text, tail) = omega_notes.util.split_pending_line(pending, cut)
             (.Some(line_text), tail)
         },
     }
@@ -169,4 +158,19 @@ pub fn previous_transcript(
         },
         _ => .None,
     }
+}
+
+pub fn codex_command(program: str, cache_dir: str) -> std.sys.Command {
+    let command: std.sys.Command = std.sys.command(program)
+    let command_args: Vec<str> = Vec.new()
+    command_args.push("app-server")
+    command_args.push("--listen")
+    command_args.push("stdio://")
+    command_args.push("-c")
+    command_args.push("forced_login_method=\"chatgpt\"")
+    command_args.push("-c")
+    command_args.push("model_provider=\"openai\"")
+    command.args = command_args
+    command.cwd = cache_dir.clone()
+    command
 }

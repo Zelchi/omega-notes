@@ -5,7 +5,3 @@ namespace omega_notes.notes
 pub struct NoteError {
     pub message: str
 }
-
-pub fn note_error(message: str) -> NoteError {
-    NoteError { message: message.clone() }
-}

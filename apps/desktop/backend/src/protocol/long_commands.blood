@@ -108,24 +108,7 @@ priv fn long_ai_cli_login(
         return .Err("AI_LOGIN_TERMINAL_UNAVAILABLE")
     }
     for pair in tools.terminals {
-        let terminal_path: str = pair.0
-        let separator: str = pair.1
-        let mut_script: str = "${omega_notes.ai.shell_quote(terminal_path)} ${omega_notes.ai.shell_quote(separator)} ${omega_notes.ai.shell_quote(binary.clone())}"
-        if provider != "antigravity" {
-            mut_script = "${mut_script} ${omega_notes.ai.shell_quote("auth")} ${omega_notes.ai.shell_quote("login")}"
-        }
-        mut_script = "${mut_script} >/dev/null 2>&1 &"
-        let cmd: std.sys.Command = std.sys.Command {
-            program: "/bin/sh",
-            args: ["-c", mut_script],
-            cwd: "",
-            env: .None,
-            stdout: .Null,
-            stderr: .Null,
-            timeout_ns: 5_000_000_000u64,
-        }
-        let launched: bool = try { let _ = std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
-        if launched { return .Ok(()) }
+        if omega_notes.ai.launch_login_terminal(pair.0, pair.1, binary.clone(), provider.clone()) { return .Ok(()) }
     }
     .Err("AI_LOGIN_TERMINAL_UNAVAILABLE")
 }
@@ -199,11 +182,27 @@ priv fn long_stream_verify(
     })
 }
 
+priv fn parse_channel_or_reply(request_id: u64, args: std.json.Value) -> Option<str> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    let channel_opt: Option<str> = channel_id(args, "onItem")
+    match channel_opt {
+        .Some(id) => if valid_uuid_text(id.clone()) { .Some(id) } else { omega_notes.protocol_io.write_error(request_id, "Invalid channel onItem") catch { std.sys.IoError { .. } => {} }; .None },
+        .None => { omega_notes.protocol_io.write_error(request_id, "Invalid channel onItem") catch { std.sys.IoError { .. } => {} }; .None },
+    }
+}
+
+priv fn write_outcome(request_id: u64, outcome: Result<std.json.Value, str>) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    match outcome {
+        .Ok(value) => omega_notes.protocol_io.write_result(request_id, value) catch { std.sys.IoError { .. } => {} },
+        .Err(message) => omega_notes.protocol_io.write_error(request_id, message) catch { std.sys.IoError { .. } => {} },
+    }
+}
+
 priv fn handle_long_request(
     state: std.sync.Shared<std.sync.Mutex<omega_notes.app.runtime.AppContext>>,
     line: str,
     tools: LongTools,
 ) -> () needs {
+    // bandage-ignore-next-line code-duplication -- capacidades do worker de comandos longos
     std.sys.Fs,
     std.sys.Process,
     std.sys.Random,
@@ -216,17 +215,9 @@ priv fn handle_long_request(
     http.Client,
     std.sys.Env,
 } {
-    let trimmed: str = line.trim()
-    if trimmed.is_empty() {
-        return
-    }
-    let request: Request = try {
-        std.json.decode<Request>(trimmed)?
-    } catch {
-        std.json.Bad { .. } => {
-            omega_notes.protocol_io.write_protocol_error("Invalid backend request")
-            return
-        },
+    let request: Request = match decode_request_line(line) {
+        .Some(value) => value,
+        .None => return,
     }
     if request.command == "stream_note_summaries" {
         let vault_res = arg_str_result(request.args.clone(), "vaultId")
@@ -239,10 +230,9 @@ priv fn handle_long_request(
             .Some(value) => match value.as_bool() { .Some(v) => v, .None => false },
             .None => false,
         }
-        let channel_opt: Option<str> = channel_id(request.args.clone(), "onItem")
-        let channel: str = match channel_opt {
-            .Some(id) => if valid_uuid_text(id.clone()) { id } else { omega_notes.protocol_io.write_error(request.id, "Invalid channel onItem") catch { std.sys.IoError { .. } => {} }; return },
-            .None => { omega_notes.protocol_io.write_error(request.id, "Invalid channel onItem") catch { std.sys.IoError { .. } => {} }; return },
+        let channel: str = match parse_channel_or_reply(request.id, request.args.clone()) {
+            .Some(value) => value,
+            .None => return,
         }
         let operation_id: Option<str> = match arg_opt_str_result(request.args.clone(), "operationId") {
             .Ok(value) => value,
@@ -299,10 +289,9 @@ priv fn handle_long_request(
     if request.command == "read_studies" {
         let vault_res = arg_str_result(request.args.clone(), "vaultId")
         let vault_id: str = match vault_res { .Ok(v) => v, .Err(message) => { omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} }; return } }
-        let channel_opt: Option<str> = channel_id(request.args.clone(), "onItem")
-        let channel: str = match channel_opt {
-            .Some(id) => if valid_uuid_text(id.clone()) { id } else { omega_notes.protocol_io.write_error(request.id, "Invalid channel onItem") catch { std.sys.IoError { .. } => {} }; return },
-            .None => { omega_notes.protocol_io.write_error(request.id, "Invalid channel onItem") catch { std.sys.IoError { .. } => {} }; return },
+        let channel: str = match parse_channel_or_reply(request.id, request.args.clone()) {
+            .Some(value) => value,
+            .None => return,
         }
         let snapshot: omega_notes.app.runtime.AppContext = state_snapshot(state)
         let events_res = omega_notes.ai.read_studies_events(snapshot, vault_id)
@@ -392,10 +381,7 @@ priv fn handle_long_request(
         let outcome: Result<std.json.Value, str> = try { .Ok(omega_notes.ai.ai_cli_status(snapshot, provider)?) } catch {
             omega_notes.app.runtime.RuntimeError { message } => .Err(message),
         }
-        match outcome {
-            .Ok(value) => omega_notes.protocol_io.write_result(request.id, value) catch { std.sys.IoError { .. } => {} },
-            .Err(message) => omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} },
-        }
+        write_outcome(request.id, outcome)
         return
     }
     if request.command == "ai_cli_models" {
@@ -404,10 +390,7 @@ priv fn handle_long_request(
         let outcome: Result<std.json.Value, str> = try { .Ok(omega_notes.ai.ai_cli_models_env(snapshot, provider, tools.agy_env.clone())?) } catch {
             omega_notes.app.runtime.RuntimeError { message } => .Err(message),
         }
-        match outcome {
-            .Ok(value) => omega_notes.protocol_io.write_result(request.id, value) catch { std.sys.IoError { .. } => {} },
-            .Err(message) => omega_notes.protocol_io.write_error(request.id, message) catch { std.sys.IoError { .. } => {} },
-        }
+        write_outcome(request.id, outcome)
         return
     }
     if request.command == "ai_cli_login" {

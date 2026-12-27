@@ -109,12 +109,7 @@ pub fn find_media(notes_directory: str, media_id: str, media_type: str) -> Optio
 }
 
 pub fn media_path(notes_directory: str, media_id: str, media_type: str) -> str needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
-    let canonical: bool = try {
-        let parsed: std.Uuid = std.Uuid.parse(media_id)?
-        parsed.text() == media_id
-    } catch {
-        std.Malformed { .. } => false,
-    }
+    let canonical: bool = omega_notes.util.canonical_uuid(media_id)
     if !canonical {
         fail merr("Identificador de mídia inválido.")
     }
@@ -125,12 +120,7 @@ pub fn media_path(notes_directory: str, media_id: str, media_type: str) -> str n
 }
 
 pub fn remove_media(notes_directory: str, media_id: str, media_type: str) -> u64 needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
-    let canonical: bool = try {
-        let parsed: std.Uuid = std.Uuid.parse(media_id)?
-        parsed.text() == media_id
-    } catch {
-        std.Malformed { .. } => false,
-    }
+    let canonical: bool = omega_notes.util.canonical_uuid(media_id)
     if !canonical {
         fail merr("Identificador de mídia inválido.")
     }

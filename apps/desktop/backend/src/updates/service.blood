@@ -258,18 +258,18 @@ priv fn open_https_with_redirects(
     fail uerr("Update download failed")
 }
 
+priv fn pending_for_version(current: Option<Pending>, version: str) -> Pending fails { omega_notes.app.runtime.RuntimeError } {
+    match current {
+        .Some(p) => if p.version == version { p.clone() } else { fail uerr("Update is no longer available") },
+        .None => fail uerr("Update is no longer available"),
+    }
+}
+
 pub fn download(mut app: omega_notes.app.runtime.AppContext, version: str) -> ()
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock, http.Client, std.sys.Stdio, std.sys.Env }
     fails { omega_notes.app.runtime.RuntimeError }
 {
-    let pending: Option<Pending> = match app.updates.pending {
-        .Some(p) => if p.version == version { .Some(p.clone()) } else { .None },
-        .None => .None,
-    }
-    if pending is .None {
-        fail uerr("Update is no longer available")
-    }
-    let selected: Pending = pending ?? Pending { version: "", package: Package { url: "", signature: "" }, format: "" }
+    let selected: Pending = pending_for_version(app.updates.pending.clone(), version.clone())?
     let lower_url: str = std.text.ascii_lower_str(selected.package.url.clone())
     if !lower_url.starts_with("https://") {
         fail uerr("Invalid signed update package")
@@ -364,14 +364,7 @@ pub fn install(mut app: omega_notes.app.runtime.AppContext, version: str) -> Ins
     needs { std.sys.Fs, std.sys.Process }
     fails { omega_notes.app.runtime.RuntimeError }
 {
-    let pending: Option<Pending> = match app.updates.pending {
-        .Some(p) => if p.version == version { .Some(p.clone()) } else { .None },
-        .None => .None,
-    }
-    if pending is .None {
-        fail uerr("Update is no longer available")
-    }
-    let selected: Pending = pending ?? Pending { version: "", package: Package { url: "", signature: "" }, format: "" }
+    let selected: Pending = pending_for_version(app.updates.pending.clone(), version.clone())?
     let path: str = match selected.staged_path {
         .Some(p) => p,
         .None => fail uerr("Update not downloaded"),
@@ -393,14 +386,7 @@ pub fn install(mut app: omega_notes.app.runtime.AppContext, version: str) -> Ins
             stderr: .Null,
             timeout_ns: 0u64,
         }
-        let opts: std.sys.SpawnOptions = std.sys.SpawnOptions {
-            stdin: std.sys.StdinMode.Null,
-            stdout: std.sys.Stream.Null,
-            stderr: std.sys.Stream.Null,
-            own_group: false,
-            reset_sigpipe: false,
-            detached: true,
-        }
+        let opts: std.sys.SpawnOptions = omega_notes.util.detached_spawn_options()
         let spawned: Option<std.sys.IoChild> = try { .Some(std.sys.spawn_io(command, opts)?) } catch {
             std.sys.IoError { .. } => .None,
         }

@@ -1,12 +1,5 @@
 namespace omega_notes.cli_session
 
-@derive(std.Json)
-priv struct SessionRequest {
-    id: u64
-    command: str
-    args: std.json.Value = std.json.Value.Null
-}
-
 priv fn queue_push(sink: std.sync.Sink<str>, move value: str) -> () {
     omega_notes.ai.sessions.queue_push(sink, move value)
 }
@@ -31,12 +24,17 @@ priv fn error_line(id: u64, message: str) -> str {
     omega_notes.ai.sessions.error_line(id, message)
 }
 
-priv fn option_str_json(value: Option<str>) -> str {
-    omega_notes.ai.sessions.option_str_json(value)
-}
-
 priv fn write_proc_line(mut proc: std.sys.PipeChild, line: str) -> bool needs { std.sys.Process } {
     omega_notes.ai.sessions.write_proc_line(mut proc, line)
+}
+
+priv fn session_send_fields(args: std.json.Value) -> (str, str, str, str, Option<str>) {
+    let req_provider: str = omega_notes.ai.field_str(args.clone(), "providerId")
+    let req_vault: str = omega_notes.ai.field_str(args.clone(), "vaultId")
+    let req_id: str = omega_notes.ai.field_str(args.clone(), "requestId")
+    let text: str = omega_notes.ai.field_str(args.clone(), "text")
+    let req_model_opt: Option<str> = match omega_notes.ai.field_value(args, "model").as_str() { .Some(v) => if v.is_empty() { .None } else { .Some(v) }, .None => .None }
+    (req_provider, req_vault, req_id, text, req_model_opt)
 }
 
 priv fn emit_event(connection_id: str, vault_id: str, request_id: str, kind: str, extra_json: str) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
@@ -577,41 +575,15 @@ priv fn handle_bridge_connection(
     link_answers: std.sync.Channel<str>,
     bridge_token: str,
 ) -> () needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Env } {
-    try { std.sys.Net.set_nonblocking(fd, true)? } catch { std.sys.IoError { .. } => {} }
-    let data: std.bytes.Bytes = std.bytes.Bytes.new()
-    let start_ns: u64 = std.sys.Clock.now()
-    let got_line: bool = false
-    let closed: bool = false
-    let max_bytes: u64 = 4_194_304u64
-    while !got_line && !closed && data.len() < max_bytes && std.sys.Clock.now() - start_ns < 10_000_000_000u64 {
-        let prev_len: u64 = data.len()
-        let read_state: BridgeRead = try {
-            let n: u64 = std.sys.Net.recv_upto(fd, mut data, max_bytes - prev_len)?
-            if n == 0u64 { BridgeRead.Closed } else { BridgeRead.Data { len: n } }
-        } catch {
-            std.sys.IoError { kind, .. } => if kind is .WouldBlock || kind is .TimedOut { BridgeRead.WouldBlock } else { BridgeRead.Closed },
-        }
-        match read_state {
-            .Closed => closed = true,
-            .WouldBlock => std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 }),
-            .Data => {
-                let view: [u8] = data.view_of()
-                let i: u64 = prev_len
-                while i < view.len() {
-                    if view[i] == '\n' { got_line = true; break }
-                    i += 1u64
-                }
-            },
-        }
-    }
-    let response: str = if !got_line {
-        "{\"error\":\"AI_PROTOCOL_ERROR\"}"
-    } else {
-        let text: str = data.to_str() catch { std.Malformed { .. } => "" }
-        let parsed_opt: Option<std.json.Value> = try { .Some(std.json.Value.parse(text.trim().clone())?) } catch { std.json.Bad { .. } => .None }
-        match parsed_opt {
-            .None => "{\"error\":\"AI_PROTOCOL_ERROR\"}",
-            .Some(message) => {
+    let line_read: omega_notes.util.LineRead = omega_notes.util.read_net_line_nonblocking(fd, 4_194_304u64, 10_000_000_000u64, 2_000_000u64)
+    let response: str = match line_read {
+        .Missing => "{\"error\":\"AI_PROTOCOL_ERROR\"}",
+        .Malformed => "{\"error\":\"AI_PROTOCOL_ERROR\"}",
+        .Line { text } => {
+            let parsed_opt: Option<std.json.Value> = try { .Some(std.json.Value.parse(text.trim().clone())?) } catch { std.json.Bad { .. } => .None }
+            match parsed_opt {
+                .None => "{\"error\":\"AI_PROTOCOL_ERROR\"}",
+                .Some(message) => {
                 let token: str = omega_notes.ai.field_str(message.clone(), "token")
                 if token != bridge_token {
                     "{\"error\":\"AI_CANCELLED\"}"
@@ -635,7 +607,8 @@ priv fn handle_bridge_connection(
                     }
                 }
             },
-        }
+            }
+        },
     };
     // Restore blocking mode so large JSON replies do not truncate on WouldBlock.
     try { std.sys.Net.set_nonblocking(fd, false)? } catch { std.sys.IoError { .. } => {} }
@@ -654,6 +627,7 @@ priv fn cli_session_loop(
     model: Option<str>,
     effort: Option<str>,
     purpose: str,
+    // bandage-ignore-next-line code-duplication -- assinatura comum do worker de sessão CLI
     first_request: str,
     first_text: str,
     app: omega_notes.app.runtime.AppContext,
@@ -701,15 +675,11 @@ priv fn cli_session_loop(
             let cmd_opt: Option<str> = queue_pop(requests)
             match cmd_opt {
                 .Some(raw) => {
-                    let parsed_opt: Option<SessionRequest> = try { .Some(std.json.decode<SessionRequest>(raw)?) } catch { std.json.Bad { .. } => .None }
+                    let parsed_opt: Option<omega_notes.ai.sessions.SessionRequest> = try { .Some(std.json.decode<omega_notes.ai.sessions.SessionRequest>(raw)?) } catch { std.json.Bad { .. } => .None }
                     match parsed_opt {
                         .Some(request) => {
                             if request.command == "ai_cli_send" {
-                                let req_provider: str = omega_notes.ai.field_str(request.args.clone(), "providerId")
-                                let req_vault: str = omega_notes.ai.field_str(request.args.clone(), "vaultId")
-                                let req_id: str = omega_notes.ai.field_str(request.args.clone(), "requestId")
-                                let text: str = omega_notes.ai.field_str(request.args.clone(), "text")
-                                let req_model_opt: Option<str> = match omega_notes.ai.field_value(request.args.clone(), "model").as_str() { .Some(v) => if v.is_empty() { .None } else { .Some(v) }, .None => .None }
+                                let (req_provider, req_vault, req_id, text, req_model_opt) = session_send_fields(request.args.clone())
                                 let req_effort_opt: Option<str> = match omega_notes.ai.field_value(request.args.clone(), "effort").as_str() { .Some(v) => if v.is_empty() { .None } else { .Some(v) }, .None => .None }
                                 let req_purpose_raw: str = match omega_notes.ai.field_value(request.args.clone(), "purpose").as_str() { .Some(v) => v, .None => "chat" }
                                 let req_purpose: str = if req_purpose_raw.is_empty() { "chat" } else { req_purpose_raw }
@@ -963,7 +933,7 @@ pub fn cli_worker(
         match cmd_opt {
             .None => alive = false,
             .Some(raw) => {
-                let parsed_opt: Option<SessionRequest> = try { .Some(std.json.decode<SessionRequest>(raw)?) } catch { std.json.Bad { .. } => .None }
+                let parsed_opt: Option<omega_notes.ai.sessions.SessionRequest> = try { .Some(std.json.decode<omega_notes.ai.sessions.SessionRequest>(raw)?) } catch { std.json.Bad { .. } => .None }
                 match parsed_opt {
                     .None => {},
                     .Some(request) => {

@@ -341,6 +341,17 @@ pub fn extract_title(html: str) -> Option<str> {
     .None
 }
 
+priv fn consume_redirect(move body: http.BodyHandle, hops: u64, headers: http.ClientHeaders) -> str needs { http.Client } fails { omega_notes.app.runtime.RuntimeError } {
+    http.Client.close_body_quiet(move body)
+    if hops >= 5u64 {
+        fail werr("URL_FETCH_FAILED")
+    }
+    match http.ClientHeaders.get(headers, "location") {
+        .Some(value) => value,
+        .None => fail werr("URL_FETCH_FAILED"),
+    }
+}
+
 priv fn open_html_with_redirects(
     initial_url: str,
 ) -> (u16, http.ClientHeaders, http.BodyHandle)
@@ -361,14 +372,7 @@ priv fn open_html_with_redirects(
         let opened: http.OpenedResponse = http.Client.open(request) catch { _ => fail werr("URL_FETCH_FAILED") }
         let (st, hdrs, bdy) = http.OpenedResponse.into_parts(move opened)
         if st == 301u16 || st == 302u16 || st == 303u16 || st == 307u16 || st == 308u16 {
-            http.Client.close_body_quiet(move bdy)
-            if hops >= 5u64 {
-                fail werr("URL_FETCH_FAILED")
-            }
-            let location: str = match http.ClientHeaders.get(hdrs, "location") {
-                .Some(value) => value,
-                .None => fail werr("URL_FETCH_FAILED"),
-            }
+            let location: str = consume_redirect(move bdy, hops, hdrs)?
             match safe_redirect_target(current_url, location) {
                 .Some(next) => current_url = next,
                 .None => fail werr("URL_INVALID"),
@@ -454,14 +458,7 @@ priv fn open_audio_with_redirects(
         let opened: http.OpenedResponse = http.Client.open(request) catch { _ => fail werr("URL_FETCH_FAILED") }
         let (st, hdrs, bdy) = http.OpenedResponse.into_parts(move opened)
         if st == 301u16 || st == 302u16 || st == 303u16 || st == 307u16 || st == 308u16 {
-            http.Client.close_body_quiet(move bdy)
-            if hops >= 5u64 {
-                fail werr("URL_FETCH_FAILED")
-            }
-            let location: str = match http.ClientHeaders.get(hdrs, "location") {
-                .Some(value) => value,
-                .None => fail werr("URL_FETCH_FAILED"),
-            }
+            let location: str = consume_redirect(move bdy, hops, hdrs)?
             match safe_redirect_target(current_url.clone(), location) {
                 .Some(next) => if is_safe_target_url(next.clone(), true) {
                     current_url = next

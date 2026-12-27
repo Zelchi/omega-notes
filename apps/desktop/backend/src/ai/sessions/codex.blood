@@ -1,32 +1,5 @@
 namespace omega_notes.ai_session
 
-@derive(std.Json)
-priv struct SessionRequest {
-    id: u64
-    command: str
-    args: std.json.Value = std.json.Value.Null
-}
-
-priv fn queue_push(sink: std.sync.Sink<str>, move value: str) -> () {
-    omega_notes.ai.sessions.queue_push(sink, move value)
-}
-
-priv fn queue_pop(ch: std.sync.Channel<str>) -> Option<str> {
-    omega_notes.ai.sessions.queue_pop(ch)
-}
-
-pub fn queue_wait(ch: std.sync.Channel<str>) -> Option<str> {
-    omega_notes.ai.sessions.queue_wait(ch)
-}
-
-priv fn request_line(id: u64, result_json: str) -> str {
-    omega_notes.ai.sessions.request_line(id, result_json)
-}
-
-priv fn error_line(id: u64, message: str) -> str {
-    omega_notes.ai.sessions.error_line(id, message)
-}
-
 priv fn bool_arg(args: std.json.Value, key: str) -> bool {
     match omega_notes.ai.field_value(args, key).as_bool() {
         .Some(value) => value,
@@ -42,10 +15,6 @@ priv fn optional_str_arg(args: std.json.Value, key: str) -> Option<str> {
         },
         .None => .None,
     }
-}
-
-priv fn option_str_json(value: Option<str>) -> str {
-    omega_notes.ai.sessions.option_str_json(value)
 }
 
 priv fn model_value(value: std.json.Value) -> str {
@@ -182,16 +151,6 @@ pub fn codex_error_payload(error: std.json.Value) -> str {
     let detail: str = omega_notes.ai.field_str(error, "message")
     let detail_json: str = if detail.is_empty() { "null" } else { std.json.encode<str>(detail) }
     "{\"code\":${std.json.encode<str>(code)},\"detail\":${detail_json}}"
-}
-
-priv fn error_payload_extra(params: std.json.Value, retrying: bool) -> str {
-    let err_val: std.json.Value = omega_notes.ai.field_value(params, "error")
-    let detail_opt: Option<str> = turn_error_detail(err_val)
-    let detail_json: str = match detail_opt {
-        .Some(text) => std.json.encode<str>(text),
-        .None => "null",
-    }
-    "retrying\":${retrying},\"errorDetail\":${detail_json}"
 }
 
 priv fn write_tool_reply(mut proc: std.sys.PipeChild, id_val: std.json.Value, result_json: str) -> () needs { std.sys.Process } {
@@ -392,7 +351,7 @@ pub fn codex_event_loop(
     // If connect is already in progress, resolve it first.
     match already_pending_cmd {
         .Some(raw) => {
-            let parsed_opt: Option<SessionRequest> = try { .Some(std.json.decode<SessionRequest>(raw)?) } catch { std.json.Bad { .. } => .None }
+            let parsed_opt: Option<omega_notes.ai.sessions.SessionRequest> = try { .Some(std.json.decode<omega_notes.ai.sessions.SessionRequest>(raw)?) } catch { std.json.Bad { .. } => .None }
             pending_cmd_id = match parsed_opt {
                 .Some(req) => req.id,
                 .None => 0u64,
@@ -407,19 +366,19 @@ pub fn codex_event_loop(
             break
         }
         // Drain one queued protocol command.
-        let cmd_opt: Option<str> = queue_pop(requests)
+        let cmd_opt: Option<str> = omega_notes.ai.sessions.queue_pop(requests)
         if cmd_opt is .Some(raw_cmd) {
             let line: str = raw_cmd.clone()
-            let parsed_opt: Option<SessionRequest> = try { .Some(std.json.decode<SessionRequest>(line)?) } catch { std.json.Bad { .. } => .None }
+            let parsed_opt: Option<omega_notes.ai.sessions.SessionRequest> = try { .Some(std.json.decode<omega_notes.ai.sessions.SessionRequest>(line)?) } catch { std.json.Bad { .. } => .None }
             if parsed_opt is .Some(request) {
                 if request.command == "ai_disconnect" {
                     disconnected_by_user = true
-                    queue_push(responses, request_line(request.id, "null"))
+                    omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.request_line(request.id, "null"))
                     connected = false
                     break
                 } else if request.command == "ai_status" || request.command == "ai_connect" {
                     if pending_rpc_id != 0u64 {
-                        queue_push(responses, error_line(request.id, "AI_BUSY"))
+                        omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_BUSY"))
                     } else {
                         next_rpc += 1u64
                         pending_rpc_id = next_rpc
@@ -427,14 +386,14 @@ pub fn codex_event_loop(
                         pending_cmd_id = request.id
                         let sent: bool = send_rpc(mut proc, next_rpc, "account/read", "{\"refreshToken\":false}")
                         if !sent {
-                            queue_push(responses, error_line(request.id, "AI_DISCONNECTED"))
+                            omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_DISCONNECTED"))
                             connected = false
                             break
                         }
                     }
                 } else if request.command == "ai_login" {
                     if pending_rpc_id != 0u64 {
-                        queue_push(responses, error_line(request.id, "AI_BUSY"))
+                        omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_BUSY"))
                     } else {
                         next_rpc += 1u64
                         pending_rpc_id = next_rpc
@@ -442,14 +401,14 @@ pub fn codex_event_loop(
                         pending_cmd_id = request.id
                         let sent: bool = send_rpc(mut proc, next_rpc, "account/login/start", "{\"type\":\"chatgpt\"}")
                         if !sent {
-                            queue_push(responses, error_line(request.id, "AI_DISCONNECTED"))
+                            omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_DISCONNECTED"))
                             connected = false
                             break
                         }
                     }
                 } else if request.command == "ai_models" {
                     if pending_rpc_id != 0u64 {
-                        queue_push(responses, error_line(request.id, "AI_BUSY"))
+                        omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_BUSY"))
                     } else {
                         models_json.clear()
                         next_rpc += 1u64
@@ -458,7 +417,7 @@ pub fn codex_event_loop(
                         pending_cmd_id = request.id
                         let sent: bool = send_rpc(mut proc, next_rpc, "model/list", "{\"limit\":100,\"cursor\":null,\"includeHidden\":false}")
                         if !sent {
-                            queue_push(responses, error_line(request.id, "AI_DISCONNECTED"))
+                            omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_DISCONNECTED"))
                             connected = false
                             break
                         }
@@ -476,17 +435,17 @@ pub fn codex_event_loop(
                     }
                     let is_study: bool = !purpose.is_empty() && purpose != "chat"
                     if text.trim().is_empty() || text.len() > 32_000 || !omega_notes.ai.canonical_uuid(request_id.clone()) {
-                        queue_push(responses, error_line(request.id, "AI_INVALID_MESSAGE"))
+                        omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_INVALID_MESSAGE"))
                     } else if !authenticated {
-                        queue_push(responses, error_line(request.id, "AI_SIGN_IN_REQUIRED"))
+                        omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_SIGN_IN_REQUIRED"))
                     } else if active_busy {
-                        queue_push(responses, error_line(request.id, "AI_BUSY"))
+                        omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_BUSY"))
                     } else if pending_rpc_id != 0u64 {
-                        queue_push(responses, error_line(request.id, "AI_BUSY"))
+                        omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_BUSY"))
                     } else {
                         let dir_opt: Option<str> = omega_notes.ai.resolve_vault_dir_for_ai(app.clone(), vault_id.clone())
                         if dir_opt is .None {
-                            queue_push(responses, error_line(request.id, "AI_INVALID_VAULT"))
+                            omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_INVALID_VAULT"))
                         } else {
                             let notes_dir: str = dir_opt ?? ""
                             let vault_root: str = try { std.path.parent(notes_dir)? } catch { NotFound { .. } => "" }
@@ -519,15 +478,15 @@ pub fn codex_event_loop(
                                 pending_rpc_id = next_rpc
                                 pending_kind = "turn_start"
                                 pending_cmd_id = request.id
-                                let model_json: str = option_str_json(model.clone())
-                                let effort_json: str = option_str_json(effort.clone())
+                                let model_json: str = omega_notes.ai.sessions.option_str_json(model.clone())
+                                let effort_json: str = omega_notes.ai.sessions.option_str_json(effort.clone())
                                 let tier: str = if fast { "fast" } else { "default" }
                                 let input_text: str = std.json.encode<str>(pending_text.clone())
                                 let turn_params: str = "{\"threadId\":${std.json.encode<str>(active_thread.clone())},\"model\":${model_json},\"effort\":${effort_json},\"serviceTierForTurn\":\"${tier}\",\"input\":[{\"type\":\"text\",\"text\":${input_text}}]}"
                                 let sent: bool = send_rpc(mut proc, next_rpc, "turn/start", turn_params)
                                 if !sent {
                                     pending_rpc_id = 0u64
-                                    queue_push(responses, error_line(request.id, "AI_DISCONNECTED"))
+                                    omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_DISCONNECTED"))
                                     connected = false
                                     break
                                 }
@@ -539,7 +498,7 @@ pub fn codex_event_loop(
                                 let sent: bool = send_rpc(mut proc, next_rpc, "config/read", "{\"includeLayers\":false}")
                                 if !sent {
                                     pending_rpc_id = 0u64
-                                    queue_push(responses, error_line(request.id, "AI_DISCONNECTED"))
+                                    omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_DISCONNECTED"))
                                     connected = false
                                     break
                                 }
@@ -551,13 +510,13 @@ pub fn codex_event_loop(
                     let request_id: str = omega_notes.ai.field_str(request.args.clone(), "requestId")
                     let text: str = omega_notes.ai.field_str(request.args.clone(), "text")
                     if text.trim().is_empty() || text.len() > 32_000 || !omega_notes.ai.canonical_uuid(request_id.clone()) {
-                        queue_push(responses, error_line(request.id, "AI_INVALID_MESSAGE"))
+                        omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_INVALID_MESSAGE"))
                     } else if !active_busy || active_cancelled {
-                        queue_push(responses, error_line(request.id, "AI_TURN_FINISHED"))
+                        omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_TURN_FINISHED"))
                     } else if active_vault != vault_id || active_request != request_id {
-                        queue_push(responses, error_line(request.id, "AI_TURN_FINISHED"))
+                        omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_TURN_FINISHED"))
                     } else if pending_rpc_id != 0u64 || active_turn.is_empty() {
-                        queue_push(responses, error_line(request.id, "AI_TURN_FINISHED"))
+                        omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_TURN_FINISHED"))
                     } else {
                         next_rpc += 1u64
                         pending_rpc_id = next_rpc
@@ -569,7 +528,7 @@ pub fn codex_event_loop(
                         let sent: bool = send_rpc(mut proc, next_rpc, "turn/steer", steer_params)
                         if !sent {
                             pending_rpc_id = 0u64
-                            queue_push(responses, error_line(request.id, "AI_DISCONNECTED"))
+                            omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_DISCONNECTED"))
                             connected = false
                             break
                         }
@@ -604,7 +563,7 @@ pub fn codex_event_loop(
                             let sent: bool = send_rpc(mut proc, next_rpc, "turn/interrupt", interrupt_params)
                             if !sent {
                                 pending_rpc_id = 0u64
-                                queue_push(responses, error_line(request.id, "AI_DISCONNECTED"))
+                                omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_DISCONNECTED"))
                                 connected = false
                                 break
                             }
@@ -613,13 +572,13 @@ pub fn codex_event_loop(
                                 active_busy = false
                                 active_turn = ""
                             }
-                            queue_push(responses, request_line(request.id, "null"))
+                            omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.request_line(request.id, "null"))
                         }
                     } else {
-                        queue_push(responses, request_line(request.id, "null"))
+                        omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.request_line(request.id, "null"))
                     }
                 } else {
-                    queue_push(responses, error_line(request.id, "AI_PROTOCOL_ERROR"))
+                    omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_PROTOCOL_ERROR"))
                 }
             }
         }
@@ -641,7 +600,7 @@ pub fn codex_event_loop(
                     emit_codex_event(connection_id.clone(), active_vault.clone(), active_request.clone(), "completed", "\"status\":\"failed\",\"failed\":true,\"errorCode\":\"AI_DISCONNECTED\"")
                 }
                 if pending_rpc_id != 0u64 {
-                    queue_push(responses, error_line(pending_cmd_id, "AI_DISCONNECTED"))
+                    omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(pending_cmd_id, "AI_DISCONNECTED"))
                 }
                 connected = false
                 break
@@ -805,31 +764,31 @@ pub fn codex_event_loop(
                                         let error_message: str = if had_error { codex_error_payload(err_val.clone()) } else { "" }
                                         if pending_kind == "status" {
                                             if had_error {
-                                                queue_push(responses, error_line(pending_cmd_id, error_message))
+                                                omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(pending_cmd_id, error_message))
                                             } else {
                                                 let account: std.json.Value = omega_notes.ai.field_value(result.clone(), "account")
                                                 let account_type: str = omega_notes.ai.field_str(account.clone(), "type")
                                                 authenticated = account_type == "chatgpt"
-                                                queue_push(responses, request_line(pending_cmd_id, account_status_json(connection_id, account)))
+                                                omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.request_line(pending_cmd_id, account_status_json(connection_id, account)))
                                             }
                                             pending_rpc_id = 0u64
                                             pending_kind = ""
                                         } else if pending_kind == "login" {
                                             if had_error {
-                                                queue_push(responses, error_line(pending_cmd_id, error_message))
+                                                omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(pending_cmd_id, error_message))
                                             } else {
                                                 let url: str = omega_notes.ai.field_str(result, "authUrl")
                                                 if url.starts_with("https://auth.openai.com/") || url.starts_with("https://chatgpt.com/") {
-                                                    queue_push(responses, request_line(pending_cmd_id, std.json.encode<str>(url)))
+                                                    omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.request_line(pending_cmd_id, std.json.encode<str>(url)))
                                                 } else {
-                                                    queue_push(responses, error_line(pending_cmd_id, "AI_PROTOCOL_ERROR"))
+                                                    omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(pending_cmd_id, "AI_PROTOCOL_ERROR"))
                                                 }
                                             }
                                             pending_rpc_id = 0u64
                                             pending_kind = ""
                                         } else if pending_kind == "models" {
                                             if had_error {
-                                                queue_push(responses, error_line(pending_cmd_id, error_message))
+                                                omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(pending_cmd_id, error_message))
                                                 pending_rpc_id = 0u64
                                                 pending_kind = ""
                                             } else {
@@ -868,20 +827,20 @@ pub fn codex_event_loop(
                                                     let params: str = "{\"limit\":100,\"cursor\":${cursor_json},\"includeHidden\":false}"
                                                     let sent: bool = send_rpc(mut proc, next_rpc, "model/list", params)
                                                     if !sent {
-                                                        queue_push(responses, error_line(pending_cmd_id, "AI_DISCONNECTED"))
+                                                        omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(pending_cmd_id, "AI_DISCONNECTED"))
                                                         pending_rpc_id = 0u64
                                                         pending_kind = ""
                                                     }
                                                 } else {
                                                     let joined: str = std.text.join(models_json.clone(), ",")
-                                                    queue_push(responses, request_line(pending_cmd_id, "[${joined}]"))
+                                                    omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.request_line(pending_cmd_id, "[${joined}]"))
                                                     pending_rpc_id = 0u64
                                                     pending_kind = ""
                                                 }
                                             }
                                         } else if pending_kind == "config_read" {
                                             if had_error {
-                                                queue_push(responses, error_line(pending_cmd_id, error_message))
+                                                omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(pending_cmd_id, error_message))
                                                 pending_rpc_id = 0u64
                                                 pending_kind = ""
                                             } else {
@@ -893,14 +852,14 @@ pub fn codex_event_loop(
                                                         pending_kind = "thread_start"
                                                         let sent: bool = send_rpc(mut proc, next_rpc, "thread/start", thread_start_params(pending_model.clone(), pending_cwd.clone(), config_json, pending_purpose.clone()))
                                                         if !sent {
-                                                            queue_push(responses, error_line(pending_cmd_id, "AI_DISCONNECTED"))
+                                                            omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(pending_cmd_id, "AI_DISCONNECTED"))
                                                             pending_rpc_id = 0u64
                                                             pending_kind = ""
                                                             connected = false
                                                         }
                                                     },
                                                     .Err(code) => {
-                                                        queue_push(responses, error_line(pending_cmd_id, code))
+                                                        omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(pending_cmd_id, code))
                                                         pending_rpc_id = 0u64
                                                         pending_kind = ""
                                                     },
@@ -908,14 +867,14 @@ pub fn codex_event_loop(
                                             }
                                         } else if pending_kind == "thread_start" {
                                             if had_error {
-                                                queue_push(responses, error_line(pending_cmd_id, error_message))
+                                                omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(pending_cmd_id, error_message))
                                                 pending_rpc_id = 0u64
                                                 pending_kind = ""
                                             } else {
                                                 let thread: std.json.Value = omega_notes.ai.field_value(result, "thread")
                                                 let tid: str = omega_notes.ai.field_str(thread, "id")
                                                 if tid.is_empty() {
-                                                    queue_push(responses, error_line(pending_cmd_id, "AI_PROTOCOL_ERROR"))
+                                                    omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(pending_cmd_id, "AI_PROTOCOL_ERROR"))
                                                     pending_rpc_id = 0u64
                                                     pending_kind = ""
                                                 } else {
@@ -947,7 +906,7 @@ pub fn codex_event_loop(
                                                     let turn_params: str = "{\"threadId\":${std.json.encode<str>(tid)},\"model\":${model_json},\"effort\":${effort_json},\"serviceTierForTurn\":\"${tier}\",\"input\":[{\"type\":\"text\",\"text\":${input_text}}]}"
                                                     let sent: bool = send_rpc(mut proc, next_rpc, "turn/start", turn_params)
                                                     if !sent {
-                                                        queue_push(responses, error_line(pending_cmd_id, "AI_DISCONNECTED"))
+                                                        omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(pending_cmd_id, "AI_DISCONNECTED"))
                                                         pending_rpc_id = 0u64
                                                         pending_kind = ""
                                                         connected = false
@@ -956,7 +915,7 @@ pub fn codex_event_loop(
                                             }
                                         } else if pending_kind == "turn_start" {
                                             if had_error {
-                                                queue_push(responses, error_line(pending_cmd_id, error_message))
+                                                omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(pending_cmd_id, error_message))
                                                 pending_rpc_id = 0u64
                                                 pending_kind = ""
                                                 active_thread = ""
@@ -966,7 +925,7 @@ pub fn codex_event_loop(
                                                 let turn: std.json.Value = omega_notes.ai.field_value(result, "turn")
                                                 let turn_id: str = omega_notes.ai.field_str(turn, "id")
                                                 if turn_id.is_empty() {
-                                                    queue_push(responses, error_line(pending_cmd_id, "AI_PROTOCOL_ERROR"))
+                                                    omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(pending_cmd_id, "AI_PROTOCOL_ERROR"))
                                                     pending_rpc_id = 0u64
                                                     pending_kind = ""
                                                 } else {
@@ -975,27 +934,27 @@ pub fn codex_event_loop(
                                                     active_cancelled = false
                                                     active_answered = false
                                                     let result_json: str = "{\"threadId\":${std.json.encode<str>(active_thread.clone())}}"
-                                                    queue_push(responses, request_line(pending_cmd_id, result_json))
+                                                    omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.request_line(pending_cmd_id, result_json))
                                                     pending_rpc_id = 0u64
                                                     pending_kind = ""
                                                 }
                                             }
                                         } else if pending_kind == "steer" {
                                             if had_error {
-                                                queue_push(responses, error_line(pending_cmd_id, error_message))
+                                                omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(pending_cmd_id, error_message))
                                             } else {
                                                 let returned_turn: str = omega_notes.ai.field_str(result, "turnId")
                                                 if returned_turn == pending_expected_turn {
-                                                    queue_push(responses, request_line(pending_cmd_id, model_value(result)))
+                                                    omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.request_line(pending_cmd_id, model_value(result)))
                                                 } else {
-                                                    queue_push(responses, error_line(pending_cmd_id, "AI_PROTOCOL_ERROR"))
+                                                    omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(pending_cmd_id, "AI_PROTOCOL_ERROR"))
                                                 }
                                             }
                                             pending_rpc_id = 0u64
                                             pending_kind = ""
                                         } else if pending_kind == "interrupt" {
                                             if had_error {
-                                                queue_push(responses, error_line(pending_cmd_id, error_message))
+                                                omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(pending_cmd_id, error_message))
                                             } else {
                                                 if pending_clear {
                                                     active_busy = false
@@ -1010,7 +969,7 @@ pub fn codex_event_loop(
                                                     last_thread_purpose = ""
                                                     last_thread_request = ""
                                                 }
-                                                queue_push(responses, request_line(pending_cmd_id, "null"))
+                                                omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.request_line(pending_cmd_id, "null"))
                                             }
                                             pending_clear = false
                                             pending_rpc_id = 0u64
@@ -1049,19 +1008,19 @@ pub fn codex_worker(
             alive = false
             break
         }
-        let cmd_opt: Option<str> = queue_wait(requests)
+        let cmd_opt: Option<str> = omega_notes.ai.sessions.queue_wait(requests)
         if cmd_opt is .None {
             alive = false
             break
         }
         if cmd_opt is .Some(raw_cmd) {
             let line: str = raw_cmd.clone()
-            let parsed_opt: Option<SessionRequest> = try { .Some(std.json.decode<SessionRequest>(line)?) } catch { std.json.Bad { .. } => .None }
+            let parsed_opt: Option<omega_notes.ai.sessions.SessionRequest> = try { .Some(std.json.decode<omega_notes.ai.sessions.SessionRequest>(line)?) } catch { std.json.Bad { .. } => .None }
             if parsed_opt is .Some(request) {
                 if request.command == "ai_connect" {
                     let program_opt: Option<str> = codex_program.clone()
                     if program_opt is .None {
-                        queue_push(responses, error_line(request.id, "AI_NOT_FOUND"))
+                        omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_NOT_FOUND"))
                     } else {
                         let cache_dir: str = std.path.join(app.cache.clone(), "codex")
                         let made: bool = try {
@@ -1071,25 +1030,15 @@ pub fn codex_worker(
                             std.sys.IoError { .. } => false,
                         }
                         if !made {
-                            queue_push(responses, error_line(request.id, "AI_START_FAILED"))
+                            omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_START_FAILED"))
                         } else {
-                            let command: std.sys.Command = std.sys.command(program_opt ?? "")
-                            let command_args: Vec<str> = Vec.new()
-                            command_args.push("app-server")
-                            command_args.push("--listen")
-                            command_args.push("stdio://")
-                            command_args.push("-c")
-                            command_args.push("forced_login_method=\"chatgpt\"")
-                            command_args.push("-c")
-                            command_args.push("model_provider=\"openai\"")
-                            command.args = command_args
-                            command.cwd = cache_dir
+                            let command: std.sys.Command = omega_notes.ai.sessions.codex_command(program_opt ?? "", cache_dir)
                             let spawned: Option<std.sys.PipeChild> = try { .Some(std.sys.spawn_stdin(command)?) } catch {
                                 std.sys.IoError { .. } => .None,
                             }
                             match spawned {
                                 .None => {
-                                    queue_push(responses, error_line(request.id, "AI_START_FAILED"))
+                                    omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_START_FAILED"))
                                 },
                                 .Some(proc) => {
                                 let init_line: str = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"omega_notes\",\"title\":\"Ômega Notes\",\"version\":\"${omega_notes.updater_config.CURRENT_VERSION}\"},\"capabilities\":{\"experimentalApi\":true}}}\n"
@@ -1105,7 +1054,7 @@ pub fn codex_worker(
                                 }
                                 if !wrote {
                                     proc.abort()
-                                    queue_push(responses, error_line(request.id, "AI_START_FAILED"))
+                                    omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_START_FAILED"))
                                 } else {
                                     let pending: std.bytes.Bytes = std.bytes.Bytes.new()
                                     let attempts: u64 = 0
@@ -1170,7 +1119,7 @@ pub fn codex_worker(
                                             .None => "AI_TIMEOUT",
                                         }
                                         proc.abort()
-                                        queue_push(responses, error_line(request.id, message))
+                                        omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, message))
                                     } else {
                                         let account: std.json.Value = account_opt ?? std.json.Value.Null
                                         let connection_opt: Option<str> = try {
@@ -1180,11 +1129,11 @@ pub fn codex_worker(
                                         }
                                         if connection_opt is .None {
                                             proc.abort()
-                                            queue_push(responses, error_line(request.id, "AI_START_FAILED"))
+                                            omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_START_FAILED"))
                                         } else {
                                             let connection_id: str = connection_opt ?? ""
                                             let authenticated: bool = omega_notes.ai.field_str(account.clone(), "type") == "chatgpt"
-                                            queue_push(responses, request_line(request.id, account_status_json(connection_id.clone(), account)))
+                                            omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.request_line(request.id, account_status_json(connection_id.clone(), account)))
                                             codex_event_loop(move proc, app.clone(), requests, responses, link_answers, stop, connection_id, .None, authenticated)
                                         }
                                     }
@@ -1194,9 +1143,9 @@ pub fn codex_worker(
                     }
                     }
                 } else if request.command == "ai_disconnect" || request.command == "ai_cancel" {
-                    queue_push(responses, request_line(request.id, "null"))
+                    omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.request_line(request.id, "null"))
                 } else {
-                    queue_push(responses, error_line(request.id, "AI_DISCONNECTED"))
+                    omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_DISCONNECTED"))
                 }
             }
         }

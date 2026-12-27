@@ -50,14 +50,6 @@ pub fn arg_str(args: std.json.Value, key: str) -> str fails { DispatchError } {
     }
 }
 
-pub fn arg_bool(args: std.json.Value, key: str) -> bool fails { DispatchError } {
-    let v: std.json.Value = arg<std.json.Value>(args, key)?
-    match v.as_bool() {
-        .Some(b) => b,
-        .None => fail derr("Invalid argument ${key}"),
-    }
-}
-
 pub fn arg_opt_bool(args: std.json.Value, key: str) -> Option<bool> fails { DispatchError } {
     match args.get_view(key) {
         .Some(v) if !v.is_null() => match v.as_bool() {
@@ -83,6 +75,7 @@ pub fn dispatch(
     command: str,
     args: std.json.Value,
 ) -> std.json.Value
+    // bandage-ignore-next-line code-duplication -- capacidades do protocolo precisam ser declaradas em cada entrypoint
     needs {
     std.sys.Fs,
     std.sys.Env,

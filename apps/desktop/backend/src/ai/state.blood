@@ -19,12 +19,7 @@ pub fn valid_provider(provider: str) -> bool {
 }
 
 pub fn canonical_uuid(value: str) -> bool {
-    try {
-        let parsed: std.Uuid = std.Uuid.parse(value)?
-        parsed.text() == value
-    } catch {
-        std.Malformed { .. } => false,
-    }
+    omega_notes.util.canonical_uuid(value)
 }
 
 pub fn field_str(value: std.json.Value, key: str) -> str {
@@ -41,28 +36,23 @@ pub fn field_value(value: std.json.Value, key: str) -> std.json.Value {
     try { value.get(key)? } catch { NotFound { .. } => std.json.Value.Null }
 }
 
-pub fn codex_call(
-    app: omega_notes.app.runtime.AppContext,
-    method: str,
-    params: std.json.Value,
-) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
+priv fn codex_program_and_cache(app: omega_notes.app.runtime.AppContext) -> (str, str) needs { std.sys.Env, std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     let program: Option<str> = omega_notes.ai.find_cli_program("codex")
     if program is .None {
         fail aerr("AI_NOT_FOUND")
     }
     let cache_dir: str = std.path.join(app.cache.clone(), "codex")
     try { std.sys.Fs.make_dir_all(cache_dir.clone())? } catch { std.sys.IoError { .. } => fail aerr("AI_START_FAILED") }
-    let command: std.sys.Command = std.sys.command(program ?? "")
-    let command_args: Vec<str> = Vec.new()
-    command_args.push("app-server")
-    command_args.push("--listen")
-    command_args.push("stdio://")
-    command_args.push("-c")
-    command_args.push("forced_login_method=\"chatgpt\"")
-    command_args.push("-c")
-    command_args.push("model_provider=\"openai\"")
-    command.args = command_args
-    command.cwd = cache_dir
+    (program ?? "", cache_dir)
+}
+
+pub fn codex_call(
+    app: omega_notes.app.runtime.AppContext,
+    method: str,
+    params: std.json.Value,
+) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
+    let (program, cache_dir) = codex_program_and_cache(app)?
+    let command: std.sys.Command = omega_notes.ai.sessions.codex_command(program, cache_dir)
     let proc: std.sys.PipeChild = try { std.sys.spawn_stdin(command)? } catch {
         std.sys.IoError { .. } => fail aerr("AI_START_FAILED"),
     }
@@ -93,17 +83,9 @@ pub fn codex_call(
                 if kind is .TimedOut { 0 } else { 1 }
             },
         }
-        let view: [u8] = pending.view_of()
-        let nl: Option<u64> = .None
-        for i in 0..view.len() {
-            if view[i] == '\n' { nl = .Some(i); break }
-        }
+        let nl: Option<u64> = omega_notes.util.find_newline(pending.view_of())
         if nl is .Some(cut) {
-            let line_text: str = std.text.from_utf8_lossy(view[0..cut])
-            let tail: std.bytes.Bytes = std.bytes.Bytes.new()
-            if cut + 1 < view.len() { tail.push_bytes(view[cut + 1..]) }
-            pending.clear()
-            pending.push_bytes(tail.view_of())
+            let line_text: str = omega_notes.util.take_pending_line(mut pending, cut)
             let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(line_text)?) } catch { std.json.Bad { .. } => .None }
             if parsed is .Some(message) {
                 let id_val: std.json.Value = field_value(message.clone(), "id")
@@ -194,23 +176,8 @@ pub fn emit_ai_event(payload_json: str) -> () needs { std.sys.Stdio, std.sys.Fs,
 }
 
 pub fn codex_spawn(app: omega_notes.app.runtime.AppContext) -> std.sys.PipeChild needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
-    let program: Option<str> = omega_notes.ai.find_cli_program("codex")
-    if program is .None {
-        fail aerr("AI_NOT_FOUND")
-    }
-    let cache_dir: str = std.path.join(app.cache.clone(), "codex")
-    try { std.sys.Fs.make_dir_all(cache_dir.clone())? } catch { std.sys.IoError { .. } => fail aerr("AI_START_FAILED") }
-    let command: std.sys.Command = std.sys.command(program ?? "")
-    let args: Vec<str> = Vec.new()
-    args.push("app-server")
-    args.push("--listen")
-    args.push("stdio://")
-    args.push("-c")
-    args.push("forced_login_method=\"chatgpt\"")
-    args.push("-c")
-    args.push("model_provider=\"openai\"")
-    command.args = args
-    command.cwd = cache_dir
+    let (program, cache_dir) = codex_program_and_cache(app)?
+    let command: std.sys.Command = omega_notes.ai.sessions.codex_command(program, cache_dir)
     try { std.sys.spawn_stdin(command)? } catch { std.sys.IoError { .. } => fail aerr("AI_START_FAILED") }
 }
 
@@ -260,15 +227,9 @@ pub fn ai_send(
         read_attempts += 1
         let _got: u64 = try { proc.read_within(mut pending, 50_000_000)? } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { 0 } else { 1 } }
 
-        let view: [u8] = pending.view_of()
-        let nl: Option<u64> = .None
-        for i in 0..view.len() { if view[i] == '\n' { nl = .Some(i); break } }
+        let nl: Option<u64> = omega_notes.util.find_newline(pending.view_of())
         if nl is .Some(cut) {
-            let line_text: str = std.text.from_utf8_lossy(view[0..cut])
-            let tail: std.bytes.Bytes = std.bytes.Bytes.new()
-            if cut + 1 < view.len() { tail.push_bytes(view[cut + 1..]) }
-            pending.clear()
-            pending.push_bytes(tail.view_of())
+            let line_text: str = omega_notes.util.take_pending_line(mut pending, cut)
             let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(line_text)?) } catch { std.json.Bad { .. } => .None }
             if parsed is .Some(message) {
                 let id_val: std.json.Value = field_value(message.clone(), "id")
@@ -319,15 +280,9 @@ pub fn ai_send(
         attempts += 1
         let _got: u64 = try { proc.read_within(mut pending, 50_000_000)? } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { 0 } else { 1 } }
 
-        let view: [u8] = pending.view_of()
-        let nl: Option<u64> = .None
-        for i in 0..view.len() { if view[i] == '\n' { nl = .Some(i); break } }
+        let nl: Option<u64> = omega_notes.util.find_newline(pending.view_of())
         if nl is .Some(cut) {
-            let line_text: str = std.text.from_utf8_lossy(view[0..cut])
-            let tail: std.bytes.Bytes = std.bytes.Bytes.new()
-            if cut + 1 < view.len() { tail.push_bytes(view[cut + 1..]) }
-            pending.clear()
-            pending.push_bytes(tail.view_of())
+            let line_text: str = omega_notes.util.take_pending_line(mut pending, cut)
             let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(line_text)?) } catch { std.json.Bad { .. } => .None }
             if parsed is .Some(message) {
                 let method: str = field_str(message.clone(), "method")

@@ -90,9 +90,26 @@ priv fn dispatch_to_worker(
     }
 }
 
+priv fn decode_request_line(line: str) -> Option<Request> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    let trimmed: str = line.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    let request: Request = try {
+        std.json.decode<Request>(trimmed)?
+    } catch {
+        std.json.Bad { .. } => {
+            omega_notes.protocol_io.write_protocol_error("Invalid backend request")
+            return .None
+        },
+    }
+    .Some(request)
+}
+
 priv fn process_line(
     state: std.sync.Shared<std.sync.Mutex<omega_notes.app.runtime.AppContext>>,
     line: str,
+    // bandage-ignore-next-line code-duplication -- canais do protocolo compartilhados com run_protocol
     ai_requests: std.sync.Sink<str>,
     ai_responses: std.sync.Channel<str>,
     codex_link_answers: std.sync.Sink<str>,
@@ -101,6 +118,7 @@ priv fn process_line(
     cli_responses: std.sync.Channel<str>,
     long_requests: std.sync.Sink<str>,
     radio_sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>>,
+    // bandage-ignore-next-line code-duplication -- capacidades do protocolo compartilhadas entre entrypoints
 ) -> () needs {
     std.sys.Fs,
     std.sys.Env,
@@ -115,19 +133,12 @@ priv fn process_line(
     http.HostLookup,
 } {
     let trimmed: str = line.trim()
-    if trimmed.is_empty() {
-        return
-    }
-    let request: Request = try {
-        std.json.decode<Request>(trimmed)?
-    } catch {
-        std.json.Bad { .. } => {
-            omega_notes.protocol_io.write_protocol_error("Invalid backend request")
-            return
-        },
+    let request: Request = match decode_request_line(line) {
+        .Some(value) => value,
+        .None => return,
     }
     if is_long_command(request.command.clone()) {
-        let payload: str = trimmed.clone()
+        let payload: str = line.trim()
         let _ = long_requests.send(move payload)
         return
     }
@@ -322,13 +333,7 @@ pub fn run_protocol(
                     inner_stop = true
                 } else {
                     let cut: u64 = newline_at ?? 0
-                    let line: str = std.text.from_utf8_lossy(view[0..cut])
-                    let tail: std.bytes.Bytes = std.bytes.Bytes.new()
-                    if cut + 1 < view.len() {
-                        tail.push_bytes(view[cut + 1..])
-                    }
-                    pending.clear()
-                    pending.push_bytes(tail.view_of())
+                    let line: str = omega_notes.util.take_pending_line(mut pending, cut)
                     process_line(state, line.clone(), ai_requests, ai_responses, codex_link_answers, cli_link_answers, cli_requests, cli_responses, long_requests, radio_sources)
                 }
             }

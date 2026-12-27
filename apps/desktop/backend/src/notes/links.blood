@@ -132,14 +132,7 @@ priv fn collect_reference_targets_from_text(text: str, mut targets: Set<str>) {
         let nl: Option<u64> = try { .Some(text.find_from("\n", pos)?) } catch { NotFound { .. } => .None }
         let next: u64 = if nl is .Some(n) { n + 1 } else { text.len() }
         let line: str = text[pos..next].clone()
-        let trimmed_start: u64 = 0
-        while trimmed_start < line.len() && (line.byte(trimmed_start) == ' ' || line.byte(trimmed_start) == '\t') {
-            trimmed_start += 1
-        }
-        let ticks: u64 = count_ticks(line, trimmed_start)
-        let after_ticks: u64 = trimmed_start + ticks
-        let rest_after_ticks: str = if after_ticks < line.len() { line[after_ticks..].clone() } else { "" }
-        let fence: bool = ticks >= 3 && !rest_after_ticks.contains("`")
+        let (ticks, rest_after_ticks, fence) = line_fence_info(line.clone())
         if fence_length > 0 {
             if fence && ticks >= fence_length && rest_after_ticks.trim().is_empty() {
                 fence_length = 0
@@ -165,19 +158,7 @@ priv fn collect_reference_targets_from_text(text: str, mut targets: Set<str>) {
             let search: u64 = start_at + length
             let end: Option<u64> = .None
             let scan: u64 = search
-            while scan <= line.len() {
-                let close_opt: Option<u64> = try { .Some(line.find_from("`", scan)?) } catch { NotFound { .. } => .None }
-                if close_opt is .None {
-                    break
-                }
-                let close_at: u64 = close_opt ?? 0
-                let closing_length: u64 = count_ticks(line, close_at)
-                if closing_length == length {
-                    end = .Some(close_at + closing_length)
-                    break
-                }
-                scan = close_at + closing_length
-            }
+            end = inline_code_end(line.clone(), scan, length)
             if end is .Some(end_at) {
                 cursor = end_at
             } else {
@@ -258,14 +239,7 @@ priv fn rewrite_text_outside_code(
         let nl: Option<u64> = try { .Some(content.find_from("\n", pos)?) } catch { NotFound { .. } => .None }
         let next: u64 = if nl is .Some(n) { n + 1 } else { content.len() }
         let line: str = content[pos..next].clone()
-        let trimmed_start: u64 = 0
-        while trimmed_start < line.len() && (line.byte(trimmed_start) == ' ' || line.byte(trimmed_start) == '\t') {
-            trimmed_start += 1
-        }
-        let ticks: u64 = count_ticks(line, trimmed_start)
-        let after_ticks: u64 = trimmed_start + ticks
-        let rest_after_ticks: str = if after_ticks < line.len() { line[after_ticks..].clone() } else { "" }
-        let fence: bool = ticks >= 3 && !rest_after_ticks.contains("`")
+        let (ticks, rest_after_ticks, fence) = line_fence_info(line.clone())
         if fence_length > 0 {
             if fence && ticks >= fence_length && rest_after_ticks.trim().is_empty() {
                 fence_length = 0
@@ -292,20 +266,7 @@ priv fn rewrite_text_outside_code(
             rewritten.push(rewrite_prose_links(line[cursor..start_at], previous_title, next_title, renamed_id, notes_by_id, notes_by_title))
             let length: u64 = count_ticks(line, start_at)
             let scan: u64 = start_at + length
-            let end: Option<u64> = .None
-            while scan <= line.len() {
-                let close_opt: Option<u64> = try { .Some(line.find_from("`", scan)?) } catch { NotFound { .. } => .None }
-                if close_opt is .None {
-                    break
-                }
-                let close_at: u64 = close_opt ?? 0
-                let closing_length: u64 = count_ticks(line, close_at)
-                if closing_length == length {
-                    end = .Some(close_at + closing_length)
-                    break
-                }
-                scan = close_at + closing_length
-            }
+            let end: Option<u64> = inline_code_end(line.clone(), scan, length)
             if end is .Some(end_at) {
                 rewritten.push(line[start_at..end_at].clone())
                 cursor = end_at
@@ -379,4 +340,35 @@ pub fn rename_resolved_note_links(
         }
     }
     (updated, changed)
+}
+
+priv fn line_fence_info(line: str) -> (u64, str, bool) {
+    let trimmed_start: u64 = 0
+    while trimmed_start < line.len() && (line.byte(trimmed_start) == ' ' || line.byte(trimmed_start) == '\t') {
+        trimmed_start += 1
+    }
+    let ticks: u64 = count_ticks(line, trimmed_start)
+    let after_ticks: u64 = trimmed_start + ticks
+    let rest_after_ticks: str = if after_ticks < line.len() { line[after_ticks..].clone() } else { "" }
+    let fence: bool = ticks >= 3 && !rest_after_ticks.contains("`")
+    (ticks, rest_after_ticks, fence)
+}
+
+priv fn inline_code_end(line: str, scan_in: u64, length: u64) -> Option<u64> {
+    let end: Option<u64> = .None
+    let scan: u64 = scan_in
+    while scan <= line.len() {
+        let close_opt: Option<u64> = try { .Some(line.find_from("`", scan)?) } catch { NotFound { .. } => .None }
+        if close_opt is .None {
+            break
+        }
+        let close_at: u64 = close_opt ?? 0
+        let closing_length: u64 = count_ticks(line, close_at)
+        if closing_length == length {
+            end = .Some(close_at + closing_length)
+            break
+        }
+        scan = close_at + closing_length
+    }
+    end
 }

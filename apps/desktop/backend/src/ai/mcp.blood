@@ -67,39 +67,13 @@ priv fn forward_tool(port_text: str, token: str, tool: str, arguments: std.json.
         std.sys.Net.close_quiet(move fd)
         return .Err("AI_REQUEST_FAILED")
     }
-    try { std.sys.Net.set_nonblocking(fd, true)? } catch { std.sys.IoError { .. } => {} }
-    let data: std.bytes.Bytes = std.bytes.Bytes.new()
-    let start_ns: u64 = std.sys.Clock.now()
-    let got_line: bool = false
-    let closed: bool = false
-    let max_bytes: u64 = 16_777_216u64
-    while !got_line && !closed && data.len() < max_bytes && std.sys.Clock.now() - start_ns < 35_000_000_000u64 {
-        let prev_len: u64 = data.len()
-        let read_opt: Option<u64> = try {
-            let n: u64 = std.sys.Net.recv_upto(fd, mut data, max_bytes - prev_len)?
-            if n == 0u64 { .None } else { .Some(n) }
-        } catch {
-            std.sys.IoError { kind, .. } => if kind is .WouldBlock || kind is .TimedOut { .Some(0u64) } else { .None },
-        }
-        match read_opt {
-            .None => closed = true,
-            .Some(n) => {
-                if n == 0u64 {
-                    std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000 })
-                } else {
-                    let view: [u8] = data.view_of()
-                    let i: u64 = prev_len
-                    while i < view.len() {
-                        if view[i] == '\n' { got_line = true; break }
-                        i += 1u64
-                    }
-                }
-            },
-        }
-    }
+    let line_read: omega_notes.util.LineRead = omega_notes.util.read_net_line_nonblocking(fd, 16_777_216u64, 35_000_000_000u64, 5_000_000u64)
     std.sys.Net.close_quiet(move fd)
-    if !got_line { return .Err("AI_REQUEST_FAILED") }
-    let line: str = data.to_str() catch { std.Malformed { .. } => return .Err("AI_PROTOCOL_ERROR") }
+    let line: str = match line_read {
+        .Line { text } => text,
+        .Malformed => return .Err("AI_PROTOCOL_ERROR"),
+        .Missing => return .Err("AI_REQUEST_FAILED"),
+    }
     let response: Option<std.json.Value> = try { .Some(std.json.Value.parse(line.trim().clone())?) } catch { std.json.Bad { .. } => .None }
     if response is .None { return .Err("AI_PROTOCOL_ERROR") }
     let parsed: std.json.Value = response ?? std.json.Value.Null

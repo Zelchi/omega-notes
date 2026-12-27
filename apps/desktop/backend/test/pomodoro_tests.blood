@@ -5,7 +5,7 @@ test "pomodoro timer persists and advances phases" {
         let tmp = std.test.TempDir.with_prefix("omega-pomo")?
         defer std.test.TempDir.close_quiet(move tmp)
         let base: str = std.test.TempDir.path(tmp)
-        let app = omega_notes.app.runtime.new_app_context(std.path.join(base, "docs"), std.path.join(base, "cache"))
+        let app = omega_notes.app.runtime.new_app_context_mode(std.path.join(base, "docs"), std.path.join(base, "cache"), false)
         let snap = omega_notes.pomodoro.initialize_pomodoro_timer(mut app, 25, 5, 15, 4)?
         assert snap.phase == .Focus && snap.remaining_seconds == 1500
         let started = omega_notes.pomodoro.start_pomodoro_timer(mut app)?

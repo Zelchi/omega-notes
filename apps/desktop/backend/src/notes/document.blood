@@ -48,19 +48,11 @@ priv fn valid_uuid(value: str) -> bool {
 }
 
 priv fn valid_canonical_uuid(value: str) -> bool {
-    if parse_uuid(value) is .Some(parsed) {
-        parsed.text() == value
-    } else {
-        false
-    }
+    omega_notes.util.canonical_uuid(value)
 }
 
 priv fn char_count(value: str) -> u64 {
-    let count: u64 = 0
-    for _c in value.chars() {
-        count += 1
-    }
-    count
+    omega_notes.util.char_count(value)
 }
 
 priv fn valid_canvas_text(value: str, max_chars: u64) -> bool {

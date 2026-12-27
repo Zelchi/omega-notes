@@ -5,11 +5,7 @@ pub fn nerr(message: str) -> omega_notes.notes.NoteError {
 }
 
 pub fn char_count(value: str) -> u64 {
-    let count: u64 = 0
-    for _c in value.chars() {
-        count += 1
-    }
-    count
+    omega_notes.util.char_count(value)
 }
 
 pub fn summary_from_note(note: omega_notes.notes.StudyNote) -> omega_notes.notes.NoteSummary {
@@ -77,19 +73,6 @@ pub fn summary_from_note(note: omega_notes.notes.StudyNote) -> omega_notes.notes
         study_content_characters: characters,
         study_content_words: words,
         study_content_lines: lines,
-    }
-}
-
-pub fn indexed_content_stats(note: omega_notes.notes.StudyNote) -> omega_notes.notes.NoteContentStats {
-    let images: Set<str> = omega_notes.notes.image_ids_in_document(note.document.clone())
-    let audio: Set<str> = omega_notes.notes.audio_ids_in_document(note.document.clone())
-    let video: Set<str> = omega_notes.notes.video_ids_in_document(note.document.clone())
-    omega_notes.notes.NoteContentStats {
-        note_count: 1,
-        image_count: images.len(),
-        audio_count: audio.len(),
-        video_count: video.len(),
-        character_count: char_count(omega_notes.notes.document_text(note.document.clone())),
     }
 }
 
@@ -205,13 +188,6 @@ pub fn update_cached_note_summaries(notes_directory: str, notes: Vec<omega_notes
 
 pub fn remove_cached_note_summary(notes_directory: str, note_id: str) -> () needs { std.sys.Fs } {
     omega_notes.app.summary_index.remove_cached(notes_directory, note_id)
-}
-
-pub fn content_stats_from_index(notes_directory: str) -> omega_notes.notes.NoteContentStats needs { std.sys.Fs } fails { omega_notes.notes.NoteError } {
-    match omega_notes.app.summary_index.content_stats(notes_directory) {
-        .Some(stats) => stats,
-        .None => omega_notes.notes.scan_content_stats(notes_directory)?,
-    }
 }
 
 pub fn create_note(
@@ -436,11 +412,6 @@ pub fn restore_deleted_note(
         }),
     }
     result
-}
-
-priv struct RenameSnapshot {
-    path: str
-    contents: Option<Vec<u8>>
 }
 
 pub fn rename_note(

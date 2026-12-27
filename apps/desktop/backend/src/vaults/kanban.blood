@@ -52,18 +52,11 @@ pub fn kerr() -> omega_notes.app.runtime.RuntimeError {
 }
 
 pub fn char_count(value: str) -> u64 {
-    let count: u64 = 0
-    for _c in value.chars() { count += 1 }
-    count
+    omega_notes.util.char_count(value)
 }
 
 pub fn canonical_uuid(value: str) -> bool {
-    try {
-        let parsed: std.Uuid = std.Uuid.parse(value)?
-        parsed.text() == value
-    } catch {
-        std.Malformed { .. } => false,
-    }
+    omega_notes.util.canonical_uuid(value)
 }
 
 pub fn valid_date(value: str) -> bool {

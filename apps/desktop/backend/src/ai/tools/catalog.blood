@@ -87,10 +87,6 @@ pub fn resolve_vault_dir_for_ai(app: omega_notes.app.runtime.AppContext, vault_i
     }
 }
 
-pub fn note_content_available(note: omega_notes.notes.StudyNote) -> bool {
-    !omega_notes.notes.document_text(note.document).trim().is_empty()
-}
-
 pub fn ai_note_revision(note: omega_notes.notes.StudyNote) -> str {
     let doc_json: str = std.json.encode<omega_notes.notes.NoteDocument>(note.document.clone())
     let hash: u64 = 14695981039346656037u64
@@ -176,8 +172,5 @@ pub struct AiKanbanCard {
 }
 
 pub fn ai_optional_str_json(value: Option<str>) -> str {
-    match value {
-        .Some(text) => std.json.encode<str>(text),
-        .None => "null",
-    }
+    omega_notes.ai.sessions.option_str_json(value)
 }

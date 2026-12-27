@@ -62,11 +62,7 @@ pub fn ai_headings(contents: str) -> AiHeadings {
         }
         let line: str = contents[cursor..line_end].clone()
         line_no += 1u64
-        let off: u64 = 0u64
-        while off < line.len() && (line.byte(off) == ' ' || line.byte(off) == '\t') {
-            off += 1u64
-        }
-        let trimmed: str = line[off..].clone()
+        let trimmed: str = ai_trim_leading_ws(line.clone())
         let ticks: u64 = 0u64
         while ticks < trimmed.len() && trimmed.byte(ticks) == '`' {
             ticks += 1u64
@@ -139,10 +135,6 @@ pub struct AiSegment {
     pub heading_path_json: str
     pub start: u64
     pub end: u64
-}
-
-pub fn ai_is_ws_char(c: std.text.Char) -> bool {
-    std.text.is_whitespace(c)
 }
 
 pub fn ai_line_body(line: str) -> str {
@@ -230,9 +222,7 @@ pub fn ai_closes_fence(line: str, marker: u8, open_len: u64) -> bool {
 }
 
 pub fn ai_md_heading(line: str) -> Option<(u64, str)> {
-    let off: u64 = 0u64
-    while off < line.len() && (line.byte(off) == ' ' || line.byte(off) == '\t') { off += 1u64 }
-    let trimmed: str = line[off..].clone()
+    let trimmed: str = ai_trim_leading_ws(line)
     let level: u64 = 0u64
     while level < trimmed.len() && trimmed.byte(level) == '#' { level += 1u64 }
     if level < 1u64 || level > 6u64 { return .None }
@@ -391,11 +381,9 @@ pub fn ai_markdown_segments(contents: str) -> Vec<AiSegment> {
             let next_line: str = ai_line_body(contents[starts[index + 1u64]..ends[index + 1u64]].clone())
             if ai_has_unescaped_pipe(line.clone()) && ai_is_table_delimiter(next_line) {
                 let table_start: u64 = starts[index]
-                if prose_start is .Some(p0) {
-                    let pstart: u64 = p0
-                    table_number = ai_md_split_range(contents.clone(), "text", heading_path.clone(), pstart, starts[index], mut segments, mut table_number)
-                    prose_start = .None
-                }
+                let flushed = ai_flush_prose(contents.clone(), heading_path.clone(), mut segments, mut table_number, prose_start, starts[index])
+                table_number = flushed.0
+                prose_start = flushed.1
                 let table_end: u64 = ends[index + 1u64]
                 index += 2u64
                 while index < line_count {
@@ -411,11 +399,9 @@ pub fn ai_markdown_segments(contents: str) -> Vec<AiSegment> {
         let head_opt = ai_md_heading(line.clone())
         if head_opt is .Some(head) {
             let (level, title) = head
-            if prose_start is .Some(p0) {
-                let pstart: u64 = p0
-                table_number = ai_md_split_range(contents.clone(), "text", heading_path.clone(), pstart, starts[index], mut segments, mut table_number)
-                prose_start = .None
-            }
+            let flushed = ai_flush_prose(contents.clone(), heading_path.clone(), mut segments, mut table_number, prose_start, starts[index])
+            table_number = flushed.0
+            prose_start = flushed.1
             let kept: Vec<AiMdHeading> = Vec.new()
             for old in heading_path {
                 if old.level < level { kept.push(AiMdHeading { level: old.level, title: old.title.clone() }) }
@@ -428,10 +414,8 @@ pub fn ai_markdown_segments(contents: str) -> Vec<AiSegment> {
         if prose_start is .None { prose_start = .Some(starts[index]) }
         index += 1u64
     }
-    if prose_start is .Some(p0) {
-        let pstart: u64 = p0
-        table_number = ai_md_split_range(contents.clone(), "text", heading_path.clone(), pstart, contents.len(), mut segments, mut table_number)
-    }
+    let flushed = ai_flush_prose(contents.clone(), heading_path.clone(), mut segments, mut table_number, prose_start, contents.len())
+    table_number = flushed.0
     segments
 }
 
@@ -441,3 +425,28 @@ pub fn ai_segment_descriptor_json(contents: str, seg: AiSegment) -> str {
     "{\"segmentId\":${seg.id},\"kind\":${std.json.encode<str>(seg.kind.clone())},\"title\":${std.json.encode<str>(seg.title.clone())},\"headingPath\":${seg.heading_path_json.clone()},\"totalCharacters\":${chars}}"
 }
 
+
+priv fn ai_trim_leading_ws(line: str) -> str {
+    let off: u64 = 0u64
+    while off < line.len() && (line.byte(off) == ' ' || line.byte(off) == '\t') {
+        off += 1u64
+    }
+    line[off..].clone()
+}
+
+priv fn ai_flush_prose(
+    contents: str,
+    heading_path: Vec<AiMdHeading>,
+    mut segments: Vec<AiSegment>,
+    mut table_number: u64,
+    start_opt: Option<u64>,
+    end: u64,
+) -> (u64, Option<u64>) {
+    match start_opt {
+        .Some(start) => {
+            let updated: u64 = ai_md_split_range(contents, "text", heading_path, start, end, mut segments, mut table_number)
+            (updated, .None)
+        },
+        .None => (table_number, .None),
+    }
+}

@@ -131,7 +131,7 @@ test "deleted notes are archived, listed newest first, and can be removed" {
         remove_deleted_note(notes, NOTE_A)?
         assert deleted_notes(notes)?.len() == 1
         delete_note_files(notes, backups, NOTE_B)?
-        assert !note_file_exists(notes, NOTE_B)
+        assert !file_exists(note_path(notes, NOTE_B.clone()))
     }
 }
 

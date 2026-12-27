@@ -1,5 +1,29 @@
 namespace omega_notes.media.stream_tests
 
+/// Handles one buffered HTTP/1.1 request. `resolve_media_path` is called for `/media/...`
+/// routes; music paths return 502 (remote proxy requires live fetch wiring).
+priv fn serve_request(
+    request: str,
+    token: str,
+    remote_source: Option<(str, str)>,
+    resolve_media_path: (str, str) -> Option<str>,
+) -> Vec<u8> needs { std.sys.Fs } {
+    let _ = remote_source
+    let prepared = omega_notes.media.stream.prepare_media_response(request.clone(), token, resolve_media_path)
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_bytes(prepared.0.view_of())
+    match prepared.1 {
+        .Some(plan) => if plan.3 && plan.2 > 0u64 {
+            let bytes: Vec<u8> = try { std.sys.Fs.read(plan.0.clone())? } catch { std.sys.IoError { .. } => [] }
+            if plan.1 + plan.2 <= bytes.len() {
+                out.push_bytes(bytes[plan.1..plan.1 + plan.2])
+            }
+        },
+        .None => {},
+    }
+    std.bytes.Bytes.into_vec(out)
+}
+
 test "media stream path parsing, ranges and content types match Rust parity cases" {
     let TOKEN: str = "stream-token"
     let MEDIA: str = "018f4f1a-7b2c-7abc-8def-0123456789ab"
@@ -42,7 +66,7 @@ test "media stream serves authorized PDF ranges with CORS and rejects bad routes
         let pdf_path: str = std.path.join(base, "book.pdf")
         try { std.sys.Fs.write(pdf_path.clone(), std.bytes.of_str("%PDF-1.7abcdefghij"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
         let request: str = "GET /media/${TOKEN}/pdf/${VAULT}~${DOC}.pdf HTTP/1.1\r\nHost: localhost\r\nRange: bytes=5-9\r\n\r\n"
-        let response: Vec<u8> = omega_notes.media.stream.serve_request(request, TOKEN, .None, { requested_id: str, media_type: str =>
+        let response: Vec<u8> = serve_request(request, TOKEN, .None, { requested_id: str, media_type: str =>
             if requested_id == "${VAULT}~${DOC}" && media_type == "pdf" { .Some(pdf_path.clone()) } else { .None }
         })
         let text: str = std.text.from_utf8_lossy(response)
@@ -56,7 +80,7 @@ test "media stream serves authorized PDF ranges with CORS and rejects bad routes
         let video_path: str = std.path.join(base, "sample.mp4")
         try { std.sys.Fs.write(video_path.clone(), std.bytes.of_str("0123456789"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
         let video_request: str = "GET /media/${TOKEN}/video/${MEDIA}.mp4 HTTP/1.1\r\nHost: localhost\r\nUser-Agent: \u{FFFD}megaNotes/0.5.1\r\nRange: bytes=2-5\r\n\r\n"
-        let video_response: str = std.text.from_utf8_lossy(omega_notes.media.stream.serve_request(video_request, TOKEN, .None, { requested_id: str, media_type: str =>
+        let video_response: str = std.text.from_utf8_lossy(serve_request(video_request, TOKEN, .None, { requested_id: str, media_type: str =>
             if requested_id == MEDIA && media_type == "video" { .Some(video_path.clone()) } else { .None }
         }))
         assert video_response.starts_with("HTTP/1.1 206 Partial Content")
@@ -65,15 +89,15 @@ test "media stream serves authorized PDF ranges with CORS and rejects bad routes
         assert video_response.contains("Access-Control-Allow-Origin: *")
         assert video_response.ends_with("\r\n\r\n2345")
 
-        let no_range: str = std.text.from_utf8_lossy(omega_notes.media.stream.serve_request(
+        let no_range: str = std.text.from_utf8_lossy(serve_request(
             "GET /media/wrong-token/audio/${MEDIA}.mp3 HTTP/1.1\r\nHost: x\r\n\r\n", TOKEN, .None,
             { _id: str, _kind: str => .None }))
         assert no_range.starts_with("HTTP/1.1 404 Not Found")
-        let bad_range: str = std.text.from_utf8_lossy(omega_notes.media.stream.serve_request(
+        let bad_range: str = std.text.from_utf8_lossy(serve_request(
             "GET /media/${TOKEN}/video/${MEDIA}.mp4 HTTP/1.1\r\nHost: x\r\nRange: bytes=10-11\r\n\r\n", TOKEN, .None,
             { _id: str, _kind: str => .Some(video_path.clone()) }))
         assert bad_range.starts_with("HTTP/1.1 416 Range Not Satisfiable")
-        let options: str = std.text.from_utf8_lossy(omega_notes.media.stream.serve_request(
+        let options: str = std.text.from_utf8_lossy(serve_request(
             "OPTIONS /media/${TOKEN}/pdf/${VAULT}~${DOC}.pdf HTTP/1.1\r\nHost: x\r\n\r\n", TOKEN, .None,
             { _id: str, _kind: str => .Some(pdf_path.clone()) }))
         assert options.starts_with("HTTP/1.1 204 No Content")
