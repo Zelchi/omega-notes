@@ -21,9 +21,34 @@ const typescriptFiles = async directory => {
 const extractBloodArgs = body => new Set([
 	...body.matchAll(/\barg(?:_str|_bool|_opt_bool|_opt)?(?:<[^()]+>)?\s*\(\s*args,\s*"([^"]+)"\)/g),
 	...body.matchAll(/\barg_(?:str|bool|opt_str)_result\s*\(\s*request\.args\.clone\(\),\s*"([^"]+)"\)/g),
-	...body.matchAll(/request\.args\.get_view\("([^"]+)"\)/g),
-	...body.matchAll(/channel_id\s*\(\s*request\.args\.clone\(\),\s*"([^"]+)"\)/g),
+	...body.matchAll(/\blong_arg_str\s*\(\s*request,\s*"([^"]+)"\)/g),
+	...body.matchAll(/\blong_bool_arg\s*\(\s*request,\s*"([^"]+)"\)/g),
+	...body.matchAll(/(?:request\.)?args\.get_view\("([^"]+)"\)/g),
+	...body.matchAll(/channel_id\s*\(\s*(?:request\.)?args,\s*"([^"]+)"\)/g),
 ].map(match => match[1]));
+
+const bloodFunctions = source => new Map(
+	[...source.matchAll(/^(?:pub |priv )?fn ([a-zA-Z0-9_]+)\([\s\S]*?^\}[ \t]*$/gm)].map(match => [match[1], match[0]]),
+);
+
+const withCalledBloodFunctions = (arm, functions) => {
+	let combined = arm;
+	const pending = [arm];
+	const seen = new Set();
+	while (pending.length > 0) {
+		const chunk = pending.pop();
+		for (const match of chunk.matchAll(/\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/g)) {
+			const name = match[1];
+			if (seen.has(name)) continue;
+			const body = functions.get(name);
+			if (!body) continue;
+			seen.add(name);
+			combined += `\n${body}`;
+			pending.push(body);
+		}
+	}
+	return combined;
+};
 
 test('backend commands match the shared allowlist, Blood dispatch, frontend consumers and the Electron bridge', async () => {
 	const [allowlistText, dispatch, longCommands, protocolServer, electron] = await Promise.all([
@@ -34,6 +59,7 @@ test('backend commands match the shared allowlist, Blood dispatch, frontend cons
 		source('../../app/electron/src/main.ts'),
 	]);
 	const mainBlood = `${longCommands}\n${protocolServer}`;
+	const mainFunctions = bloodFunctions(mainBlood);
 	const allowedCommands = JSON.parse(allowlistText);
 	const allDispatched = [...dispatch.matchAll(/^\s*if command == "([^"]+)"\s*\{/gm)].map(match => match[1]);
 	const hostInternalCommands = new Set(['resolve_note_image_path']);
@@ -96,10 +122,11 @@ test('backend commands match the shared allowlist, Blood dispatch, frontend cons
 		const mainMarker = `if request.command == "${command}" {`;
 		const mainStart = mainBlood.indexOf(mainMarker);
 		if (mainStart >= 0) {
-			const nextMain = mainBlood.indexOf('\n    if request.command == "', mainStart + mainMarker.length);
-			const endMain = nextMain >= 0 ? nextMain : mainBlood.indexOf('\n    let result_val', mainStart + mainMarker.length);
+			const functionEnd = mainBlood.indexOf('\n}\n', mainStart + mainMarker.length);
+			const nextBranch = mainBlood.indexOf('\n    if request.command == "', mainStart + mainMarker.length);
+			const endMain = nextBranch >= 0 && (functionEnd < 0 || nextBranch < functionEnd) ? nextBranch : functionEnd;
 			const mainArm = mainBlood.slice(mainStart, endMain >= 0 ? endMain : mainStart + 2500);
-			for (const key of extractBloodArgs(mainArm)) keys.add(key);
+			for (const key of extractBloodArgs(withCalledBloodFunctions(mainArm, mainFunctions))) keys.add(key);
 		}
 		bloodArguments.set(command, keys);
 	}

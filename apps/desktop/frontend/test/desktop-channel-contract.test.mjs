@@ -61,13 +61,28 @@ test('persistent stream commands are wired through consumers, Blood backend and 
 		source('../../app/electron/src/main.ts'),
 	]);
 	const contracts = [
-		{ command: 'stream_note_summaries', field: 'onItem', consumer: notes },
-		{ command: 'read_studies', field: 'onItem', consumer: studies },
+		{ command: 'stream_note_summaries', field: 'onItem', consumer: notes, handler: 'long_stream_handle' },
+		{ command: 'read_studies', field: 'onItem', consumer: studies, handler: 'long_handle_read_studies' },
 	];
-	for (const { command, field, consumer } of contracts) {
+	const functions = new Map(
+		[...mainBlood.matchAll(/^(?:pub |priv )?fn ([a-zA-Z0-9_]+)\([\s\S]*?^\}[ \t]*$/gm)].map(match => [match[1], match[0]]),
+	);
+	const reachable = (name, seen = new Set()) => {
+		if (seen.has(name)) return '';
+		seen.add(name);
+		const body = functions.get(name) ?? '';
+		let combined = body;
+		for (const match of body.matchAll(/\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/g)) {
+			combined += `\n${reachable(match[1], seen)}`;
+		}
+		return combined;
+	};
+	for (const { command, field, consumer, handler } of contracts) {
 		assert.ok(consumer.includes(`"${command}"`), `${command} consumer`);
 		assert.ok(consumer.includes(field), `${command} channel argument`);
-		assert.match(mainBlood, new RegExp(`if request\\.command == "${command}" \\{[\\s\\S]{0,1200}channel_id\\(request\\.args\\.clone\\(\\), "${field}"\\)`));
+		assert.match(mainBlood, new RegExp(`if request\\.command == "${command}" \\{[\\s\\S]{0,200}${handler}\\(`));
+		assert.ok(functions.has(handler), `${handler} handler function`);
+		assert.match(reachable(handler), new RegExp(`channel_id\\(\\s*args,\\s*"${field}"\\)`));
 		assert.ok(desktop.includes(`command !== '${command}'`), `${command} remains open after the RPC response`);
 	}
 	assert.match(electronPreload, /ipcRenderer\.invoke\('omega:invoke', command, args\)/);

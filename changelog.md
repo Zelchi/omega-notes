@@ -1,5 +1,14 @@
 # Histórico de atualizações
 
+## v0.9.3
+
+### Qualidade interna do backend
+
+- Remoção de código morto, tipos e funções sem uso, helpers de teste realocados e eliminação de funções duplicadas no backend Blood.
+- Deduplicação de blocos repetidos no backend, com helpers compartilhados para protocolo, sessões de IA, arquivos, PDFs, Pomodoro, notas, mídia, atualizações e web.
+- Refatoração das funções mais complexas do backend (Codex, Claude/Antigravity, OpenCode, protocolo, estudos, notas, mídia, atualizações e web), extraindo helpers e reduzindo todas as funções ao limite de complexidade cognitiva do bandage.
+- Verificação do backend com bandage, `blood check`, 48 testes Blood e os 8 smokes de integração sem falhas.
+
 ## v0.9.2
 
 ### Inteligência Artificial
