@@ -21,16 +21,17 @@ pub struct AiGraph {
     pub unresolved: Vec<AiUnresolvedLink>
 }
 
-pub fn ai_load_graph(directory: str) -> Result<AiGraph, str> needs { std.sys.Fs } {
-    let (paths, _) = try { omega_notes.notes.note_paths(directory.clone())? } catch {
-        omega_notes.notes.NoteError { .. } => return .Err("AI_INVALID_VAULT"),
-    }
+priv fn ai_graph_read_note(path: str) -> Option<omega_notes.notes.StudyNote> needs { std.sys.Fs } {
+    try { .Some(omega_notes.notes.note_from_path(path)?) } catch { omega_notes.notes.NoteError { .. } => .None }
+}
+
+priv fn ai_graph_load_notes(paths: Vec<str>) -> (Vec<str>, Vec<str>, Vec<omega_notes.notes.NoteDocument>) needs { std.sys.Fs } {
     let ids: Vec<str> = Vec.new()
     let titles: Vec<str> = Vec.new()
     let docs: Vec<omega_notes.notes.NoteDocument> = Vec.new()
     for path in paths {
-        if omega_notes.notes.note_file_extension(path) != .Some("omega") { continue }
-        let note_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(path)?) } catch { omega_notes.notes.NoteError { .. } => .None }
+        if omega_notes.notes.note_file_extension(path.clone()) != .Some("omega") { continue }
+        let note_opt: Option<omega_notes.notes.StudyNote> = ai_graph_read_note(path)
         match note_opt {
             .Some(note) => {
                 ids.push(note.id.clone())
@@ -40,6 +41,10 @@ pub fn ai_load_graph(directory: str) -> Result<AiGraph, str> needs { std.sys.Fs 
             .None => {},
         }
     }
+    (ids, titles, docs)
+}
+
+priv fn ai_graph_note_indexes(ids: Vec<str>, titles: Vec<str>) -> (Map<str, str>, Map<str, str>) {
     let by_id: Map<str, str> = Map.new<str, str>()
     let by_title: Map<str, str> = Map.new<str, str>()
     let count: u64 = ids.len()
@@ -52,6 +57,43 @@ pub fn ai_load_graph(directory: str) -> Result<AiGraph, str> needs { std.sys.Fs 
         }
         i += 1
     }
+    (by_id, by_title)
+}
+
+priv fn ai_graph_add_links(
+    source_id: str,
+    targets: Vec<str>,
+    by_id: Map<str, str>,
+    by_title: Map<str, str>,
+    mut edges: Vec<AiLinkEdge>,
+    mut unresolved: Vec<AiUnresolvedLink>,
+) {
+    let seen: Set<str> = Set.new<str>()
+    for target in targets {
+        let key: str = omega_notes.notes.normalize_name(target.clone())
+        if !seen.insert(key.clone()) { continue }
+        let resolved_opt: Option<str> = match by_id.lookup(key.clone()) {
+            .Some(id) => .Some(id),
+            .None => by_title.lookup(key),
+        }
+        match resolved_opt {
+            .Some(target_id) => {
+                if target_id != source_id {
+                    edges.push(AiLinkEdge { source_id: source_id.clone(), target_id })
+                }
+            },
+            .None => unresolved.push(AiUnresolvedLink { source_id: source_id.clone(), target: target.clone() }),
+        }
+    }
+}
+
+pub fn ai_load_graph(directory: str) -> Result<AiGraph, str> needs { std.sys.Fs } {
+    let (paths, _) = try { omega_notes.notes.note_paths(directory.clone())? } catch {
+        omega_notes.notes.NoteError { .. } => return .Err("AI_INVALID_VAULT"),
+    }
+    let (ids, titles, docs) = ai_graph_load_notes(paths)
+    let (by_id, by_title) = ai_graph_note_indexes(ids.clone(), titles.clone())
+    let count: u64 = ids.len()
     let notes: Vec<AiNoteNode> = Vec.new()
     let edges: Vec<AiLinkEdge> = Vec.new()
     let unresolved: Vec<AiUnresolvedLink> = Vec.new()
@@ -62,23 +104,7 @@ pub fn ai_load_graph(directory: str) -> Result<AiGraph, str> needs { std.sys.Fs 
         let target_set: Set<str> = omega_notes.notes.note_reference_targets(docs[n].clone())
         let targets: Vec<str> = target_set.items()
         targets.sort()
-        let seen: Set<str> = Set.new<str>()
-        for target in targets {
-            let key: str = omega_notes.notes.normalize_name(target.clone())
-            if !seen.insert(key.clone()) { continue }
-            let resolved_opt: Option<str> = match by_id.lookup(key.clone()) {
-                .Some(id) => .Some(id),
-                .None => by_title.lookup(key),
-            }
-            match resolved_opt {
-                .Some(target_id) => {
-                    if target_id != source_id {
-                        edges.push(AiLinkEdge { source_id: source_id.clone(), target_id })
-                    }
-                },
-                .None => unresolved.push(AiUnresolvedLink { source_id: source_id.clone(), target: target.clone() }),
-            }
-        }
+        ai_graph_add_links(source_id, targets, by_id, by_title, mut edges, mut unresolved)
         n += 1
     }
     unresolved.sort_by { a, b => if a.source_id != b.source_id { a.source_id.cmp(b.source_id) } else { a.target.cmp(b.target) } }
@@ -99,20 +125,17 @@ pub fn ai_graph_has_note(graph: AiGraph, id: str) -> bool {
     false
 }
 
-priv fn tool_list_note_connections(directory: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
-    let note_id: str = field_str(args.clone(), "noteId")
-    if note_id.is_empty() { return .Err("AI_NOTE_NOT_FOUND") }
-    let graph_res = ai_load_graph(directory.clone())
-    let graph: AiGraph = match graph_res { .Ok(g) => g, .Err(code) => return .Err(code) }
-    if !ai_graph_has_note(graph, note_id.clone()) { return .Err("AI_NOTE_NOT_FOUND") }
-    let direction: str = match field_str(args.clone(), "direction") { d => if d.is_empty() { "both" } else { d } }
-    let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
+priv fn tool_connection_sets(graph: AiGraph, note_id: str) -> (Set<str>, Set<str>) {
     let outgoing: Set<str> = Set.new<str>()
     let incoming: Set<str> = Set.new<str>()
     for edge in graph.edges {
         if edge.source_id == note_id { outgoing.insert(edge.target_id.clone()) }
         if edge.target_id == note_id { incoming.insert(edge.source_id.clone()) }
     }
+    (outgoing, incoming)
+}
+
+priv fn tool_connection_ids(outgoing: Set<str>, incoming: Set<str>, direction: str) -> Vec<str> {
     let selected: Set<str> = Set.new<str>()
     if direction == "outgoing" {
         for id in outgoing.items() { selected.insert(id.clone()) }
@@ -124,19 +147,43 @@ priv fn tool_list_note_connections(directory: str, args: std.json.Value) -> Resu
     }
     let mut_ids: Vec<str> = selected.items()
     mut_ids.sort()
-    let total: u64 = mut_ids.len()
-    if offset > 0 && offset >= total { return .Err("AI_OFFSET_OUT_OF_RANGE") }
+    mut_ids
+}
+
+priv fn tool_connection_entries(
+    graph: AiGraph,
+    ids: Vec<str>,
+    offset: u64,
+    outgoing: Set<str>,
+    incoming: Set<str>,
+) -> Vec<str> {
     let connections: Vec<str> = Vec.new()
     let idx: u64 = offset
-    while idx < total && connections.len() < 100u64 {
-        let cid: str = mut_ids[idx].clone()
+    while idx < ids.len() && connections.len() < 100u64 {
+        let cid: str = ids[idx].clone()
         let ctitle: str = match ai_graph_title(graph, cid.clone()) { .Some(t) => t, .None => "" }
         let ref_text: str = "[[${cid}]]"
         let out_flag: bool = outgoing.contains(cid.clone())
         let in_flag: bool = incoming.contains(cid.clone())
         connections.push("{\"id\":${std.json.encode<str>(cid)},\"title\":${std.json.encode<str>(ctitle)},\"reference\":${std.json.encode<str>(ref_text)},\"outgoing\":${out_flag},\"incoming\":${in_flag}}")
-        idx += 1
+        idx += 1u64
     }
+    connections
+}
+
+priv fn tool_list_note_connections(directory: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+    let note_id: str = field_str(args.clone(), "noteId")
+    if note_id.is_empty() { return .Err("AI_NOTE_NOT_FOUND") }
+    let graph_res = ai_load_graph(directory.clone())
+    let graph: AiGraph = match graph_res { .Ok(g) => g, .Err(code) => return .Err(code) }
+    if !ai_graph_has_note(graph, note_id.clone()) { return .Err("AI_NOTE_NOT_FOUND") }
+    let direction: str = match field_str(args.clone(), "direction") { d => if d.is_empty() { "both" } else { d } }
+    let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
+    let (outgoing, incoming) = tool_connection_sets(graph, note_id.clone())
+    let mut_ids: Vec<str> = tool_connection_ids(outgoing.clone(), incoming.clone(), direction.clone())
+    let total: u64 = mut_ids.len()
+    if offset > 0 && offset >= total { return .Err("AI_OFFSET_OUT_OF_RANGE") }
+    let connections: Vec<str> = tool_connection_entries(graph, mut_ids, offset, outgoing, incoming)
     let source_title: str = match ai_graph_title(graph, note_id.clone()) { .Some(t) => t, .None => "" }
     let source_ref: str = "[[${note_id}]]"
     let end: u64 = offset + connections.len()
@@ -199,31 +246,70 @@ priv fn tool_find_unresolved_links(directory: str, args: std.json.Value) -> Resu
     try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR") }
 }
 
-priv fn tool_find_connection_path(directory: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
-    let source_id: str = field_str(args.clone(), "sourceId")
-    let target_id: str = field_str(args.clone(), "targetId")
-    if source_id.is_empty() || target_id.is_empty() { return .Err("AI_NOTE_NOT_FOUND") }
-    let graph_res = ai_load_graph(directory.clone())
-    let graph: AiGraph = match graph_res { .Ok(g) => g, .Err(code) => return .Err(code) }
-    if !ai_graph_has_note(graph, source_id.clone()) || !ai_graph_has_note(graph, target_id.clone()) { return .Err("AI_NOTE_NOT_FOUND") }
-    let directed: bool = field_str(args, "direction") == "outgoing"
-    let raw_depth: u64 = match field_value(args, "maxDepth").as_u64() { .Some(v) => v, .None => 12u64 }
-    let max_depth: u64 = if raw_depth == 0u64 { 1u64 } else if raw_depth > 32u64 { 32u64 } else { raw_depth }
+priv fn graph_push_adjacency(mut adjacency: Map<str, Vec<str>>, key: str, value: str) {
+    let list: Vec<str> = match adjacency.get_cloned(key.clone()) { .Some(v) => v, .None => Vec.new() }
+    list.push(value.clone())
+    adjacency.insert(key.clone(), list)
+}
+
+priv fn graph_adjacency(edges: Vec<AiLinkEdge>, directed: bool) -> Map<str, Vec<str>> {
     let adjacency: Map<str, Vec<str>> = Map.new<str, Vec<str>>()
-    for edge in graph.edges {
-        let out_list: Vec<str> = match adjacency.get_cloned(edge.source_id) { .Some(v) => v, .None => Vec.new() }
-        out_list.push(edge.target_id.clone())
-        adjacency.insert(edge.source_id.clone(), out_list)
+    for edge in edges {
+        graph_push_adjacency(mut adjacency, edge.source_id.clone(), edge.target_id.clone())
         if !directed {
-            let in_list: Vec<str> = match adjacency.get_cloned(edge.target_id) { .Some(v) => v, .None => Vec.new() }
-            in_list.push(edge.source_id.clone())
-            adjacency.insert(edge.target_id.clone(), in_list)
+            graph_push_adjacency(mut adjacency, edge.target_id.clone(), edge.source_id.clone())
         }
     }
+    adjacency
+}
+
+priv fn graph_neighbors(adjacency: Map<str, Vec<str>>, current: str) -> Vec<str> {
+    let neighbors: Set<str> = Set.new<str>()
+    match adjacency.get_cloned(current.clone()) {
+        .Some(list) => for n in list { neighbors.insert(n.clone()) },
+        .None => {},
+    }
+    let neighbor_list: Vec<str> = neighbors.items()
+    neighbor_list.sort()
+    neighbor_list
+}
+
+priv fn graph_expand_neighbors(
+    adjacency: Map<str, Vec<str>>,
+    current: str,
+    depth: u64,
+    max_depth: u64,
+    mut visited: Set<str>,
+    mut parents: Map<str, str>,
+    mut queue: Vec<str>,
+    mut depths: Vec<u64>,
+) -> bool {
+    let depth_limited: bool = false
+    let neighbor_list = graph_neighbors(adjacency, current.clone())
+    for neighbor in neighbor_list {
+        if visited.contains(neighbor.clone()) { continue }
+        if depth == max_depth {
+            depth_limited = true
+            continue
+        }
+        visited.insert(neighbor.clone())
+        parents.insert(neighbor.clone(), current.clone())
+        queue.push(neighbor.clone())
+        depths.push(depth + 1u64)
+    }
+    depth_limited
+}
+
+priv fn graph_bfs(
+    adjacency: Map<str, Vec<str>>,
+    source_id: str,
+    target_id: str,
+    max_depth: u64,
+    mut parents: Map<str, str>,
+) -> (bool, bool) {
     let queue: Vec<str> = Vec.new()
     let depths: Vec<u64> = Vec.new()
     let visited: Set<str> = Set.new<str>()
-    let parents: Map<str, str> = Map.new<str, str>()
     queue.push(source_id.clone())
     depths.push(0u64)
     visited.insert(source_id.clone())
@@ -238,53 +324,61 @@ priv fn tool_find_connection_path(directory: str, args: std.json.Value) -> Resul
             found = true
             break
         }
-        let neighbors: Set<str> = Set.new<str>()
-        match adjacency.get_cloned(current) {
-            .Some(list) => for n in list { neighbors.insert(n.clone()) },
-            .None => {},
-        }
-        let neighbor_list: Vec<str> = neighbors.items()
-        neighbor_list.sort()
-        for neighbor in neighbor_list {
-            if visited.contains(neighbor.clone()) { continue }
-            if depth == max_depth {
-                depth_limited = true
-                continue
-            }
-            visited.insert(neighbor.clone())
-            parents.insert(neighbor.clone(), current.clone())
-            queue.push(neighbor.clone())
-            depths.push(depth + 1u64)
+        if graph_expand_neighbors(adjacency, current, depth, max_depth, mut visited, mut parents, mut queue, mut depths) {
+            depth_limited = true
         }
     }
+    (found, depth_limited)
+}
+
+priv fn graph_reconstruct_path(parents: Map<str, str>, source_id: str, target_id: str) -> Vec<str> {
+    let path_rev: Vec<str> = Vec.new()
+    let cur: str = target_id.clone()
+    path_rev.push(cur.clone())
+    while cur != source_id {
+        match parents.lookup(cur.clone()) {
+            .Some(parent) => {
+                path_rev.push(parent.clone())
+                cur = parent
+            },
+            .None => break,
+        }
+    }
+    let path: Vec<str> = Vec.new()
+    let pi: u64 = path_rev.len()
+    while pi > 0u64 {
+        path.push(path_rev[pi - 1u64].clone())
+        pi -= 1u64
+    }
+    path
+}
+
+priv fn graph_path_json(graph: AiGraph, path: Vec<str>) -> Vec<str> {
+    let path_json: Vec<str> = Vec.new()
+    for pid in path.clone() {
+        let ptitle: str = match ai_graph_title(graph, pid.clone()) { .Some(t) => t, .None => "" }
+        let pref: str = "[[${pid}]]"
+        path_json.push("{\"id\":${std.json.encode<str>(pid)},\"title\":${std.json.encode<str>(ptitle)},\"reference\":${std.json.encode<str>(pref)}}")
+    }
+    path_json
+}
+
+priv fn tool_find_connection_path(directory: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+    let source_id: str = field_str(args.clone(), "sourceId")
+    let target_id: str = field_str(args.clone(), "targetId")
+    if source_id.is_empty() || target_id.is_empty() { return .Err("AI_NOTE_NOT_FOUND") }
+    let graph_res = ai_load_graph(directory.clone())
+    let graph: AiGraph = match graph_res { .Ok(g) => g, .Err(code) => return .Err(code) }
+    if !ai_graph_has_note(graph, source_id.clone()) || !ai_graph_has_note(graph, target_id.clone()) { return .Err("AI_NOTE_NOT_FOUND") }
+    let directed: bool = field_str(args.clone(), "direction") == "outgoing"
+    let raw_depth: u64 = match field_value(args.clone(), "maxDepth").as_u64() { .Some(v) => v, .None => 12u64 }
+    let max_depth: u64 = if raw_depth == 0u64 { 1u64 } else if raw_depth > 32u64 { 32u64 } else { raw_depth }
+    let adjacency: Map<str, Vec<str>> = graph_adjacency(graph.edges.clone(), directed)
+    let parents: Map<str, str> = Map.new<str, str>()
+    let (found, depth_limited) = graph_bfs(adjacency, source_id.clone(), target_id.clone(), max_depth, mut parents)
     if found {
-        let path_rev: Vec<str> = Vec.new()
-        let cursor: str = target_id.clone()
-        path_rev.push(cursor.clone())
-        let walking: bool = cursor != source_id
-        let cur: str = cursor
-        while walking {
-            match parents.lookup(cur.clone()) {
-                .Some(parent) => {
-                    path_rev.push(parent.clone())
-                    cur = parent
-                    if cur == source_id { break }
-                },
-                .None => break,
-            }
-        }
-        let path: Vec<str> = Vec.new()
-        let pi: u64 = path_rev.len()
-        while pi > 0u64 {
-            path.push(path_rev[pi - 1u64].clone())
-            pi -= 1u64
-        }
-        let path_json: Vec<str> = Vec.new()
-        for pid in path.clone() {
-            let ptitle: str = match ai_graph_title(graph, pid.clone()) { .Some(t) => t, .None => "" }
-            let pref: str = "[[${pid}]]"
-            path_json.push("{\"id\":${std.json.encode<str>(pid)},\"title\":${std.json.encode<str>(ptitle)},\"reference\":${std.json.encode<str>(pref)}}")
-        }
+        let path: Vec<str> = graph_reconstruct_path(parents, source_id.clone(), target_id.clone())
+        let path_json: Vec<str> = graph_path_json(graph, path.clone())
         let distance: u64 = path.len() - 1u64
         let joined: str = std.text.join(path_json, ",")
         let json_text: str = "{\"found\":true,\"path\":[${joined}],\"distance\":${distance},\"depthLimited\":false,\"unreadableNotes\":0}"

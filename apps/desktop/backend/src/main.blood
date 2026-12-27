@@ -35,6 +35,53 @@ priv fn resolve_agy_profile() -> Option<str> needs { std.sys.Env } {
     }
 }
 
+priv fn verify_update_command(cli: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if cli.len() != 3 {
+        std.sys.Stdio.eprintln("Use --verify-update PACKAGE SIGNATURE")
+        return 1
+    }
+    let ok: bool = try {
+        omega_notes.updates.verify_release(cli[1].clone(), cli[2].clone())?
+        true
+    } catch {
+        omega_notes.app.runtime.RuntimeError { message } => {
+            std.sys.Stdio.eprintln(message)
+            false
+        },
+    }
+    if ok { 0 } else { 1 }
+}
+
+priv fn resolve_dev_mode(cli: Vec<str>) -> bool needs { std.sys.Env } {
+    let dev_arg: bool = false
+    for arg in cli {
+        if arg == "--dev" {
+            dev_arg = true
+        }
+    }
+    let env_dev: bool = match std.sys.Env.var("OMEGA_DEV") {
+        .Some(value) => value == "1" || value == "true",
+        .None => false,
+    }
+    dev_arg || env_dev
+}
+
+priv fn initialize_backend(mut app: omega_notes.app.runtime.AppContext) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        omega_notes.app.setup.initialize_app(mut app)?
+        true
+    } catch {
+        omega_notes.vaults.VaultError { message } => {
+            std.sys.Stdio.eprintln("Ômega Notes backend: ${message}")
+            false
+        },
+    }
+}
+
+priv fn generate_media_token() -> Option<str> needs { std.sys.Random, std.sys.Clock } {
+    try { .Some(std.Uuid.v7()?.text()) } catch { std.os.Errno { .. } => .None }
+}
+
 pub fn main() -> u8 needs {
     std.sys.Env,
     std.sys.Fs,
@@ -48,20 +95,7 @@ pub fn main() -> u8 needs {
         return omega_notes.mcp.run(cli)
     }
     if cli.len() >= 1 && cli[0] == "--verify-update" {
-        if cli.len() != 3 {
-            std.sys.Stdio.eprintln("Use --verify-update PACKAGE SIGNATURE")
-            return 1
-        }
-        let ok: bool = try {
-            omega_notes.updates.verify_release(cli[1].clone(), cli[2].clone())?
-            true
-        } catch {
-            omega_notes.app.runtime.RuntimeError { message } => {
-                std.sys.Stdio.eprintln(message)
-                false
-            },
-        }
-        return if ok { 0 } else { 1 }
+        return verify_update_command(cli)
     }
     let documents: Option<str> = find_arg(cli.clone(), "--documents-dir")
     let cache: Option<str> = find_arg(cli.clone(), "--cache-dir")
@@ -69,31 +103,12 @@ pub fn main() -> u8 needs {
         std.sys.Stdio.eprintln("Missing --documents-dir or --cache-dir")
         return 1
     }
-    let dev_arg: bool = false
-    for arg in cli.clone() {
-        if arg == "--dev" {
-            dev_arg = true
-        }
-    }
-    let env_dev: bool = match std.sys.Env.var("OMEGA_DEV") {
-        .Some(value) => value == "1" || value == "true",
-        .None => false,
-    }
-    let dev_mode: bool = dev_arg || env_dev
+    let dev_mode: bool = resolve_dev_mode(cli)
     let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context_mode(documents ?? "", cache ?? "", dev_mode)
-    let initialized: bool = try {
-        omega_notes.app.setup.initialize_app(mut app)?
-        true
-    } catch {
-        omega_notes.vaults.VaultError { message } => {
-            std.sys.Stdio.eprintln("Ômega Notes backend: ${message}")
-            false
-        },
-    }
-    if !initialized {
+    if !initialize_backend(mut app) {
         return 1
     }
-    let token_opt: Option<str> = try { .Some(std.Uuid.v7()?.text()) } catch { std.os.Errno { .. } => .None }
+    let token_opt: Option<str> = generate_media_token()
     if token_opt is .None {
         return 1
     }

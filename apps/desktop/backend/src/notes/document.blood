@@ -112,6 +112,108 @@ priv fn valid_has_data_url(value: Option<str>) -> bool fails { NoteError } {
     }
 }
 
+priv fn finite_rect(x: f64, y: f64, width: f64, height: f64) -> bool {
+    x.is_finite() && y.is_finite() && width.is_finite() && height.is_finite()
+}
+
+priv fn validate_paragraph_alignments(
+    text: str,
+    paragraph_alignments: Vec<TextAlignment>,
+) -> () fails { NoteError } {
+    if paragraph_alignments.is_empty() {
+        return
+    }
+    let lines: Vec<str> = text.split("\n")
+    if paragraph_alignments.len() != lines.len() {
+        fail NoteError { message: "Alinhamentos de parágrafos inválidos." }
+    }
+}
+
+priv fn validate_text_block(
+    id: str,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    text: str,
+    paragraph_alignments: Vec<TextAlignment>,
+) -> () fails { NoteError } {
+    validate_paragraph_alignments(text, paragraph_alignments)?
+    if !finite_rect(x, y, width, height)
+        || width <= 0.0 || height < 0.0 || !valid_uuid(id)
+    {
+        fail NoteError { message: "Dimensões de texto inválidas." }
+    }
+}
+
+priv fn validate_image_block(
+    id: str,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    image_id: str,
+) -> () fails { NoteError } {
+    if !finite_rect(x, y, width, height)
+        || width <= 0.0 || height < 0.0 || !valid_uuid(id) || !valid_uuid(image_id)
+    {
+        fail NoteError { message: "Dimensões ou identificador de imagem inválidos." }
+    }
+}
+
+priv fn validate_audio_block(
+    id: str,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    audio_id: str,
+    extension: str,
+    volume: f64,
+) -> () fails { NoteError } {
+    if !finite_rect(x, y, width, height) || !volume.is_finite()
+        || width <= 0.0 || height <= 0.0 || volume < 0.0 || volume > 1.0
+        || !valid_uuid(id) || !valid_uuid(audio_id)
+        || !supported_media_extension("audio", extension)
+    {
+        fail NoteError { message: "Dimensões, volume ou identificador de áudio inválidos." }
+    }
+}
+
+priv fn validate_video_block(
+    id: str,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    video_id: str,
+    extension: str,
+) -> () fails { NoteError } {
+    if !finite_rect(x, y, width, height)
+        || width <= 0.0 || height <= 0.0 || !valid_uuid(id) || !valid_uuid(video_id)
+        || !supported_media_extension("video", extension)
+    {
+        fail NoteError { message: "Dimensões ou identificador de vídeo inválidos." }
+    }
+}
+
+priv fn validate_text_element(element: NoteElement) -> () fails { NoteError } {
+    match element {
+        .Text { id, x, y, width, height, text, paragraph_alignments, .. } => {
+            validate_text_block(id, x, y, width, height, text, paragraph_alignments)?
+        }
+        .Image { id, x, y, width, height, image_id } => {
+            validate_image_block(id, x, y, width, height, image_id)?
+        }
+        .Audio { id, x, y, width, height, audio_id, extension, volume } => {
+            validate_audio_block(id, x, y, width, height, audio_id, extension, volume)?
+        }
+        .Video { id, x, y, width, height, video_id, extension } => {
+            validate_video_block(id, x, y, width, height, video_id, extension)?
+        }
+    }
+}
+
 priv fn validate_text_document(version: u8, page: PageSize, elements: Vec<NoteElement>) -> () fails { NoteError } {
     if version != 1 {
         fail NoteError { message: "Formato de documento Ômega Notes incompatível." }
@@ -120,52 +222,14 @@ priv fn validate_text_document(version: u8, page: PageSize, elements: Vec<NoteEl
         fail NoteError { message: "Dimensões de nota inválidas." }
     }
     let text_blocks: u64 = 0
-    for element in elements {
+    for element in elements.clone() {
         if element is .Text { text_blocks += 1 }
     }
     if text_blocks != 1 {
         fail NoteError { message: "O documento deve conter exatamente um bloco de texto." }
     }
     for element in elements {
-        match element {
-            .Text { id, x, y, width, height, text, paragraph_alignments, .. } => {
-                if !paragraph_alignments.is_empty() {
-                    let lines: Vec<str> = text.split("\n")
-                    if paragraph_alignments.len() != lines.len() {
-                        fail NoteError { message: "Alinhamentos de parágrafos inválidos." }
-                    }
-                }
-                if !(x.is_finite() && y.is_finite() && width.is_finite() && height.is_finite())
-                    || width <= 0.0 || height < 0.0 || !valid_uuid(id)
-                {
-                    fail NoteError { message: "Dimensões de texto inválidas." }
-                }
-            }
-            .Image { id, x, y, width, height, image_id } => {
-                if !(x.is_finite() && y.is_finite() && width.is_finite() && height.is_finite())
-                    || width <= 0.0 || height < 0.0 || !valid_uuid(id) || !valid_uuid(image_id)
-                {
-                    fail NoteError { message: "Dimensões ou identificador de imagem inválidos." }
-                }
-            }
-            .Audio { id, x, y, width, height, audio_id, extension, volume } => {
-                if !(x.is_finite() && y.is_finite() && width.is_finite() && height.is_finite() && volume.is_finite())
-                    || width <= 0.0 || height <= 0.0 || volume < 0.0 || volume > 1.0
-                    || !valid_uuid(id) || !valid_uuid(audio_id)
-                    || !supported_media_extension("audio", extension)
-                {
-                    fail NoteError { message: "Dimensões, volume ou identificador de áudio inválidos." }
-                }
-            }
-            .Video { id, x, y, width, height, video_id, extension } => {
-                if !(x.is_finite() && y.is_finite() && width.is_finite() && height.is_finite())
-                    || width <= 0.0 || height <= 0.0 || !valid_uuid(id) || !valid_uuid(video_id)
-                    || !supported_media_extension("video", extension)
-                {
-                    fail NoteError { message: "Dimensões ou identificador de vídeo inválidos." }
-                }
-            }
-        }
+        validate_text_element(element)?
     }
 }
 
@@ -183,22 +247,22 @@ priv fn validate_binding(binding: CanvasArrowBinding, owner_id: str, owner_type:
     }
 }
 
-priv fn validate_canvas_element(element: CanvasElement) -> () fails { NoteError } {
-    if !in_range(element.x, -MAX_COORDINATE, MAX_COORDINATE)
-        || !in_range(element.y, -MAX_COORDINATE, MAX_COORDINATE)
-        || !in_range(element.width, -MAX_COORDINATE, MAX_COORDINATE)
-        || !in_range(element.height, -MAX_COORDINATE, MAX_COORDINATE)
-        || !in_range(element.rotation, -MAX_ROTATION, MAX_ROTATION)
-        || !valid_canvas_text(element.stroke, 32)
-        || !valid_canvas_text(element.fill, 32)
-        || !in_range(element.stroke_width, 1.0, 32.0)
-        || !in_range(element.roughness, 0.0, 4.0)
-        || element.opacity > 100
-        || element.seed == 0
-        || element.seed > MAX_SEED
-    {
-        fail NoteError { message: "Elemento de canvas inválido." }
-    }
+priv fn valid_canvas_frame(element: CanvasElement) -> bool {
+    in_range(element.x, -MAX_COORDINATE, MAX_COORDINATE)
+        && in_range(element.y, -MAX_COORDINATE, MAX_COORDINATE)
+        && in_range(element.width, -MAX_COORDINATE, MAX_COORDINATE)
+        && in_range(element.height, -MAX_COORDINATE, MAX_COORDINATE)
+        && in_range(element.rotation, -MAX_ROTATION, MAX_ROTATION)
+        && valid_canvas_text(element.stroke.clone(), 32)
+        && valid_canvas_text(element.fill.clone(), 32)
+        && in_range(element.stroke_width, 1.0, 32.0)
+        && in_range(element.roughness, 0.0, 4.0)
+        && element.opacity <= 100
+        && element.seed != 0
+        && element.seed <= MAX_SEED
+}
+
+priv fn validate_canvas_points(element: CanvasElement) -> () fails { NoteError } {
     if element.points is .Some(points) {
         if points.len() > MAX_CANVAS_POINTS {
             fail NoteError { message: "Traço de canvas inválido." }
@@ -212,6 +276,9 @@ priv fn validate_canvas_element(element: CanvasElement) -> () fails { NoteError 
             }
         }
     }
+}
+
+priv fn validate_canvas_pressures(element: CanvasElement) -> () fails { NoteError } {
     if element.pressures is .Some(pressures) {
         if pressures.len() > MAX_CANVAS_POINTS {
             fail NoteError { message: "Pressão de canvas inválida." }
@@ -222,51 +289,81 @@ priv fn validate_canvas_element(element: CanvasElement) -> () fails { NoteError 
             }
         }
     }
+}
+
+priv fn validate_canvas_text_options(element: CanvasElement) -> () fails { NoteError } {
     if element.text is .Some(text) && char_count(text) > 4000 {
         fail NoteError { message: "Texto de canvas inválido." }
     }
     if element.font_size is .Some(font_size) && !in_range(font_size, 8.0, 128.0) {
         fail NoteError { message: "Tamanho de texto de canvas inválido." }
     }
+}
+
+priv fn validate_canvas_bindings(element: CanvasElement) -> () fails { NoteError } {
     if element.start_binding is .Some(binding) {
-        validate_binding(binding, element.id, element.element_type)?
+        validate_binding(binding, element.id.clone(), element.element_type)?
     }
     if element.end_binding is .Some(binding) {
-        validate_binding(binding, element.id, element.element_type)?
+        validate_binding(binding, element.id.clone(), element.element_type)?
     }
-    valid_media_id(element.image_id)?
-    valid_media_id(element.audio_id)?
-    valid_media_id(element.video_id)?
-    let has_data_url: bool = valid_has_data_url(element.data_url)?
+}
+
+priv fn validate_canvas_media_ids(element: CanvasElement) -> () fails { NoteError } {
+    valid_media_id(element.image_id.clone())?
+    valid_media_id(element.audio_id.clone())?
+    valid_media_id(element.video_id.clone())?
+}
+
+priv fn validate_canvas_image(element: CanvasElement, has_data_url: bool) -> () fails { NoteError } {
+    if !(element.width > 0.0 && element.height > 0.0)
+        || (element.image_id is .None && !has_data_url)
+    {
+        fail NoteError { message: "Imagem de canvas inválida." }
+    }
+}
+
+priv fn validate_canvas_audio(element: CanvasElement, has_data_url: bool) -> () fails { NoteError } {
+    let extension: str = element.extension ?? ""
+    if !(element.width > 0.0 && element.height > 0.0)
+        || (element.audio_id is .None && !has_data_url)
+        || !supported_media_extension("audio", extension)
+        || (element.volume is .Some(volume) && !in_range(volume, 0.0, 1.0))
+    {
+        fail NoteError { message: "Áudio de canvas inválido." }
+    }
+}
+
+priv fn validate_canvas_video(element: CanvasElement, has_data_url: bool) -> () fails { NoteError } {
+    let extension: str = element.extension ?? ""
+    if !(element.width > 0.0 && element.height > 0.0)
+        || (element.video_id is .None && !has_data_url)
+        || !supported_media_extension("video", extension)
+    {
+        fail NoteError { message: "Vídeo de canvas inválido." }
+    }
+}
+
+priv fn validate_canvas_media_element(element: CanvasElement, has_data_url: bool) -> () fails { NoteError } {
     match element.element_type {
-        .Image => {
-            if !(element.width > 0.0 && element.height > 0.0)
-                || (element.image_id is .None && !has_data_url)
-            {
-                fail NoteError { message: "Imagem de canvas inválida." }
-            }
-        }
-        .Audio => {
-            let extension: str = element.extension ?? ""
-            if !(element.width > 0.0 && element.height > 0.0)
-                || (element.audio_id is .None && !has_data_url)
-                || !supported_media_extension("audio", extension)
-                || (element.volume is .Some(volume) && !in_range(volume, 0.0, 1.0))
-            {
-                fail NoteError { message: "Áudio de canvas inválido." }
-            }
-        }
-        .Video => {
-            let extension: str = element.extension ?? ""
-            if !(element.width > 0.0 && element.height > 0.0)
-                || (element.video_id is .None && !has_data_url)
-                || !supported_media_extension("video", extension)
-            {
-                fail NoteError { message: "Vídeo de canvas inválido." }
-            }
-        }
-        _ => {}
+        .Image => validate_canvas_image(element, has_data_url)?,
+        .Audio => validate_canvas_audio(element, has_data_url)?,
+        .Video => validate_canvas_video(element, has_data_url)?,
+        _ => {},
     }
+}
+
+priv fn validate_canvas_element(element: CanvasElement) -> () fails { NoteError } {
+    if !valid_canvas_frame(element.clone()) {
+        fail NoteError { message: "Elemento de canvas inválido." }
+    }
+    validate_canvas_points(element.clone())?
+    validate_canvas_pressures(element.clone())?
+    validate_canvas_text_options(element.clone())?
+    validate_canvas_bindings(element.clone())?
+    validate_canvas_media_ids(element.clone())?
+    let has_data_url: bool = valid_has_data_url(element.data_url.clone())?
+    validate_canvas_media_element(element, has_data_url)?
 }
 
 priv fn validate_canvas_document(version: u8, background: str, elements: Vec<CanvasElement>) -> () fails { NoteError } {

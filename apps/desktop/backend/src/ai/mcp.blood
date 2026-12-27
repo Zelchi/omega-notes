@@ -153,14 +153,84 @@ priv fn handle_message(
     .Some(error_line(id_text, -32601i64, "Unknown method"))
 }
 
-pub fn run(cli: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Clock, std.sys.Random } {
+priv fn parse_run_args(cli: Vec<str>) -> Option<(str, str, Option<(str, str)>, str)> {
     if cli.len() != 3u64 && cli.len() != 5u64 && cli.len() != 6u64 {
-        return 1u8
+        return .None
     }
     let directory: str = cli[1].clone()
     let vault_id: str = cli[2].clone()
     let bridge: Option<(str, str)> = if cli.len() >= 5u64 { .Some((cli[3].clone(), cli[4].clone())) } else { .None }
     let purpose: str = if cli.len() == 6u64 { cli[5].clone() } else { "chat" }
+    .Some((directory, vault_id, bridge, purpose))
+}
+
+priv fn take_mcp_line(mut pending: std.bytes.Bytes) -> Option<str> {
+    let view: [u8] = pending.view_of()
+    let nl: Option<u64> = .None
+    for i in 0..view.len() {
+        if view[i] == '\n' { nl = .Some(i); break }
+    }
+    match nl {
+        .None => .None,
+        .Some(cut) => {
+            let line: str = std.text.from_utf8_lossy(view[0..cut])
+            let tail: std.bytes.Bytes = std.bytes.Bytes.new()
+            if cut + 1u64 < view.len() { tail.push_bytes(view[cut + 1u64..]) }
+            pending.clear()
+            pending.push_bytes(tail.view_of())
+            .Some(line)
+        },
+    }
+}
+
+priv fn process_mcp_line(
+    directory: str,
+    vault_id: str,
+    purpose: str,
+    bridge: Option<(str, str)>,
+    line: str,
+) -> Option<str> needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random } {
+    let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(line)?) } catch { std.json.Bad { .. } => .None }
+    match parsed {
+        .Some(message) => handle_message(directory, vault_id, purpose, bridge, message),
+        .None => .Some(error_line("null", -32700i64, "Invalid JSON")),
+    }
+}
+
+priv fn write_mcp_response(response: str) -> bool needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out(std.bytes.of_str("${response}\n"))?; true } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn process_mcp_pending(
+    directory: str,
+    vault_id: str,
+    purpose: str,
+    bridge: Option<(str, str)>,
+    mut pending: std.bytes.Bytes,
+) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Clock, std.sys.Random } {
+    let active: bool = true
+    while active {
+        match take_mcp_line(mut pending) {
+            .None => active = false,
+            .Some(line) => {
+                let response_opt: Option<str> = process_mcp_line(directory.clone(), vault_id.clone(), purpose.clone(), bridge.clone(), line)
+                if response_opt is .Some(response) {
+                    if !write_mcp_response(response) {
+                        return false
+                    }
+                }
+            },
+        }
+    }
+    true
+}
+
+pub fn run(cli: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Clock, std.sys.Random } {
+    let config_opt = parse_run_args(cli)
+    if config_opt is .None {
+        return 1u8
+    }
+    let (directory, vault_id, bridge, purpose) = config_opt ?? ("", "", .None, "chat")
     let resolved: Option<str> = omega_notes.ai.resolve_vault_directory_in(directory.clone(), vault_id.clone())
     if resolved is .None { return 1u8 }
     let pending: std.bytes.Bytes = std.bytes.Bytes.new()
@@ -173,35 +243,8 @@ pub fn run(cli: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Net, 
             done = true
         } else {
             pending.push_bytes(chunk.view_of())
-            let more: bool = true
-            while more {
-                let view: [u8] = pending.view_of()
-                let nl: Option<u64> = .None
-                for i in 0..view.len() {
-                    if view[i] == '\n' { nl = .Some(i); break }
-                }
-                match nl {
-                    .None => more = false,
-                    .Some(cut) => {
-                        let line: str = std.text.from_utf8_lossy(view[0..cut])
-                        let tail: std.bytes.Bytes = std.bytes.Bytes.new()
-                        if cut + 1u64 < view.len() { tail.push_bytes(view[cut + 1u64..]) }
-                        pending.clear()
-                        pending.push_bytes(tail.view_of())
-                        let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(line)?) } catch { std.json.Bad { .. } => .None }
-                        let response_opt: Option<str> = match parsed {
-                            .Some(message) => handle_message(directory.clone(), vault_id.clone(), purpose.clone(), bridge.clone(), message),
-                            .None => .Some(error_line("null", -32700i64, "Invalid JSON")),
-                        }
-                        match response_opt {
-                            .Some(response) => {
-                                let sent: bool = try { std.sys.Stdio.write_out(std.bytes.of_str("${response}\n"))?; true } catch { std.sys.IoError { .. } => false }
-                                if !sent { done = true; more = false }
-                            },
-                            .None => {},
-                        }
-                    },
-                }
+            if !process_mcp_pending(directory.clone(), vault_id.clone(), purpose.clone(), bridge.clone(), mut pending) {
+                done = true
             }
         }
     }

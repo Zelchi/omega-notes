@@ -23,57 +23,68 @@ priv fn add_search_dir(mut dirs: Vec<str>, dir: str) {
     dirs.push(dir.clone())
 }
 
-pub fn find_cli_program(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
-    let dirs: Vec<str> = Vec.new()
+priv fn cli_add_path_env_dirs(mut dirs: Vec<str>) needs { std.sys.Env } {
     match std.sys.Env.var("PATH") {
         .Some(raw) => for dir in std.path.split_paths(raw) { add_search_dir(mut dirs, dir) },
         .None => {},
     }
-    let home: str = match std.sys.Env.var("HOME") {
+}
+
+priv fn cli_env_home() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("HOME") {
         .Some(value) => value,
         .None => match std.sys.Env.var("USERPROFILE") {
             .Some(value) => value,
             .None => "",
         },
     }
+}
+
+priv fn cli_add_home_bin_dirs(mut dirs: Vec<str>, home: str) {
+    if home.is_empty() {
+        return
+    }
+    add_search_dir(mut dirs, std.path.join(std.path.join(home.clone(), ".local"), "bin"))
+    add_search_dir(mut dirs, std.path.join(std.path.join(home.clone(), ".opencode"), "bin"))
+    add_search_dir(mut dirs, std.path.join(std.path.join(home.clone(), ".bun"), "bin"))
+    add_search_dir(mut dirs, std.path.join(std.path.join(home.clone(), ".npm-global"), "bin"))
+    add_search_dir(mut dirs, std.path.join(home.clone(), "bin"))
+}
+
+priv fn cli_add_env_bin_dir(mut dirs: Vec<str>, key: str) needs { std.sys.Env } {
+    match std.sys.Env.var(key) {
+        .Some(dir) => add_search_dir(mut dirs, dir),
+        .None => {},
+    }
+}
+
+priv fn cli_add_windows_dirs(mut dirs: Vec<str>, name: str, home: str) needs { std.sys.Env } {
+    match std.sys.Env.var("LOCALAPPDATA") {
+        .Some(local) => {
+            if name == "agy" {
+                add_search_dir(mut dirs, std.path.join(std.path.join(local.clone(), "agy"), "bin"))
+            }
+            add_search_dir(mut dirs, std.path.join(local.clone(), "Yarn/Data/global"))
+            add_search_dir(mut dirs, std.path.join(local.clone(), "pnpm/global"))
+        },
+        .None => {},
+    }
+    match std.sys.Env.var("APPDATA") {
+        .Some(appdata) => add_search_dir(mut dirs, std.path.join(appdata, "npm")),
+        .None => {},
+    }
     if !home.is_empty() {
-        add_search_dir(mut dirs, std.path.join(std.path.join(home.clone(), ".local"), "bin"))
-        add_search_dir(mut dirs, std.path.join(std.path.join(home.clone(), ".opencode"), "bin"))
-        add_search_dir(mut dirs, std.path.join(std.path.join(home.clone(), ".bun"), "bin"))
-        add_search_dir(mut dirs, std.path.join(std.path.join(home.clone(), ".npm-global"), "bin"))
-        add_search_dir(mut dirs, std.path.join(home.clone(), "bin"))
+        add_search_dir(mut dirs, std.path.join(home.clone(), ".yarn/global"))
     }
-    for key in ["OPENCODE_INSTALL_DIR", "XDG_BIN_DIR"] {
-        match std.sys.Env.var(key) {
-            .Some(dir) => add_search_dir(mut dirs, dir),
-            .None => {},
-        }
+    match std.sys.Env.var("ProgramFiles") {
+        .Some(programs) => if name == "agy" {
+            add_search_dir(mut dirs, std.path.join(programs, "Google/antigravity-cli"))
+        },
+        .None => {},
     }
-    if std.os.target() is .Windows {
-        match std.sys.Env.var("LOCALAPPDATA") {
-            .Some(local) => {
-                if name == "agy" {
-                    add_search_dir(mut dirs, std.path.join(std.path.join(local.clone(), "agy"), "bin"))
-                }
-                add_search_dir(mut dirs, std.path.join(local.clone(), "Yarn/Data/global"))
-                add_search_dir(mut dirs, std.path.join(local.clone(), "pnpm/global"))
-            },
-            .None => {},
-        }
-        match std.sys.Env.var("APPDATA") {
-            .Some(appdata) => add_search_dir(mut dirs, std.path.join(appdata, "npm")),
-            .None => {},
-        }
-        if !home.is_empty() {
-            add_search_dir(mut dirs, std.path.join(home.clone(), ".yarn/global"))
-        }
-        match std.sys.Env.var("ProgramFiles") {
-            .Some(programs) => if name == "agy" {
-                add_search_dir(mut dirs, std.path.join(programs, "Google/antigravity-cli"))
-            },
-            .None => {},
-        }
-    }
+}
+
+priv fn cli_candidate_names(name: str) -> Vec<str> {
     let names: Vec<str> = Vec.new()
     if std.os.target() is .Windows {
         names.push("${name}.exe")
@@ -83,73 +94,126 @@ pub fn find_cli_program(name: str) -> Option<str> needs { std.sys.Env, std.sys.F
     } else {
         names.push(name.clone())
     }
+    names
+}
+
+priv fn cli_windows_packages(name: str) -> Vec<str> {
+    let packages: Vec<str> = Vec.new()
+    if name == "opencode" {
+        packages.push("node_modules/@opencode/cli/bin/opencode.exe")
+        packages.push("node_modules/@opencode/cli-win32-x64/bin/opencode.exe")
+        packages.push("node_modules/@opencode/cli-win32-arm64/bin/opencode.exe")
+        packages.push("node_modules/@opencode/cli/node_modules/@opencode/cli-win32-x64/bin/opencode.exe")
+        packages.push("node_modules/@opencode/cli/node_modules/@opencode/cli-win32-arm64/bin/opencode.exe")
+        packages.push("node_modules/@opencode-ai/cli/bin/opencode.exe")
+        packages.push("node_modules/opencode-ai/bin/opencode.exe")
+        packages.push("node_modules/opencode-ai/node_modules/opencode-windows-x64/bin/opencode.exe")
+        packages.push("node_modules/opencode-ai/node_modules/opencode-windows-arm64/bin/opencode.exe")
+        packages.push("node_modules/opencode-ai/node_modules/opencode-win32-x64/bin/opencode.exe")
+        packages.push("node_modules/opencode-ai/node_modules/opencode-win32-arm64/bin/opencode.exe")
+        packages.push("node_modules/opencode-windows-x64/bin/opencode.exe")
+        packages.push("node_modules/opencode-windows-arm64/bin/opencode.exe")
+        packages.push("node_modules/opencode-win32-x64/bin/opencode.exe")
+        packages.push("node_modules/opencode-win32-arm64/bin/opencode.exe")
+    } else if name == "claude" {
+        packages.push("node_modules/@anthropic-ai/claude-code/bin/claude.exe")
+        packages.push("node_modules/@anthropic-ai/claude-code/node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe")
+        packages.push("node_modules/@anthropic-ai/claude-code/node_modules/@anthropic-ai/claude-code-win32-arm64/claude.exe")
+        packages.push("node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe")
+        packages.push("node_modules/@anthropic-ai/claude-code-win32-arm64/claude.exe")
+    }
+    packages
+}
+
+priv fn cli_find_in_dirs(dirs: Vec<str>, entries: Vec<str>) -> Option<str> needs { std.sys.Fs } {
     for dir in dirs.clone() {
-        for file_name in names.clone() {
-            let candidate: str = std.path.join(dir.clone(), file_name.clone())
+        for entry in entries.clone() {
+            let candidate: str = std.path.join(dir.clone(), entry)
             if executable_file(candidate.clone()) {
                 return .Some(candidate)
             }
         }
     }
+    .None
+}
+
+pub fn find_cli_program(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let dirs: Vec<str> = Vec.new()
+    cli_add_path_env_dirs(mut dirs)
+    let home: str = cli_env_home()
+    cli_add_home_bin_dirs(mut dirs, home.clone())
+    cli_add_env_bin_dir(mut dirs, "OPENCODE_INSTALL_DIR")
+    cli_add_env_bin_dir(mut dirs, "XDG_BIN_DIR")
     if std.os.target() is .Windows {
-        let packages: Vec<str> = Vec.new()
-        if name == "opencode" {
-            packages.push("node_modules/@opencode/cli/bin/opencode.exe")
-            packages.push("node_modules/@opencode/cli-win32-x64/bin/opencode.exe")
-            packages.push("node_modules/@opencode/cli-win32-arm64/bin/opencode.exe")
-            packages.push("node_modules/@opencode/cli/node_modules/@opencode/cli-win32-x64/bin/opencode.exe")
-            packages.push("node_modules/@opencode/cli/node_modules/@opencode/cli-win32-arm64/bin/opencode.exe")
-            packages.push("node_modules/@opencode-ai/cli/bin/opencode.exe")
-            packages.push("node_modules/opencode-ai/bin/opencode.exe")
-            packages.push("node_modules/opencode-ai/node_modules/opencode-windows-x64/bin/opencode.exe")
-            packages.push("node_modules/opencode-ai/node_modules/opencode-windows-arm64/bin/opencode.exe")
-            packages.push("node_modules/opencode-ai/node_modules/opencode-win32-x64/bin/opencode.exe")
-            packages.push("node_modules/opencode-ai/node_modules/opencode-win32-arm64/bin/opencode.exe")
-            packages.push("node_modules/opencode-windows-x64/bin/opencode.exe")
-            packages.push("node_modules/opencode-windows-arm64/bin/opencode.exe")
-            packages.push("node_modules/opencode-win32-x64/bin/opencode.exe")
-            packages.push("node_modules/opencode-win32-arm64/bin/opencode.exe")
-        } else if name == "claude" {
-            packages.push("node_modules/@anthropic-ai/claude-code/bin/claude.exe")
-            packages.push("node_modules/@anthropic-ai/claude-code/node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe")
-            packages.push("node_modules/@anthropic-ai/claude-code/node_modules/@anthropic-ai/claude-code-win32-arm64/claude.exe")
-            packages.push("node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe")
-            packages.push("node_modules/@anthropic-ai/claude-code-win32-arm64/claude.exe")
-        }
-        for dir in dirs.clone() {
-            for package in packages.clone() {
-                let candidate: str = std.path.join(dir.clone(), package)
-                if executable_file(candidate.clone()) {
-                    return .Some(candidate)
-                }
-            }
+        cli_add_windows_dirs(mut dirs, name.clone(), home.clone())
+    }
+    let names: Vec<str> = cli_candidate_names(name.clone())
+    match cli_find_in_dirs(dirs.clone(), names) {
+        .Some(candidate) => return .Some(candidate),
+        .None => {},
+    }
+    if std.os.target() is .Windows {
+        let packages: Vec<str> = cli_windows_packages(name.clone())
+        match cli_find_in_dirs(dirs.clone(), packages) {
+            .Some(candidate) => return .Some(candidate),
+            .None => {},
         }
     }
     std.sys.which(name, .AllowScripts)
 }
 
+priv fn cli_parse_version_token(token: str) -> Option<(u64, u64, u64)> {
+    let part: str = if token.starts_with("v") { token[1..].clone() } else { token.clone() }
+    let pieces: Vec<str> = part.split(".")
+    if pieces.len() < 3 {
+        return .None
+    }
+    let major_opt: Option<u64> = try { .Some(std.num.parse_u64(pieces[0].clone())?) } catch { _ => .None }
+    let minor_opt: Option<u64> = try { .Some(std.num.parse_u64(pieces[1].clone())?) } catch { _ => .None }
+    let patch_text: str = pieces[2].split("-").get_cloned(0) ?? pieces[2].clone()
+    let patch_clean: str = patch_text.split("+").get_cloned(0) ?? patch_text
+    let patch_opt: Option<u64> = try { .Some(std.num.parse_u64(patch_clean)?) } catch { _ => .None }
+    if major_opt is .None || minor_opt is .None || patch_opt is .None {
+        return .None
+    }
+    let major: u64 = major_opt ?? 0u64
+    let minor: u64 = minor_opt ?? 0u64
+    let patch: u64 = patch_opt ?? 0u64
+    .Some((major, minor, patch))
+}
+
+priv fn cli_version_at_least(major: u64, minor: u64, patch: u64, min_major: u64, min_minor: u64, min_patch: u64) -> bool {
+    if major != min_major {
+        return major > min_major
+    }
+    if minor != min_minor {
+        return minor > min_minor
+    }
+    patch >= min_patch
+}
+
+priv fn cli_version_policy_error(provider: str, major: u64, minor: u64, patch: u64) -> Option<str> {
+    if provider == "opencode" {
+        return if major == 2u64 { .None } else { .Some("AI_OPENCODE_V2_REQUIRED") }
+    }
+    if provider == "claude" {
+        return if cli_version_at_least(major, minor, patch, 2u64, 1u64, 248u64) { .None } else { .Some("AI_CLAUDE_VERSION_REQUIRED") }
+    }
+    if provider == "antigravity" {
+        return if cli_version_at_least(major, minor, patch, 1u64, 4u64, 2u64) { .None } else { .Some("AI_ANTIGRAVITY_VERSION_REQUIRED") }
+    }
+    .Some("AI_START_FAILED")
+}
+
 pub fn cli_version_error(provider: str, version: str) -> Option<str> {
     for token in version.split_whitespace() {
-        let part: str = if token.starts_with("v") { token[1..].clone() } else { token.clone() }
-        let pieces: Vec<str> = part.split(".")
-        if pieces.len() < 3 {
-            continue
-        }
-        let major_opt: Option<u64> = try { .Some(std.num.parse_u64(pieces[0].clone())?) } catch { _ => .None }
-        let minor_opt: Option<u64> = try { .Some(std.num.parse_u64(pieces[1].clone())?) } catch { _ => .None }
-        let patch_text: str = pieces[2].split("-").get_cloned(0) ?? pieces[2].clone()
-        let patch_clean: str = patch_text.split("+").get_cloned(0) ?? patch_text
-        let patch_opt: Option<u64> = try { .Some(std.num.parse_u64(patch_clean)?) } catch { _ => .None }
-        if major_opt is .Some(major) && minor_opt is .Some(minor) && patch_opt is .Some(patch) {
-            if provider == "opencode" {
-                return if major == 2u64 { .None } else { .Some("AI_OPENCODE_V2_REQUIRED") }
-            } else if provider == "claude" {
-                let newer: bool = major > 2u64 || (major == 2u64 && (minor > 1u64 || (minor == 1u64 && patch >= 248u64)))
-                return if newer { .None } else { .Some("AI_CLAUDE_VERSION_REQUIRED") }
-            } else if provider == "antigravity" {
-                let newer: bool = major > 1u64 || (major == 1u64 && (minor > 4u64 || (minor == 4u64 && patch >= 2u64)))
-                return if newer { .None } else { .Some("AI_ANTIGRAVITY_VERSION_REQUIRED") }
-            }
+        let parsed: Option<(u64, u64, u64)> = cli_parse_version_token(token)
+        match parsed {
+            .Some(parts) => {
+                let (major, minor, patch) = parts
+                return cli_version_policy_error(provider.clone(), major, minor, patch)
+            },
+            .None => {},
         }
     }
     .Some("AI_START_FAILED")
@@ -302,93 +366,136 @@ pub fn ai_cli_models(
     ai_cli_models_env(app, provider, antigravity_env())?
 }
 
-pub fn ai_cli_models_env(
+priv fn claude_models_value() -> std.json.Value {
+    let parsed: Option<std.json.Value> = try {
+        .Some(std.json.Value.parse("[{\"id\":\"\",\"name\":\"Default\",\"isDefault\":true,\"defaultEffort\":\"\",\"efforts\":[],\"serviceTiers\":[]},{\"id\":\"sonnet\",\"name\":\"Sonnet\",\"isDefault\":false,\"defaultEffort\":\"\",\"efforts\":[\"low\",\"medium\",\"high\"],\"serviceTiers\":[]},{\"id\":\"opus\",\"name\":\"Opus\",\"isDefault\":false,\"defaultEffort\":\"\",\"efforts\":[\"low\",\"medium\",\"high\"],\"serviceTiers\":[]},{\"id\":\"haiku\",\"name\":\"Haiku\",\"isDefault\":false,\"defaultEffort\":\"\",\"efforts\":[],\"serviceTiers\":[]}]")?)
+    } catch { std.json.Bad { .. } => .None }
+    parsed ?? json_value("[]")
+}
+
+priv fn run_antigravity_models(agy_env: Vec<str>) -> Option<(bool, str)> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let model_args: Vec<str> = Vec.new()
+    model_args.push("models")
+    let agy_program: str = find_cli_program("agy") ?? "agy"
+    let model_cmd: std.sys.Command = std.sys.Command {
+        program: agy_program,
+        args: model_args,
+        cwd: "",
+        env: .Some(agy_env.clone()),
+        stdout: .Capture,
+        stderr: .Capture,
+        timeout_ns: 10_000_000_000u64,
+    }
+    let model_output: Option<std.sys.BytesOutput> = try { .Some(std.sys.run_bytes(model_cmd, 4 * 1024 * 1024)?) } catch { std.sys.IoError { .. } => .None }
+    match model_output {
+        .Some(out) => {
+            let ok: bool = match out.status {
+                .Code { code } => code == 0,
+                _ => false,
+            }
+            .Some((ok, std.text.from_utf8_lossy(out.stdout)))
+        },
+        .None => .None,
+    }
+}
+
+priv fn antigravity_char_ok(b: u8) -> bool {
+    if b >= 'a' && b <= 'z' { return true }
+    if b >= '0' && b <= '9' { return true }
+    b == '-' || b == '.' || b == '_' || b == '/'
+}
+
+priv fn antigravity_model_id_ok(id: str) -> bool {
+    if id.len() > 200u64 || !id.contains("-") {
+        return false
+    }
+    for i in 0..id.len() {
+        if !antigravity_char_ok(id.byte(i)) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn antigravity_model_name(parts: Vec<str>) -> str {
+    let label: str = ""
+    let pi: u64 = 1u64
+    while pi < parts.len() {
+        if !label.is_empty() { label.push(" ") }
+        label.push(parts[pi].clone())
+        pi += 1u64
+    }
+    if label.is_empty() { parts[0].clone() } else { label }
+}
+
+priv fn antigravity_model_line(line: str) -> Option<(str, str)> {
+    let parts: Vec<str> = line.split_whitespace()
+    if parts.len() == 0u64 {
+        return .None
+    }
+    let id: str = parts[0].clone()
+    if !antigravity_model_id_ok(id.clone()) {
+        return .None
+    }
+    let name: str = antigravity_model_name(parts)
+    .Some((id, name))
+}
+
+priv fn antigravity_model_item(id: str, name: str) -> str {
+    "{\"id\":${std.json.encode<str>(id)},\"name\":${std.json.encode<str>(name)},\"isDefault\":false,\"defaultEffort\":\"\",\"efforts\":[],\"serviceTiers\":[]}"
+}
+
+priv fn antigravity_output_line(output: str, pos: u64, len: u64) -> (str, u64, bool) {
+    let nl: Option<u64> = try { .Some(output.find_from("\n", pos)?) } catch { NotFound { .. } => .None }
+    let next: u64 = match nl { .Some(v) => v, .None => len }
+    let line: str = output[pos..next].trim().clone()
+    let done: bool = nl is .None
+    (line, next + 1u64, done)
+}
+
+priv fn antigravity_output_items(output: str) -> Vec<str> {
+    let items: Vec<str> = Vec.new()
+    let seen: Set<str> = Set.new<str>()
+    let len: u64 = output.len()
+    let pos: u64 = 0u64
+    let done: bool = false
+    while !done && pos <= len {
+        let (line, next_pos, at_end) = antigravity_output_line(output.clone(), pos, len)
+        pos = next_pos
+        done = at_end
+        let parsed: Option<(str, str)> = antigravity_model_line(line)
+        if parsed is .Some(pair) {
+            let (id, name) = pair
+            if !seen.contains(id.clone()) {
+                seen.insert(id.clone())
+                items.push(antigravity_model_item(id, name))
+            }
+        }
+    }
+    items
+}
+
+priv fn antigravity_models_value(agy_env: Vec<str>) -> std.json.Value needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let items: Vec<str> = Vec.new()
+    items.push("{\"id\":\"\",\"name\":\"Default\",\"isDefault\":true,\"defaultEffort\":\"\",\"efforts\":[],\"serviceTiers\":[]}")
+    match run_antigravity_models(agy_env) {
+        .Some(pair) => {
+            let (ok, output) = pair
+            if ok {
+                for item in antigravity_output_items(output) {
+                    items.push(item.clone())
+                }
+            }
+        },
+        .None => {},
+    }
+    json_value("[${std.text.join(items, ",")}]")
+}
+
+priv fn opencode_models_value(
     app: omega_notes.app.runtime.AppContext,
     provider: str,
-    agy_env: Vec<str>,
 ) -> std.json.Value needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random } fails { omega_notes.app.runtime.RuntimeError } {
-    if app.ai.cli_connections.lookup(provider.clone()) is .None {
-        fail aerr("AI_DISCONNECTED")
-    }
-    if provider == "claude" {
-        let parsed: Option<std.json.Value> = try {
-            .Some(std.json.Value.parse("[{\"id\":\"\",\"name\":\"Default\",\"isDefault\":true,\"defaultEffort\":\"\",\"efforts\":[],\"serviceTiers\":[]},{\"id\":\"sonnet\",\"name\":\"Sonnet\",\"isDefault\":false,\"defaultEffort\":\"\",\"efforts\":[\"low\",\"medium\",\"high\"],\"serviceTiers\":[]},{\"id\":\"opus\",\"name\":\"Opus\",\"isDefault\":false,\"defaultEffort\":\"\",\"efforts\":[\"low\",\"medium\",\"high\"],\"serviceTiers\":[]},{\"id\":\"haiku\",\"name\":\"Haiku\",\"isDefault\":false,\"defaultEffort\":\"\",\"efforts\":[],\"serviceTiers\":[]}]")?)
-        } catch { std.json.Bad { .. } => .None }
-        return parsed ?? json_value("[]")
-    }
-    if provider == "antigravity" {
-        let model_args: Vec<str> = Vec.new()
-        model_args.push("models")
-        let agy_program: str = find_cli_program("agy") ?? "agy"
-        let model_cmd: std.sys.Command = std.sys.Command {
-            program: agy_program,
-            args: model_args,
-            cwd: "",
-            env: .Some(agy_env.clone()),
-            stdout: .Capture,
-            stderr: .Capture,
-            timeout_ns: 10_000_000_000u64,
-        }
-        let model_output: Option<std.sys.BytesOutput> = try { .Some(std.sys.run_bytes(model_cmd, 4 * 1024 * 1024)?) } catch { std.sys.IoError { .. } => .None }
-        let models_out: Option<(bool, str)> = match model_output {
-            .Some(out) => {
-                let ok: bool = match out.status {
-                    .Code { code } => code == 0,
-                    _ => false,
-                }
-                .Some((ok, std.text.from_utf8_lossy(out.stdout)))
-            },
-            .None => .None,
-        }
-        let items: Vec<str> = Vec.new()
-        items.push("{\"id\":\"\",\"name\":\"Default\",\"isDefault\":true,\"defaultEffort\":\"\",\"efforts\":[],\"serviceTiers\":[]}")
-        let seen: Set<str> = Set.new<str>()
-        match models_out {
-            .Some(pair) => if pair.0 {
-                let output: str = pair.1
-                let len: u64 = output.len()
-                let pos: u64 = 0u64
-                while pos <= len {
-                    let nl: Option<u64> = try { .Some(output.find_from("\n", pos)?) } catch { NotFound { .. } => .None }
-                    let next: u64 = match nl { .Some(v) => v, .None => len }
-                    let line: str = output[pos..next].trim().clone()
-                    if !line.is_empty() {
-                        let parts: Vec<str> = line.split_whitespace()
-                        if parts.len() > 0u64 {
-                            let id: str = parts[0]
-                            let valid_chars: bool = id.len() <= 200u64 && id.contains("-")
-                            let lower_ok: bool = for i in 0..id.len() {
-                                let b: u8 = id.byte(i)
-                                let ok: bool = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '.' || b == '_' || b == '/'
-                                if !ok { break false }
-                            } else {
-                                true
-                            }
-                            if valid_chars && lower_ok && !seen.contains(id.clone()) {
-                                seen.insert(id.clone())
-                                let label: str = ""
-                                let pi: u64 = 1u64
-                                while pi < parts.len() {
-                                    if !label.is_empty() { label.push(" ") }
-                                    label.push(parts[pi].clone())
-                                    pi += 1u64
-                                }
-                                let name: str = if label.is_empty() { id.clone() } else { label }
-                                items.push("{\"id\":${std.json.encode<str>(id)},\"name\":${std.json.encode<str>(name)},\"isDefault\":false,\"defaultEffort\":\"\",\"efforts\":[],\"serviceTiers\":[]}")
-                            }
-                        }
-                    }
-                    if nl is .None { break }
-                    pos = next + 1u64
-                }
-            },
-            .None => {},
-        }
-        return json_value("[${std.text.join(items, ",")}]")
-    }
-    if provider != "opencode" {
-        fail aerr("AI_OPENCODE_CLI_FAILED")
-    }
     let program: str = find_cli_program("opencode") ?? cli_program(provider.clone()) ?? "opencode"
     let workdir: str = std.path.join(app.cache.clone(), "opencode-models")
     let available_opt: Option<Vec<str>> = omega_notes.cli_session.opencode_available_models(program, workdir)
@@ -403,6 +510,26 @@ pub fn ai_cli_models_env(
         items.push("{\"id\":${id_json},\"name\":${id_json},\"isDefault\":false,\"defaultEffort\":\"\",\"efforts\":[],\"serviceTiers\":[]}")
     }
     json_value("[${std.text.join(items, ",")}]")
+}
+
+pub fn ai_cli_models_env(
+    app: omega_notes.app.runtime.AppContext,
+    provider: str,
+    agy_env: Vec<str>,
+) -> std.json.Value needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random } fails { omega_notes.app.runtime.RuntimeError } {
+    if app.ai.cli_connections.lookup(provider.clone()) is .None {
+        fail aerr("AI_DISCONNECTED")
+    }
+    if provider == "claude" {
+        return claude_models_value()
+    }
+    if provider == "antigravity" {
+        return antigravity_models_value(agy_env)
+    }
+    if provider != "opencode" {
+        fail aerr("AI_OPENCODE_CLI_FAILED")
+    }
+    opencode_models_value(app, provider)?
 }
 
 pub fn shell_quote(value: str) -> str {

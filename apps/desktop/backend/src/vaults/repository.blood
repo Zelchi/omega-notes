@@ -151,76 +151,105 @@ pub fn stage_vault_deletion(directory: str, vault: Vault) -> Option<VaultDeletio
     .Some(VaultDeletionStage { source_path, quarantine_path, manifest_path })
 }
 
-pub fn recover_vault_deletions(directory: str, registry: VaultRegistry) needs { std.sys.Fs } fails { VaultError } {
-    let vaults_directory: str = std.path.join(directory, "vaults")
-    if !omega_notes.storage.is_safe_directory(vaults_directory) {
+priv fn registry_contains_vault(registry: VaultRegistry, vault_id: str) -> bool {
+    for vault in registry.vaults {
+        if vault.id == vault_id {
+            return true
+        }
+    }
+    false
+}
+
+priv fn restore_interrupted_vault(
+    stage_path: str,
+    source_path: str,
+    manifest_path: str,
+    has_manifest: bool,
+) -> () needs { std.sys.Fs } fails { VaultError } {
+    if omega_notes.storage.file_exists(source_path.clone()) {
+        fail verr("O vault existe na pasta original e na área de recuperação.")
+    }
+    try { std.sys.Fs.rename(stage_path, source_path)? } catch {
+        std.sys.IoError { .. } => fail verr("Não foi possível restaurar o vault interrompido."),
+    }
+    if has_manifest {
+        try { std.sys.Fs.remove(manifest_path)? } catch { std.sys.IoError { .. } => {} }
+    }
+}
+
+priv fn finish_interrupted_deletion(stage_path: str, manifest_path: str) -> () needs { std.sys.Fs } fails { VaultError } {
+    try { std.sys.Fs.remove_tree(stage_path)? } catch {
+        std.sys.IoError { .. } => fail verr("Não foi possível finalizar a exclusão interrompida."),
+    }
+    try { std.sys.Fs.remove(manifest_path)? } catch { std.sys.IoError { .. } => {} }
+}
+
+priv fn recover_vault_stage(
+    vaults_directory: str,
+    name: str,
+    registry: VaultRegistry,
+) -> () needs { std.sys.Fs } fails { VaultError } {
+    if !name.starts_with(".vault-delete-") || !name.ends_with(".deleting") {
         return
     }
-    let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(vaults_directory)? } catch {
+    let vault_id: str = name[14..name.len() - 9].clone()
+    if !valid_canonical_uuid(vault_id.clone()) {
+        fail verr("Pasta de recuperação de vault inválida.")
+    }
+    let stage_path: str = std.path.join(vaults_directory.clone(), name.clone())
+    if !omega_notes.storage.is_safe_directory(stage_path.clone()) {
+        fail verr("Pasta de recuperação de vault inválida.")
+    }
+    let source_path: str = std.path.join(vaults_directory.clone(), vault_id.clone())
+    let manifest_path: str = vault_deletion_manifest_path(vaults_directory.clone(), vault_id.clone())
+    let has_manifest: bool = omega_notes.storage.file_exists(manifest_path.clone())
+    if has_manifest {
+        read_vault_deletion_manifest(manifest_path.clone(), vault_id.clone())?
+    }
+    if registry_contains_vault(registry, vault_id.clone()) {
+        restore_interrupted_vault(stage_path, source_path, manifest_path, has_manifest)?
+    } else if has_manifest {
+        finish_interrupted_deletion(stage_path, manifest_path)?
+    }
+}
+
+priv fn cleanup_vault_manifest(
+    vaults_directory: str,
+    name: str,
+) -> () needs { std.sys.Fs } fails { VaultError } {
+    if !name.starts_with(".vault-delete-") || !name.ends_with(".json") {
+        return
+    }
+    let vault_id: str = name[14..name.len() - 5].clone()
+    if !valid_canonical_uuid(vault_id.clone()) {
+        fail verr("Manifesto de recuperação de vault inválido.")
+    }
+    let manifest_path: str = std.path.join(vaults_directory.clone(), name.clone())
+    read_vault_deletion_manifest(manifest_path.clone(), vault_id.clone())?
+    let stage_path: str = std.path.join(vaults_directory, ".vault-delete-${vault_id}.deleting")
+    if !omega_notes.storage.file_exists(stage_path) {
+        try { std.sys.Fs.remove(manifest_path)? } catch {
+            std.sys.IoError { .. } => fail verr("Não foi possível limpar os dados de recuperação."),
+        }
+    }
+}
+
+pub fn recover_vault_deletions(directory: str, registry: VaultRegistry) needs { std.sys.Fs } fails { VaultError } {
+    let vaults_directory: str = std.path.join(directory, "vaults")
+    if !omega_notes.storage.is_safe_directory(vaults_directory.clone()) {
+        return
+    }
+    let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(vaults_directory.clone())? } catch {
         std.sys.IoError { .. } => fail verr("Não foi possível recuperar exclusões de vault."),
     }
     for entry in entries {
-        let name: str = entry.name.clone()
-        if !name.starts_with(".vault-delete-") || !name.ends_with(".deleting") {
-            continue
-        }
-        let vault_id: str = name[14..name.len() - 9].clone()
-        if !valid_canonical_uuid(vault_id) {
-            fail verr("Pasta de recuperação de vault inválida.")
-        }
-        let stage_path: str = std.path.join(vaults_directory, name.clone())
-        if !omega_notes.storage.is_safe_directory(stage_path) {
-            fail verr("Pasta de recuperação de vault inválida.")
-        }
-        let source_path: str = std.path.join(vaults_directory, vault_id.clone())
-        let manifest_path: str = vault_deletion_manifest_path(vaults_directory, vault_id.clone())
-        let has_manifest: bool = omega_notes.storage.file_exists(manifest_path)
-        if has_manifest {
-            read_vault_deletion_manifest(manifest_path, vault_id)?
-        }
-        let in_registry: bool = false
-        for vault in registry.vaults {
-            if vault.id == vault_id {
-                in_registry = true
-            }
-        }
-        if in_registry {
-            if omega_notes.storage.file_exists(source_path) {
-                fail verr("O vault existe na pasta original e na área de recuperação.")
-            }
-            try { std.sys.Fs.rename(stage_path, source_path)? } catch {
-                std.sys.IoError { .. } => fail verr("Não foi possível restaurar o vault interrompido."),
-            }
-            if has_manifest {
-                try { std.sys.Fs.remove(manifest_path)? } catch { std.sys.IoError { .. } => {} }
-            }
-        } else if has_manifest {
-            try { std.sys.Fs.remove_tree(stage_path)? } catch {
-                std.sys.IoError { .. } => fail verr("Não foi possível finalizar a exclusão interrompida."),
-            }
-            try { std.sys.Fs.remove(manifest_path)? } catch { std.sys.IoError { .. } => {} }
-        }
+        recover_vault_stage(vaults_directory.clone(), entry.name.clone(), registry.clone())?
     }
-    let entries2: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(vaults_directory)? } catch {
+    let entries2: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(vaults_directory.clone())? } catch {
         std.sys.IoError { .. } => fail verr("Não foi possível ler as pastas de vault."),
     }
     for entry in entries2 {
-        let name: str = entry.name.clone()
-        if !name.starts_with(".vault-delete-") || !name.ends_with(".json") {
-            continue
-        }
-        let vault_id: str = name[14..name.len() - 5].clone()
-        if !valid_canonical_uuid(vault_id) {
-            fail verr("Manifesto de recuperação de vault inválido.")
-        }
-        let manifest_path: str = std.path.join(vaults_directory, name.clone())
-        read_vault_deletion_manifest(manifest_path, vault_id.clone())?
-        let stage_path: str = std.path.join(vaults_directory, ".vault-delete-${vault_id}.deleting")
-        if !omega_notes.storage.file_exists(stage_path) {
-            try { std.sys.Fs.remove(manifest_path)? } catch {
-                std.sys.IoError { .. } => fail verr("Não foi possível limpar os dados de recuperação."),
-            }
-        }
+        cleanup_vault_manifest(vaults_directory.clone(), entry.name.clone())?
     }
 }
 
@@ -251,17 +280,33 @@ pub fn remove_vault_backups_directory(directory: str, vault_id: str) needs { std
     }
 }
 
+priv fn vault_file_stats(path: str) -> (u64, u64) needs { std.sys.Fs } fails { VaultError } {
+    let info: std.sys.Stat = try { std.sys.Fs.lstat(path)? } catch {
+        std.sys.IoError { .. } => fail verr("Não foi possível ler os dados de um arquivo do vault."),
+    }
+    if !(info.kind is .File) {
+        return (0u64, 0u64)
+    }
+    let ns: i64 = info.modified.ns
+    let modified_ms: u64 = if ns > 0 {
+        (ns / 1_000_000).to_u64()
+    } else {
+        0u64
+    }
+    (info.len, modified_ms)
+}
+
 pub fn vault_storage_stats(directory: str) -> (u64, u64) needs { std.sys.Fs } fails { VaultError } {
     let pending: Vec<str> = [directory.clone()]
     let storage_bytes: u64 = 0
     let last_modified_at: u64 = 0
     while pending.len() > 0 {
         let current: str = pending.pop() ?? ""
-        let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(current)? } catch {
+        let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(current.clone())? } catch {
             std.sys.IoError { .. } => fail verr("Não foi possível ler os arquivos do vault."),
         }
         for entry in entries {
-            let path: str = std.path.join(current, entry.name.clone())
+            let path: str = std.path.join(current.clone(), entry.name.clone())
             if entry.kind is .Dir {
                 pending.push(path)
                 continue
@@ -269,20 +314,10 @@ pub fn vault_storage_stats(directory: str) -> (u64, u64) needs { std.sys.Fs } fa
             if !(entry.kind is .File) {
                 continue
             }
-            let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch {
-                std.sys.IoError { .. } => fail verr("Não foi possível ler os dados de um arquivo do vault."),
-            }
-            if st is .Some(info) {
-                if info.kind is .File {
-                    storage_bytes += info.len
-                    let ns: i64 = info.modified.ns
-                    if ns > 0 {
-                        let ms: u64 = (ns / 1_000_000).to_u64()
-                        if ms > last_modified_at {
-                            last_modified_at = ms
-                        }
-                    }
-                }
+            let (bytes, modified_ms) = vault_file_stats(path)?
+            storage_bytes += bytes
+            if modified_ms > last_modified_at {
+                last_modified_at = modified_ms
             }
         }
     }

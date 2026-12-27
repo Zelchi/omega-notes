@@ -100,41 +100,47 @@ pub fn find_identical_image(images: str, bytes: [u8]) -> Option<str> needs { std
     }
     for entry in entries {
         let path: str = std.path.join(images, entry.name.clone())
-        let extension: Option<str> = omega_notes.notes.note_file_extension(path)
+        let extension: Option<str> = image_entry_extension(path)
         if extension is .None {
             continue
         }
-        let allowed: bool = false
-        for candidate in IMAGE_EXTENSIONS {
-            if extension == .Some(candidate.clone()) {
-                allowed = true
-            }
-        }
-        if !allowed {
-            continue
-        }
         let stem: str = omega_notes.notes.note_file_stem(path) ?? ""
-        let canonical: bool = try {
-            let parsed: std.Uuid = std.Uuid.parse(stem)?
-            parsed.text() == stem
-        } catch {
-            std.Malformed { .. } => false,
-        }
-        if !canonical {
+        if !omega_notes.util.canonical_uuid(stem) {
             continue
         }
-        if !omega_notes.storage.is_safe_regular_file(path) {
-            continue
-        }
-        let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch { std.sys.IoError { .. } => .None }
-        if st is .Some(info) && info.len == bytes.len() {
-            let existing: Option<Vec<u8>> = omega_notes.storage.read_optional(path)
-            if existing is .Some(data) && data == bytes {
-                return .Some(stem)
-            }
+        if file_matches_bytes(path, bytes) {
+            return .Some(stem)
         }
     }
     .None
+}
+
+priv fn image_entry_extension(path: str) -> Option<str> {
+    let extension: Option<str> = omega_notes.notes.note_file_extension(path)
+    if extension is .None {
+        return .None
+    }
+    let value: str = extension ?? ""
+    for candidate in IMAGE_EXTENSIONS {
+        if value == candidate.clone() {
+            return .Some(value)
+        }
+    }
+    .None
+}
+
+priv fn file_matches_bytes(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    if !omega_notes.storage.is_safe_regular_file(path) {
+        return false
+    }
+    let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch { std.sys.IoError { .. } => .None }
+    if st is .Some(info) && info.len == bytes.len() {
+        let existing: Option<Vec<u8>> = omega_notes.storage.read_optional(path)
+        if existing is .Some(data) && data == bytes {
+            return true
+        }
+    }
+    false
 }
 
 pub fn store_unique_bytes(

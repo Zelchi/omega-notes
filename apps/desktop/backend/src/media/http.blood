@@ -119,13 +119,7 @@ pub fn parse_byte_range(header: Option<str>, size: u64) -> RangeResult {
     if size == 0 {
         return .Invalid
     }
-    let eq_opt: Option<u64> = .None
-    for i in 0..text.len() {
-        if text.byte(i) == '=' {
-            eq_opt = .Some(i)
-            break
-        }
-    }
+    let eq_opt: Option<u64> = find_byte(text, '=')
     if eq_opt is .None {
         return .Invalid
     }
@@ -135,13 +129,7 @@ pub fn parse_byte_range(header: Option<str>, size: u64) -> RangeResult {
     if std.text.ascii_lower_str(unit) != "bytes" || range.contains(",") {
         return .Invalid
     }
-    let dash_opt: Option<u64> = .None
-    for i in 0..range.len() {
-        if range.byte(i) == '-' {
-            dash_opt = .Some(i)
-            break
-        }
-    }
+    let dash_opt: Option<u64> = find_byte(range, '-')
     if dash_opt is .None {
         return .Invalid
     }
@@ -149,30 +137,75 @@ pub fn parse_byte_range(header: Option<str>, size: u64) -> RangeResult {
     let start_part: str = range[0..dash].clone()
     let end_part: str = range[dash + 1..].clone()
     if start_part.is_empty() {
-        if end_part.is_empty() {
-            return .Invalid
-        }
-        let suffix: u64 = std.num.parse_u64(end_part) catch { std.Malformed { .. } => return .Invalid, std.Overflow { .. } => return .Invalid }
-        if suffix == 0 {
-            return .Invalid
-        }
-        let start: u64 = if suffix >= size { 0 } else { size - suffix }
-        return .Range { start, end: size - 1 }
+        return parse_suffix_range(end_part, size)
     }
-    let start: u64 = std.num.parse_u64(start_part) catch { std.Malformed { .. } => return .Invalid, std.Overflow { .. } => return .Invalid }
+    parse_start_end_range(start_part, end_part, size)
+}
+
+priv fn find_byte(text: str, needle: u8) -> Option<u64> {
+    for i in 0..text.len() {
+        if text.byte(i) == needle {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn parse_range_u64(text: str) -> Option<u64> {
+    try {
+        .Some(std.num.parse_u64(text)?)
+    } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+}
+
+priv fn parse_suffix_range(end_part: str, size: u64) -> RangeResult {
+    if end_part.is_empty() {
+        return .Invalid
+    }
+    let suffix_opt: Option<u64> = parse_range_u64(end_part)
+    if suffix_opt is .None {
+        return .Invalid
+    }
+    let suffix: u64 = suffix_opt ?? 0
+    if suffix == 0 {
+        return .Invalid
+    }
+    let start: u64 = if suffix >= size { 0 } else { size - suffix }
+    .Range { start, end: size - 1 }
+}
+
+priv fn parse_start_end_range(start_part: str, end_part: str, size: u64) -> RangeResult {
+    let start_opt: Option<u64> = parse_range_u64(start_part)
+    if start_opt is .None {
+        return .Invalid
+    }
+    let start: u64 = start_opt ?? 0
     if start >= size {
         return .Invalid
     }
-    let end: u64 = if end_part.is_empty() {
-        size - 1
-    } else {
-        let parsed: u64 = std.num.parse_u64(end_part) catch { std.Malformed { .. } => return .Invalid, std.Overflow { .. } => return .Invalid }
-        if parsed >= size { size - 1 } else { parsed }
+    let end_opt: Option<u64> = parse_range_end(end_part, size)
+    if end_opt is .None {
+        return .Invalid
     }
+    let end: u64 = end_opt ?? 0
     if end < start {
         return .Invalid
     }
     .Range { start, end }
+}
+
+priv fn parse_range_end(end_part: str, size: u64) -> Option<u64> {
+    if end_part.is_empty() {
+        return .Some(size - 1)
+    }
+    let parsed_opt: Option<u64> = parse_range_u64(end_part)
+    if parsed_opt is .None {
+        return .None
+    }
+    let parsed: u64 = parsed_opt ?? 0
+    .Some(if parsed >= size { size - 1 } else { parsed })
 }
 
 pub fn respond_empty(status: str, headers: Vec<str>) -> Vec<u8> {
@@ -226,81 +259,38 @@ pub fn prepare_media_response(
     resolve_media_path: (str, str) -> Option<str>,
 ) -> (std.bytes.Bytes, Option<(str, u64, u64, bool)>) needs { std.sys.Fs } {
     if request.len() > MAX_REQUEST_BYTES {
-        return (bytes_from_vec(respond_empty("431 Request Header Fields Too Large", [])), .None)
+        return media_error_response("431 Request Header Fields Too Large", [])
     }
-    let sep_opt: Option<u64> = .None
-    for i in 0..request.len() {
-        if i + 4 <= request.len() && request.byte(i) == '\r' && request.byte(i+1) == '\n' && request.byte(i+2) == '\r' && request.byte(i+3) == '\n' {
-            sep_opt = .Some(i)
-            break
-        }
-    }
+    let sep_opt: Option<u64> = find_header_end(request)
     if sep_opt is .None {
-        return (bytes_from_vec(respond_empty("400 Bad Request", [])), .None)
+        return media_error_response("400 Bad Request", [])
     }
     let head_end: u64 = sep_opt ?? 0
     let head: str = request[0..head_end].clone()
-    let lines: Vec<str> = head.lines()
-    if lines.len() == 0 {
-        return (bytes_from_vec(respond_empty("400 Bad Request", [])), .None)
+    let request_line_opt: Option<(str, str)> = parse_request_line(head.clone())
+    if request_line_opt is .None {
+        return media_error_response("400 Bad Request", [])
     }
-    let request_line: str = lines[0].clone()
-    let parts: Vec<str> = request_line.split_whitespace()
-    if parts.len() != 3 {
-        return (bytes_from_vec(respond_empty("400 Bad Request", [])), .None)
-    }
-    let method: str = parts[0].clone()
-    let path: str = parts[1].clone()
-    let version: str = parts[2].clone()
-    if path.is_empty() || (version != "HTTP/1.0" && version != "HTTP/1.1") {
-        return (bytes_from_vec(respond_empty("400 Bad Request", [])), .None)
-    }
+    let (method, path) = request_line_opt ?? ("", "")
     if method != "GET" && method != "HEAD" && method != "OPTIONS" {
-        return (bytes_from_vec(respond_empty("405 Method Not Allowed", ["Allow: GET, HEAD, OPTIONS"])), .None)
+        return media_error_response("405 Method Not Allowed", ["Allow: GET, HEAD, OPTIONS"])
     }
-    let range_header: Option<str> = .None
-    for i in 1..lines.len() {
-        let line: str = lines[i].clone()
-        if line.is_empty() {
-            break
-        }
-        if line.starts_with(" ") || line.starts_with("\t") {
-            return (bytes_from_vec(respond_empty("400 Bad Request", [])), .None)
-        }
-        let colon_opt: Option<u64> = .None
-        for j in 0..line.len() {
-            if line.byte(j) == ':' {
-                colon_opt = .Some(j)
-                break
-            }
-        }
-        if colon_opt is .None {
-            return (bytes_from_vec(respond_empty("400 Bad Request", [])), .None)
-        }
-        let colon: u64 = colon_opt ?? 0
-        let name: str = line[0..colon].clone()
-        let value: str = line[colon + 1..].trim().clone()
-        if !valid_header_name(name.clone()) {
-            return (bytes_from_vec(respond_empty("400 Bad Request", [])), .None)
-        }
-        if std.text.ascii_lower_str(name) == "range" {
-            if range_header is .Some(_) {
-                return (bytes_from_vec(respond_empty("400 Bad Request", [])), .None)
-            }
-            range_header = .Some(value)
-        }
+    let headers_opt: Option<Option<str>> = parse_request_headers(head)
+    if headers_opt is .None {
+        return media_error_response("400 Bad Request", [])
     }
+    let range_header: Option<str> = headers_opt ?? .None
     if parse_music_path(path.clone(), token.clone()) is .Some(_) {
-        return (bytes_from_vec(respond_empty("502 Bad Gateway", [])), .None)
+        return media_error_response("502 Bad Gateway", [])
     }
     let parsed_opt = parse_media_path(path.clone(), token)
     if parsed_opt is .None {
-        return (bytes_from_vec(respond_empty("404 Not Found", [])), .None)
+        return media_error_response("404 Not Found", [])
     }
     let (media_type, media_id, extension) = parsed_opt ?? ("", "", "")
     if method == "OPTIONS" {
         if media_type != "pdf" || resolve_media_path(media_id.clone(), media_type.clone()) is .None {
-            return (bytes_from_vec(respond_empty("404 Not Found", [])), .None)
+            return media_error_response("404 Not Found", [])
         }
         return (bytes_from_vec(respond_empty("204 No Content", [
             "Access-Control-Allow-Origin: *",
@@ -309,33 +299,129 @@ pub fn prepare_media_response(
             "Access-Control-Max-Age: 600",
         ])), .None)
     }
-    let media_path_opt: Option<str> = resolve_media_path(media_id.clone(), media_type.clone())
-    if media_path_opt is .None {
-        return (bytes_from_vec(respond_empty("404 Not Found", [])), .None)
+    let media_opt: Option<(str, u64)> = open_media_metadata(
+        media_id.clone(),
+        media_type.clone(),
+        extension.clone(),
+        resolve_media_path,
+    )
+    if media_opt is .None {
+        return media_error_response("404 Not Found", [])
     }
-    let media_path: str = media_path_opt ?? ""
-    let actual_ext: str = omega_notes.notes.note_file_extension(media_path.clone()) ?? ""
-    if std.text.ascii_lower_str(actual_ext) != std.text.ascii_lower_str(extension.clone()) {
-        return (bytes_from_vec(respond_empty("404 Not Found", [])), .None)
-    }
-    let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(media_path.clone())?) } catch { std.sys.IoError { .. } => .None }
-    if st_opt is .None {
-        return (bytes_from_vec(respond_empty("404 Not Found", [])), .None)
-    }
-    let st: std.sys.Stat = st_opt ?? std.sys.Stat { kind: .Other, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 }
-    if !(st.kind is .File) {
-        return (bytes_from_vec(respond_empty("404 Not Found", [])), .None)
-    }
-    let size: u64 = st.len
+    let (media_path, size) = media_opt ?? ("", 0u64)
     let range: RangeResult = parse_byte_range(range_header, size)
     if range is .Invalid {
-        return (bytes_from_vec(respond_empty("416 Range Not Satisfiable", ["Content-Range: bytes */${size}"])), .None)
+        return media_error_response("416 Range Not Satisfiable", ["Content-Range: bytes */${size}"])
     }
     let mime_opt = media_content_type(media_type.clone(), extension.clone())
     if mime_opt is .None {
-        return (bytes_from_vec(respond_empty("415 Unsupported Media Type", [])), .None)
+        return media_error_response("415 Unsupported Media Type", [])
     }
     let mime: str = mime_opt ?? "application/octet-stream"
+    let (status, rstart, rend, length) = response_range_plan(range, size)
+    let cors: str = media_cors_header(media_type.clone())
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("HTTP/1.1 ${status}\r\nContent-Type: ${mime}\r\nContent-Length: ${length}\r\nAccept-Ranges: bytes\r\nX-Content-Type-Options: nosniff\r\n${cors}Connection: close\r\n")
+    if range is .Range {
+        out.push_str("Content-Range: bytes ${rstart}-${rend}/${size}\r\n")
+    }
+    out.push_str("\r\n")
+    let include_body: bool = method != "HEAD" && length > 0u64
+    (out, .Some((media_path, rstart, length, include_body)))
+}
+
+priv fn media_error_response(
+    status: str,
+    headers: Vec<str>,
+) -> (std.bytes.Bytes, Option<(str, u64, u64, bool)>) {
+    (bytes_from_vec(respond_empty(status, headers)), .None)
+}
+
+priv fn find_header_end(request: str) -> Option<u64> {
+    for i in 0..request.len() {
+        if i + 4 <= request.len() && request.byte(i) == '\r' && request.byte(i+1) == '\n' && request.byte(i+2) == '\r' && request.byte(i+3) == '\n' {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn parse_request_line(head: str) -> Option<(str, str)> {
+    let lines: Vec<str> = head.lines()
+    if lines.len() == 0 {
+        return .None
+    }
+    let parts: Vec<str> = lines[0].split_whitespace()
+    if parts.len() != 3 {
+        return .None
+    }
+    let method: str = parts[0].clone()
+    let path: str = parts[1].clone()
+    let version: str = parts[2].clone()
+    if path.is_empty() || (version != "HTTP/1.0" && version != "HTTP/1.1") {
+        return .None
+    }
+    .Some((method, path))
+}
+
+priv fn parse_request_headers(head: str) -> Option<Option<str>> {
+    let lines: Vec<str> = head.lines()
+    let range_header: Option<str> = .None
+    for i in 1..lines.len() {
+        let line: str = lines[i].clone()
+        if line.is_empty() {
+            break
+        }
+        if line.starts_with(" ") || line.starts_with("\t") {
+            return .None
+        }
+        let colon_opt: Option<u64> = find_byte(line.clone(), ':')
+        if colon_opt is .None {
+            return .None
+        }
+        let colon: u64 = colon_opt ?? 0
+        let name: str = line[0..colon].clone()
+        let value: str = line[colon + 1..].trim().clone()
+        if !valid_header_name(name.clone()) {
+            return .None
+        }
+        if std.text.ascii_lower_str(name) == "range" {
+            if range_header is .Some(_) {
+                return .None
+            }
+            range_header = .Some(value)
+        }
+    }
+    .Some(range_header)
+}
+
+priv fn open_media_metadata(
+    media_id: str,
+    media_type: str,
+    extension: str,
+    resolve_media_path: (str, str) -> Option<str>,
+) -> Option<(str, u64)> needs { std.sys.Fs } {
+    let media_path_opt: Option<str> = resolve_media_path(media_id, media_type)
+    if media_path_opt is .None {
+        return .None
+    }
+    let media_path: str = media_path_opt ?? ""
+    let actual_ext: str = omega_notes.notes.note_file_extension(media_path.clone()) ?? ""
+    if std.text.ascii_lower_str(actual_ext) != std.text.ascii_lower_str(extension) {
+        return .None
+    }
+    let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(media_path.clone())?) } catch { std.sys.IoError { .. } => .None }
+    if st_opt is .None {
+        return .None
+    }
+    let st: std.sys.Stat = st_opt ?? std.sys.Stat { kind: .Other, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 }
+    if !(st.kind is .File) {
+        return .None
+    }
+    .Some((media_path, st.len))
+}
+
+priv fn response_range_plan(range: RangeResult, size: u64) -> (str, u64, u64, u64) {
     let status: str = if range is .Range { "206 Partial Content" } else { "200 OK" }
     let rstart: u64 = 0
     let rend: u64 = if size > 0 { size - 1 } else { 0 }
@@ -345,19 +431,15 @@ pub fn prepare_media_response(
         .Invalid => {}
     }
     let length: u64 = if size == 0 { 0 } else { rend - rstart + 1 }
-    let cors: str = if media_type == "video" {
+    (status, rstart, rend, length)
+}
+
+priv fn media_cors_header(media_type: str) -> str {
+    if media_type == "video" {
         "Access-Control-Allow-Origin: *\r\n"
     } else if media_type == "pdf" {
         "Access-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: Accept-Ranges, Content-Length, Content-Range\r\n"
     } else {
         ""
     }
-    let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    out.push_str("HTTP/1.1 ${status}\r\nContent-Type: ${mime}\r\nContent-Length: ${length}\r\nAccept-Ranges: bytes\r\nX-Content-Type-Options: nosniff\r\n${cors}Connection: close\r\n")
-    if range is .Range {
-        out.push_str("Content-Range: bytes ${rstart}-${rend}/${size}\r\n")
-    }
-    out.push_str("\r\n")
-    let include_body: bool = method != "HEAD" && length > 0u64
-    (out, .Some((media_path, rstart, length, include_body)))
 }

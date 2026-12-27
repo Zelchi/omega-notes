@@ -124,113 +124,178 @@ pub fn media_extension_ok(media_type: str, extension: str) -> bool {
     supported_media_extension(media_type, extension)
 }
 
+priv fn catalog_note_for_path(path: str) -> Option<(str, str, NoteDocument)> needs { std.sys.Fs } {
+    if note_file_extension(path.clone()) != .Some("omega") {
+        return .None
+    }
+    if !stat_is_regular_file(path.clone()) || lstat_is_symlink(path.clone()) {
+        return .None
+    }
+    let id: str = note_file_stem(path.clone()) ?? ""
+    try { validate_note_id(id.clone())? } catch { NoteError { .. } => return .None }
+    let stored: str = try { std.sys.Fs.read_text(path.clone())? } catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None,
+    }
+    let note: OmegaNoteFile = try { decode_note_file(stored)? } catch { NoteError { .. } => return .None }
+    if note.format != "omega-page" || note.version != 2 || note.id != id {
+        return .None
+    }
+    .Some((id, note.title.clone(), note.document.clone()))
+}
+
+priv fn collect_text_element_media(
+    mut catalog: Vec<NoteMediaCatalogItem>,
+    note_id: str,
+    note_title: str,
+    element: NoteElement,
+) {
+    match element {
+        .Image { id: element_id, image_id, .. } => {
+            if valid_uuid(element_id.clone()) && valid_uuid(image_id.clone()) {
+                catalog.push(NoteMediaCatalogItem {
+                    note_id: note_id.clone(),
+                    note_title: note_title.clone(),
+                    element_id: element_id.clone(),
+                    source: .Image { image_id: image_id.clone() },
+                })
+            }
+        }
+        .Audio { id: element_id, audio_id, extension, .. } => {
+            if valid_uuid(element_id.clone()) && valid_uuid(audio_id.clone())
+                && media_extension_ok("audio", extension.clone())
+            {
+                catalog.push(NoteMediaCatalogItem {
+                    note_id: note_id.clone(),
+                    note_title: note_title.clone(),
+                    element_id: element_id.clone(),
+                    source: .Audio { audio_id: audio_id.clone(), extension: extension.clone() },
+                })
+            }
+        }
+        .Video { id: element_id, video_id, extension, .. } => {
+            if valid_uuid(element_id.clone()) && valid_uuid(video_id.clone())
+                && media_extension_ok("video", extension.clone())
+            {
+                catalog.push(NoteMediaCatalogItem {
+                    note_id: note_id.clone(),
+                    note_title: note_title.clone(),
+                    element_id: element_id.clone(),
+                    source: .Video { video_id: video_id.clone(), extension: extension.clone() },
+                })
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn collect_canvas_image_media(
+    mut catalog: Vec<NoteMediaCatalogItem>,
+    note_id: str,
+    note_title: str,
+    element: CanvasElement,
+) {
+    if element.image_id is .Some(image_id) {
+        if valid_uuid(element.id.clone()) && valid_uuid(image_id.clone()) {
+            catalog.push(NoteMediaCatalogItem {
+                note_id: note_id.clone(),
+                note_title: note_title.clone(),
+                element_id: element.id.clone(),
+                source: .Image { image_id: image_id.clone() },
+            })
+        }
+    }
+}
+
+priv fn collect_canvas_audio_media(
+    mut catalog: Vec<NoteMediaCatalogItem>,
+    note_id: str,
+    note_title: str,
+    element: CanvasElement,
+) {
+    if element.audio_id is .Some(audio_id) && element.extension is .Some(extension) {
+        if valid_uuid(element.id.clone()) && valid_uuid(audio_id.clone())
+            && media_extension_ok("audio", extension.clone())
+        {
+            catalog.push(NoteMediaCatalogItem {
+                note_id: note_id.clone(),
+                note_title: note_title.clone(),
+                element_id: element.id.clone(),
+                source: .Audio { audio_id: audio_id.clone(), extension: extension.clone() },
+            })
+        }
+    }
+}
+
+priv fn collect_canvas_video_media(
+    mut catalog: Vec<NoteMediaCatalogItem>,
+    note_id: str,
+    note_title: str,
+    element: CanvasElement,
+) {
+    if element.video_id is .Some(video_id) && element.extension is .Some(extension) {
+        if valid_uuid(element.id.clone()) && valid_uuid(video_id.clone())
+            && media_extension_ok("video", extension.clone())
+        {
+            catalog.push(NoteMediaCatalogItem {
+                note_id: note_id.clone(),
+                note_title: note_title.clone(),
+                element_id: element.id.clone(),
+                source: .Video { video_id: video_id.clone(), extension: extension.clone() },
+            })
+        }
+    }
+}
+
+priv fn collect_canvas_element_media(
+    mut catalog: Vec<NoteMediaCatalogItem>,
+    note_id: str,
+    note_title: str,
+    element: CanvasElement,
+) {
+    if element.element_type == CanvasElementType.Image {
+        collect_canvas_image_media(mut catalog, note_id, note_title, element)
+        return
+    }
+    if element.element_type == CanvasElementType.Audio {
+        collect_canvas_audio_media(mut catalog, note_id, note_title, element)
+        return
+    }
+    if element.element_type == CanvasElementType.Video {
+        collect_canvas_video_media(mut catalog, note_id, note_title, element)
+    }
+}
+
+priv fn collect_note_document_media(
+    mut catalog: Vec<NoteMediaCatalogItem>,
+    note_id: str,
+    note_title: str,
+    document: NoteDocument,
+) {
+    match document {
+        .Text { elements, .. } => {
+            for element in elements {
+                collect_text_element_media(mut catalog, note_id.clone(), note_title.clone(), element)
+            }
+        }
+        .Canvas { elements, .. } => {
+            for element in elements {
+                collect_canvas_element_media(mut catalog, note_id.clone(), note_title.clone(), element)
+            }
+        }
+    }
+}
+
 pub fn list_note_media(directory: str) -> Vec<NoteMediaCatalogItem> needs { std.sys.Fs } fails { NoteError } {
     let (paths, _) = note_paths(directory)?
     let catalog: Vec<NoteMediaCatalogItem> = Vec.new()
     for path in paths {
-        if note_file_extension(path) != .Some("omega") {
-            continue
-        }
-        if !stat_is_regular_file(path) || lstat_is_symlink(path) {
-            continue
-        }
-        let id: str = note_file_stem(path) ?? ""
-        let bad_id: bool = try { validate_note_id(id)?; false } catch { NoteError { .. } => true }
-        if bad_id {
-            continue
-        }
-        let stored: str = try { std.sys.Fs.read_text(path)? } catch {
-            std.sys.IoError { .. } => continue,
-            std.Malformed { .. } => continue,
-        }
-        let note: OmegaNoteFile = try { decode_note_file(stored)? } catch { NoteError { .. } => continue }
-        if note.format != "omega-page" || note.version != 2 || note.id != id {
-            continue
-        }
-        match note.document {
-            .Text { elements, .. } => {
-                for element in elements {
-                    match element {
-                        .Image { id: element_id, image_id, .. } => {
-                            if valid_uuid(element_id) && valid_uuid(image_id) {
-                                catalog.push(NoteMediaCatalogItem {
-                                    note_id: id.clone(),
-                                    note_title: note.title.clone(),
-                                    element_id: element_id.clone(),
-                                    source: .Image { image_id: image_id.clone() },
-                                })
-                            }
-                        }
-                        .Audio { id: element_id, audio_id, extension, .. } => {
-                            if valid_uuid(element_id) && valid_uuid(audio_id)
-                                && media_extension_ok("audio", extension)
-                            {
-                                catalog.push(NoteMediaCatalogItem {
-                                    note_id: id.clone(),
-                                    note_title: note.title.clone(),
-                                    element_id: element_id.clone(),
-                                    source: .Audio { audio_id: audio_id.clone(), extension: extension.clone() },
-                                })
-                            }
-                        }
-                        .Video { id: element_id, video_id, extension, .. } => {
-                            if valid_uuid(element_id) && valid_uuid(video_id)
-                                && media_extension_ok("video", extension)
-                            {
-                                catalog.push(NoteMediaCatalogItem {
-                                    note_id: id.clone(),
-                                    note_title: note.title.clone(),
-                                    element_id: element_id.clone(),
-                                    source: .Video { video_id: video_id.clone(), extension: extension.clone() },
-                                })
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+        match catalog_note_for_path(path) {
+            .Some(entry) => {
+                let (id, title, document) = entry
+                collect_note_document_media(mut catalog, id, title, document)
             }
-            .Canvas { elements, .. } => {
-                for element in elements {
-                    if element.element_type == CanvasElementType.Image {
-                        if element.image_id is .Some(image_id) {
-                            if valid_uuid(element.id) && valid_uuid(image_id) {
-                                catalog.push(NoteMediaCatalogItem {
-                                    note_id: id.clone(),
-                                    note_title: note.title.clone(),
-                                    element_id: element.id.clone(),
-                                    source: .Image { image_id: image_id.clone() },
-                                })
-                            }
-                        }
-                    } else if element.element_type == CanvasElementType.Audio {
-                        if element.audio_id is .Some(audio_id) && element.extension is .Some(extension) {
-                            if valid_uuid(element.id) && valid_uuid(audio_id)
-                                && media_extension_ok("audio", extension)
-                            {
-                                catalog.push(NoteMediaCatalogItem {
-                                    note_id: id.clone(),
-                                    note_title: note.title.clone(),
-                                    element_id: element.id.clone(),
-                                    source: .Audio { audio_id: audio_id.clone(), extension: extension.clone() },
-                                })
-                            }
-                        }
-                    } else if element.element_type == CanvasElementType.Video {
-                        if element.video_id is .Some(video_id) && element.extension is .Some(extension) {
-                            if valid_uuid(element.id) && valid_uuid(video_id)
-                                && media_extension_ok("video", extension)
-                            {
-                                catalog.push(NoteMediaCatalogItem {
-                                    note_id: id.clone(),
-                                    note_title: note.title.clone(),
-                                    element_id: element.id.clone(),
-                                    source: .Video { video_id: video_id.clone(), extension: extension.clone() },
-                                })
-                            }
-                        }
-                    }
-                }
-            }
+            .None => {},
         }
     }
     catalog

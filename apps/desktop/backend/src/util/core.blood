@@ -50,6 +50,38 @@ pub enum LineRead {
     Missing,
 }
 
+priv fn has_newline_from(view: [u8], start: u64) -> bool {
+    let i: u64 = start
+    while i < view.len() {
+        if view[i] == '\n' {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn recv_nonblocking(
+    fd: std.os.Fd,
+    mut data: std.bytes.Bytes,
+    max_bytes: u64,
+) -> Option<u64> needs { std.sys.Net } {
+    try {
+        let n: u64 = std.sys.Net.recv_upto(fd, mut data, max_bytes)?
+        if n == 0u64 { .None } else { .Some(n) }
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .WouldBlock || kind is .TimedOut { .Some(0u64) } else { .None },
+    }
+}
+
+priv fn finish_net_line_read(data: std.bytes.Bytes, got_line: bool) -> LineRead {
+    if !got_line {
+        return .Missing
+    }
+    let text: str = data.to_str() catch { std.Malformed { .. } => return .Malformed }
+    .Line { text }
+}
+
 pub fn read_net_line_nonblocking(
     fd: std.os.Fd,
     max_bytes: u64,
@@ -63,31 +95,18 @@ pub fn read_net_line_nonblocking(
     let closed: bool = false
     while !got_line && !closed && data.len() < max_bytes && std.sys.Clock.now() - start_ns < timeout_ns {
         let prev_len: u64 = data.len()
-        let read_opt: Option<u64> = try {
-            let n: u64 = std.sys.Net.recv_upto(fd, mut data, max_bytes - prev_len)?
-            if n == 0u64 { .None } else { .Some(n) }
-        } catch {
-            std.sys.IoError { kind, .. } => if kind is .WouldBlock || kind is .TimedOut { .Some(0u64) } else { .None },
-        }
-        match read_opt {
+        match recv_nonblocking(fd, mut data, max_bytes - prev_len) {
             .None => closed = true,
             .Some(n) => {
                 if n == 0u64 {
                     std.sys.Clock.sleep(std.time.Duration { ns: sleep_ns.to_i64() })
-                } else {
-                    let view: [u8] = data.view_of()
-                    let i: u64 = prev_len
-                    while i < view.len() {
-                        if view[i] == '\n' { got_line = true; break }
-                        i += 1u64
-                    }
+                } else if has_newline_from(data.view_of(), prev_len) {
+                    got_line = true
                 }
             },
         }
     }
-    if !got_line { return .Missing }
-    let text: str = data.to_str() catch { std.Malformed { .. } => return .Malformed }
-    .Line { text }
+    finish_net_line_read(data, got_line)
 }
 
 pub fn detached_spawn_options() -> std.sys.SpawnOptions {
@@ -99,4 +118,8 @@ pub fn detached_spawn_options() -> std.sys.SpawnOptions {
         reset_sigpipe: false,
         detached: true,
     }
+}
+
+pub fn parse_json_value(text: str) -> Option<std.json.Value> {
+    try { .Some(std.json.Value.parse(text)?) } catch { std.json.Bad { .. } => .None }
 }

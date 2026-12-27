@@ -69,107 +69,202 @@ pub fn null_value() -> std.json.Value {
     std.json.Value.Null
 }
 
-pub fn dispatch(
+
+priv fn dispatch_image_commands(
     mut app: omega_notes.app.runtime.AppContext,
-    radio_sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>>,
     command: str,
     args: std.json.Value,
-) -> std.json.Value
-    // bandage-ignore-next-line code-duplication -- capacidades do protocolo precisam ser declaradas em cada entrypoint
+) -> Option<std.json.Value>
     needs {
-    std.sys.Fs,
-    std.sys.Env,
-    std.sys.Process,
-    std.sys.Random,
-    std.sys.Clock,
-    std.sys.Net,
-    std.sys.Poll,
-    std.sys.Stdio,
-    std.sys.TlsRoots,
-    http.Client,
-    http.HostLookup,
-}
+        std.sys.Fs,
+        std.sys.Random,
+        std.sys.Clock,
+    }
     fails { DispatchError }
 {
     if command == "resolve_note_image_path" {
         let result: str = try { omega_notes.images.commands.resolve_note_image_path(app, arg_str(args, "vaultId")?, arg_str(args, "imageId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
-    if command == "cancel_note_read" {
-        let operation_id: str = arg_str(args, "operationId")?
-        try { omega_notes.notes.commands.cancel_note_read(mut app, operation_id)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        return null_value()
+    if command == "import_note_image" {
+        let result = try { omega_notes.images.commands.import_note_image(app, arg_str(args, "sourcePath")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(to_value(result)?)
     }
+    if command == "import_clipboard_image" {
+        let bytes: Vec<u8> = arg(args, "bytes")?
+        let result = try { omega_notes.images.commands.import_clipboard_image(app, bytes)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
+        return .Some(to_value(result)?)
+    }
+    .None
+}
+
+priv fn dispatch_media_commands(
+    mut app: omega_notes.app.runtime.AppContext,
+    radio_sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>>,
+    command: str,
+    args: std.json.Value,
+) -> Option<std.json.Value>
+    needs {
+        std.sys.Fs,
+        std.sys.Random,
+        std.sys.Clock,
+    }
+    fails { DispatchError }
+{
+    if command == "delete_note_media" {
+        let result = try { omega_notes.media.commands.delete_note_media(app, arg_str(args, "mediaId")?, arg_str(args, "mediaType")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(to_value(result)?)
+    }
+    if command == "import_note_media" {
+        let result = try { omega_notes.media.commands.import_note_media(app, arg_str(args, "sourcePath")?, arg_str(args, "mediaType")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(to_value(result)?)
+    }
+    if command == "note_media_stream_url" {
+        let result = try { omega_notes.media.commands.note_media_stream_url(mut app, arg_str(args, "mediaId")?, arg_str(args, "mediaType")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(to_value(result)?)
+    }
+    if command == "music_stream_url" {
+        let result = try { omega_notes.media.commands.music_stream_url(mut app, radio_sources, arg_str(args, "url")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(to_value(result)?)
+    }
+    if command == "pdf_document_stream_url" {
+        let result = try { omega_notes.media.commands.pdf_document_stream_url(mut app, arg_str(args, "vaultId")?, arg_str(args, "documentId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(to_value(result)?)
+    }
+    .None
+}
+
+priv fn dispatch_pomodoro_commands(
+    mut app: omega_notes.app.runtime.AppContext,
+    command: str,
+    args: std.json.Value,
+) -> Option<std.json.Value>
+    needs {
+        std.sys.Fs,
+        std.sys.Clock,
+    }
+    fails { DispatchError }
+{
     if command == "initialize_pomodoro_timer" {
         let result: omega_notes.pomodoro.TimerSnapshot = try {
             omega_notes.pomodoro.initialize_pomodoro_timer(mut app, arg(args, "focusMinutes")?, arg(args, "shortBreakMinutes")?, arg(args, "longBreakMinutes")?, arg(args, "cyclesBeforeLongBreak")?)?
         } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "set_pomodoro_settings" {
         let result: omega_notes.pomodoro.TimerSnapshot = try {
             omega_notes.pomodoro.set_pomodoro_settings(mut app, arg(args, "focusMinutes")?, arg(args, "shortBreakMinutes")?, arg(args, "longBreakMinutes")?, arg(args, "cyclesBeforeLongBreak")?)?
         } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "read_pomodoro_timer" {
         let result: omega_notes.pomodoro.TimerSnapshot = try { omega_notes.pomodoro.read_pomodoro_timer(mut app)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "start_pomodoro_timer" {
         let result: omega_notes.pomodoro.TimerSnapshot = try { omega_notes.pomodoro.start_pomodoro_timer(mut app)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "pause_pomodoro_timer" {
         let result: omega_notes.pomodoro.TimerSnapshot = try { omega_notes.pomodoro.pause_pomodoro_timer(mut app)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
+    .None
+}
+
+priv fn dispatch_pomodoro_controls(
+    mut app: omega_notes.app.runtime.AppContext,
+    command: str,
+    args: std.json.Value,
+) -> Option<std.json.Value>
+    needs {
+        std.sys.Fs,
+        std.sys.Clock,
+    }
+    fails { DispatchError }
+{
     if command == "reset_pomodoro_timer" {
         let result: omega_notes.pomodoro.TimerSnapshot = try { omega_notes.pomodoro.reset_pomodoro_timer(mut app)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "next_pomodoro_phase" {
         let result: omega_notes.pomodoro.TimerSnapshot = try { omega_notes.pomodoro.next_pomodoro_phase(mut app)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
+    if command == "read_pomodoro_tasks" {
+        let result = try { omega_notes.vaults.pomodoro_tasks.read_pomodoro_tasks(app, arg_str(args, "vaultId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(to_value(result)?)
+    }
+    if command == "save_pomodoro_tasks" {
+        let tasks: Vec<omega_notes.vaults.pomodoro_tasks.Task> = arg(args, "tasks")?
+        try { omega_notes.vaults.pomodoro_tasks.save_pomodoro_tasks(app, arg_str(args, "vaultId")?, tasks)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(null_value())
+    }
+    .None
+}
+
+priv fn dispatch_note_library(
+    mut app: omega_notes.app.runtime.AppContext,
+    command: str,
+    args: std.json.Value,
+) -> Option<std.json.Value>
+    needs {
+        std.sys.Fs,
+        std.sys.Random,
+        std.sys.Clock,
+    }
+    fails { DispatchError }
+{
     if command == "list_notes" {
         let vault_id: Option<str> = arg_opt<str>(args, "vaultId")?
         let external: Option<bool> = arg_opt<bool>(args, "external")?
         let result: omega_notes.notes.NoteLibrary = try {
             omega_notes.notes.commands.list_notes(app, vault_id, external ?? false)?
         } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "stream_note_summaries" {
-        return null_value()
+        return .Some(null_value())
     }
     if command == "notes_changes" {
         let result: omega_notes.notes.NoteChangeSet = try {
             omega_notes.notes.commands.notes_changes(mut app, arg_str(args, "vaultId")?, arg_str(args, "observerId")?, arg_opt<str>(args, "operationId")?)?
         } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "acknowledge_note_changes" {
         try { omega_notes.notes.commands.acknowledge_note_changes(mut app, arg_str(args, "observerId")?, arg_str(args, "changeToken")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return null_value()
+        return .Some(null_value())
     }
     if command == "get_note" {
         let vault_id: str = arg_str(args, "vaultId")?
         let result: omega_notes.notes.StudyNote = try { omega_notes.notes.commands.get_note(mut app, vault_id, arg_str(args, "noteId")?, arg_opt<str>(args, "operationId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
-    if command == "list_note_media" {
-        let result = try { omega_notes.notes.commands.list_note_media(app)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        return to_value(result)?
+    .None
+}
+
+priv fn dispatch_note_editing(
+    mut app: omega_notes.app.runtime.AppContext,
+    command: str,
+    args: std.json.Value,
+) -> Option<std.json.Value>
+    needs {
+        std.sys.Fs,
+        std.sys.Random,
+        std.sys.Clock,
     }
-    if command == "list_deleted_note_ids" {
-        let result = try { omega_notes.notes.commands.list_deleted_note_ids(mut app, arg_str(args, "vaultId")?, arg_opt<str>(args, "operationId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+    fails { DispatchError }
+{
+    if command == "cancel_note_read" {
+        let operation_id: str = arg_str(args, "operationId")?
+        try { omega_notes.notes.commands.cancel_note_read(mut app, operation_id)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
+        return .Some(null_value())
     }
     if command == "create_note" {
         let kind: Option<omega_notes.notes.NoteKind> = arg_opt<omega_notes.notes.NoteKind>(args, "kind")?
         let result: omega_notes.notes.StudyNote = try { omega_notes.notes.commands.create_note(app, arg_str(args, "noteTitle")?, kind)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "save_note" {
         let expected: ExpectedNote = arg<ExpectedNote>(args, "expectedNote")?
@@ -184,224 +279,280 @@ pub fn dispatch(
                 expected.document,
             )?
         } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "rename_note" {
         let result = try { omega_notes.notes.commands.rename_note(app, arg_str(args, "noteId")?, arg_str(args, "noteTitle")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "delete_note" {
         let result = try { omega_notes.notes.commands.delete_note(app, arg_str(args, "noteId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
+    }
+    .None
+}
+
+priv fn dispatch_note_listing(
+    mut app: omega_notes.app.runtime.AppContext,
+    command: str,
+    args: std.json.Value,
+) -> Option<std.json.Value>
+    needs {
+        std.sys.Fs,
+        std.sys.Random,
+        std.sys.Clock,
+    }
+    fails { DispatchError }
+{
+    if command == "list_note_media" {
+        let result = try { omega_notes.notes.commands.list_note_media(app)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
+        return .Some(to_value(result)?)
+    }
+    if command == "list_deleted_note_ids" {
+        let result = try { omega_notes.notes.commands.list_deleted_note_ids(mut app, arg_str(args, "vaultId")?, arg_opt<str>(args, "operationId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(to_value(result)?)
     }
     if command == "list_deleted_notes" {
         let result = try { omega_notes.notes.commands.list_deleted_notes(app)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "restore_deleted_note" {
         let result: omega_notes.notes.NoteSaveResult = try { omega_notes.notes.commands.restore_deleted_note(app, arg_str(args, "noteId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
+    .None
+}
+
+priv fn dispatch_vault_commands(
+    mut app: omega_notes.app.runtime.AppContext,
+    command: str,
+    args: std.json.Value,
+) -> Option<std.json.Value>
+    needs {
+        std.sys.Fs,
+        std.sys.Random,
+        std.sys.Clock,
+    }
+    fails { DispatchError }
+{
     if command == "list_vaults" {
         let result = try { omega_notes.vaults.commands.list_vaults(app)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "get_vault_details" {
         let result = try { omega_notes.vaults.commands.get_vault_details(app, arg_str(args, "vaultId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "create_vault" {
         let result = try { omega_notes.vaults.commands.create_vault(app, arg_str(args, "name")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "switch_vault" {
         let result = try { omega_notes.vaults.commands.switch_vault(mut app, arg_str(args, "vaultId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "rename_vault" {
         let result = try { omega_notes.vaults.commands.rename_vault(app, arg_str(args, "vaultId")?, arg_str(args, "vaultName")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
+    .None
+}
+
+priv fn dispatch_vault_maintenance(
+    mut app: omega_notes.app.runtime.AppContext,
+    command: str,
+    args: std.json.Value,
+) -> Option<std.json.Value>
+    needs {
+        std.sys.Fs,
+    }
+    fails { DispatchError }
+{
     if command == "delete_vault" {
         let result = try { omega_notes.vaults.commands.delete_vault(mut app, arg_str(args, "vaultId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "reorder_vaults" {
         let ids: Vec<str> = arg(args, "vaultIds")?
         let result = try { omega_notes.vaults.commands.reorder_vaults(app, ids)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "read_kanban" {
         let result = try { omega_notes.vaults.kanban.read_kanban(app, arg_str(args, "vaultId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "save_kanban" {
         let items: Vec<omega_notes.vaults.kanban.Item> = arg(args, "items")?
         let wip_limits: Map<str, u64> = arg_opt<Map<str, u64>>(args, "wipLimits")? ?? Map.new<str, u64>()
         try { omega_notes.vaults.kanban.save_kanban(app, arg_str(args, "vaultId")?, items, wip_limits)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return null_value()
+        return .Some(null_value())
     }
+    .None
+}
+
+priv fn dispatch_pdf_commands(
+    mut app: omega_notes.app.runtime.AppContext,
+    command: str,
+    args: std.json.Value,
+) -> Option<std.json.Value>
+    needs {
+        std.sys.Fs,
+        std.sys.Random,
+        std.sys.Clock,
+    }
+    fails { DispatchError }
+{
     if command == "read_pdf_documents" {
         let result = try { omega_notes.vaults.pdfs.read_pdf_documents(app, arg_str(args, "vaultId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "import_pdf_document" {
         let result = try { omega_notes.vaults.pdfs.import_pdf_document(app, arg_str(args, "vaultId")?, arg_str(args, "sourcePath")?, arg_str(args, "title")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "rename_pdf_document" {
         let result = try { omega_notes.vaults.pdfs.rename_pdf_document(app, arg_str(args, "vaultId")?, arg_str(args, "documentId")?, arg_str(args, "title")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "delete_pdf_document" {
         let result = try { omega_notes.vaults.pdfs.delete_pdf_document(app, arg_str(args, "vaultId")?, arg_str(args, "documentId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "save_pdf_progress" {
         let page: u32 = arg(args, "page")?
         let page_count: u32 = arg(args, "pageCount")?
         try { omega_notes.vaults.pdfs.save_pdf_progress(app, arg_str(args, "vaultId")?, arg_str(args, "documentId")?, page, page_count)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return null_value()
+        return .Some(null_value())
     }
+    .None
+}
+
+priv fn dispatch_pdf_highlights(
+    mut app: omega_notes.app.runtime.AppContext,
+    command: str,
+    args: std.json.Value,
+) -> Option<std.json.Value>
+    needs {
+        std.sys.Fs,
+    }
+    fails { DispatchError }
+{
     if command == "read_pdf_highlights" {
         let result = try { omega_notes.vaults.pdfs.read_pdf_highlights(app, arg_str(args, "vaultId")?, arg_str(args, "documentId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "add_pdf_highlight" {
         let highlight: omega_notes.vaults.pdfs.PdfHighlight = arg(args, "highlight")?
         let result = try { omega_notes.vaults.pdfs.add_pdf_highlight(app, arg_str(args, "vaultId")?, arg_str(args, "documentId")?, highlight)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "update_pdf_highlight" {
         let highlight: omega_notes.vaults.pdfs.PdfHighlight = arg(args, "highlight")?
         let result = try { omega_notes.vaults.pdfs.update_pdf_highlight(app, arg_str(args, "vaultId")?, arg_str(args, "documentId")?, highlight)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "delete_pdf_highlight" {
         let result = try { omega_notes.vaults.pdfs.delete_pdf_highlight(app, arg_str(args, "vaultId")?, arg_str(args, "documentId")?, arg_str(args, "highlightId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
-    if command == "pdf_document_stream_url" {
-        let result = try { omega_notes.media.commands.pdf_document_stream_url(mut app, arg_str(args, "vaultId")?, arg_str(args, "documentId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+    .None
+}
+
+priv fn dispatch_ai_chat(
+    mut app: omega_notes.app.runtime.AppContext,
+    command: str,
+    args: std.json.Value,
+) -> Option<std.json.Value>
+    needs {
+        std.sys.Env,
+        std.sys.Fs,
+        std.sys.Process,
+        std.sys.Random,
+        std.sys.Clock,
     }
-    if command == "read_pomodoro_tasks" {
-        let result = try { omega_notes.vaults.pomodoro_tasks.read_pomodoro_tasks(app, arg_str(args, "vaultId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
-    }
-    if command == "save_pomodoro_tasks" {
-        let tasks: Vec<omega_notes.vaults.pomodoro_tasks.Task> = arg(args, "tasks")?
-        try { omega_notes.vaults.pomodoro_tasks.save_pomodoro_tasks(app, arg_str(args, "vaultId")?, tasks)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return null_value()
-    }
-    if command == "import_note_image" {
-        let result = try { omega_notes.images.commands.import_note_image(app, arg_str(args, "sourcePath")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
-    }
-    if command == "delete_note_media" {
-        let result = try { omega_notes.media.commands.delete_note_media(app, arg_str(args, "mediaId")?, arg_str(args, "mediaType")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
-    }
-    if command == "import_note_media" {
-        let result = try { omega_notes.media.commands.import_note_media(app, arg_str(args, "sourcePath")?, arg_str(args, "mediaType")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
-    }
-    if command == "note_media_stream_url" {
-        let result = try { omega_notes.media.commands.note_media_stream_url(mut app, arg_str(args, "mediaId")?, arg_str(args, "mediaType")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
-    }
-    if command == "music_stream_url" {
-        let result = try { omega_notes.media.commands.music_stream_url(mut app, radio_sources, arg_str(args, "url")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
-    }
-    if command == "import_clipboard_image" {
-        let bytes: Vec<u8> = arg(args, "bytes")?
-        let result = try { omega_notes.images.commands.import_clipboard_image(app, bytes)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        return to_value(result)?
-    }
+    fails { DispatchError }
+{
     if command == "read_ai_chat" {
         let result = try { omega_notes.ai.read_ai_chat(app, arg_str(args, "vaultId")?, arg_str(args, "providerId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return result
+        return .Some(result)
     }
     if command == "save_ai_chat" {
         let chat: std.json.Value = arg(args, "chat")?
         try { omega_notes.ai.save_ai_chat(app, arg_str(args, "vaultId")?, arg_str(args, "providerId")?, chat)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return null_value()
+        return .Some(null_value())
     }
     if command == "clear_ai_chats" {
         try { omega_notes.ai.clear_ai_chats(mut app)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        return null_value()
+        return .Some(null_value())
     }
     if command == "ai_connect" {
         let result = try { omega_notes.ai.ai_connect(mut app)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        return result
+        return .Some(result)
     }
     if command == "ai_status" {
         let result = try { omega_notes.ai.ai_status(app)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        return result
+        return .Some(result)
     }
+    .None
+}
+
+priv fn dispatch_ai_messaging(
+    mut app: omega_notes.app.runtime.AppContext,
+    command: str,
+    args: std.json.Value,
+) -> Option<std.json.Value>
+    needs {
+        std.sys.Env,
+        std.sys.Fs,
+        std.sys.Process,
+        std.sys.Stdio,
+    }
+    fails { DispatchError }
+{
     if command == "ai_login" {
         let result = try { omega_notes.ai.ai_login(app)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "ai_models" {
         let result = try { omega_notes.ai.ai_models(app)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        return result
+        return .Some(result)
     }
     if command == "ai_send" {
         let fast: bool = arg_opt_bool(args, "fast")? ?? false
         let result = try {
             omega_notes.ai.ai_send(app, arg_str(args, "vaultId")?, arg_str(args, "requestId")?, arg_str(args, "text")?, arg_opt<str>(args, "model")?, arg_opt<str>(args, "effort")?, fast, arg_opt<str>(args, "purpose")?)?
         } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return result
+        return .Some(result)
     }
     if command == "ai_steer" {
         let result = try { omega_notes.ai.ai_steer(app, arg_str(args, "vaultId")?, arg_str(args, "requestId")?, arg_str(args, "text")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return result
+        return .Some(result)
     }
     if command == "ai_cancel" {
         let clear: bool = arg_opt_bool(args, "clear")? ?? false
         omega_notes.ai.ai_cancel(app, arg_str(args, "vaultId")?, clear, arg_opt<str>(args, "requestId")?)
-        return null_value()
+        return .Some(null_value())
     }
+    .None
+}
+
+priv fn dispatch_ai_session(
+    mut app: omega_notes.app.runtime.AppContext,
+    command: str,
+    args: std.json.Value,
+) -> Option<std.json.Value>
+    needs {
+        std.sys.Env,
+        std.sys.Fs,
+    }
+    fails { DispatchError }
+{
     if command == "ai_disconnect" {
         omega_notes.ai.ai_disconnect(mut app)
-        return null_value()
+        return .Some(null_value())
     }
     if command == "ai_installed_providers" {
-        return omega_notes.ai.ai_installed_providers()
-    }
-    if command == "ai_cli_connect" {
-        let result = try { omega_notes.ai.ai_cli_connect(mut app, arg_str(args, "providerId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return result
-    }
-    if command == "ai_cli_status" {
-        let result = try { omega_notes.ai.ai_cli_status(app, arg_str(args, "providerId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return result
-    }
-    if command == "ai_cli_models" {
-        let result = try { omega_notes.ai.ai_cli_models(app, arg_str(args, "providerId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return result
-    }
-    if command == "ai_cli_login" {
-        let provider: str = arg_str(args, "providerId")?
-        try { omega_notes.ai.ai_cli_login(app, provider)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        return null_value()
-    }
-    if command == "ai_cli_send" {
-        let result = try {
-            omega_notes.ai.ai_cli_send(mut app, arg_str(args, "providerId")?, arg_str(args, "vaultId")?, arg_str(args, "requestId")?, arg_str(args, "text")?, arg_opt<str>(args, "model")?, arg_opt<str>(args, "effort")?, arg_opt<str>(args, "purpose")?)?
-        } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return result
-    }
-    if command == "ai_cli_cancel" {
-        let clear: bool = arg_opt_bool(args, "clear")? ?? false
-        try { omega_notes.ai.ai_cli_cancel(app, arg_str(args, "providerId")?, arg_str(args, "vaultId")?, clear, arg_opt<str>(args, "requestId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return null_value()
-    }
-    if command == "ai_cli_disconnect" {
-        try { omega_notes.ai.ai_cli_disconnect(mut app, arg_str(args, "providerId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return null_value()
+        return .Some(omega_notes.ai.ai_installed_providers())
     }
     if command == "complete_ai_link_request" {
         let approved: bool = match arg_opt_bool(args, "approved")? {
@@ -411,43 +562,153 @@ pub fn dispatch(
         try {
             omega_notes.ai.complete_ai_link_request(app, arg_str(args, "ticket")?, arg_str(args, "connectionId")?, arg_str(args, "vaultId")?, arg_str(args, "requestId")?, approved, arg_opt<str>(args, "error")?)?
         } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return null_value()
+        return .Some(null_value())
     }
+    .None
+}
+
+priv fn dispatch_ai_cli_queries(
+    mut app: omega_notes.app.runtime.AppContext,
+    command: str,
+    args: std.json.Value,
+) -> Option<std.json.Value>
+    needs {
+        std.sys.Env,
+        std.sys.Fs,
+        std.sys.Process,
+        std.sys.Random,
+        std.sys.Clock,
+        std.sys.Net,
+    }
+    fails { DispatchError }
+{
+    if command == "ai_cli_connect" {
+        let result = try { omega_notes.ai.ai_cli_connect(mut app, arg_str(args, "providerId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(result)
+    }
+    if command == "ai_cli_status" {
+        let result = try { omega_notes.ai.ai_cli_status(app, arg_str(args, "providerId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(result)
+    }
+    if command == "ai_cli_models" {
+        let result = try { omega_notes.ai.ai_cli_models(app, arg_str(args, "providerId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(result)
+    }
+    if command == "ai_cli_login" {
+        let provider: str = arg_str(args, "providerId")?
+        try { omega_notes.ai.ai_cli_login(app, provider)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
+        return .Some(null_value())
+    }
+    if command == "ai_cli_send" {
+        let result = try {
+            omega_notes.ai.ai_cli_send(mut app, arg_str(args, "providerId")?, arg_str(args, "vaultId")?, arg_str(args, "requestId")?, arg_str(args, "text")?, arg_opt<str>(args, "model")?, arg_opt<str>(args, "effort")?, arg_opt<str>(args, "purpose")?)?
+        } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(result)
+    }
+    .None
+}
+
+priv fn dispatch_ai_cli_controls(
+    mut app: omega_notes.app.runtime.AppContext,
+    command: str,
+    args: std.json.Value,
+) -> Option<std.json.Value>
+    fails { DispatchError }
+{
+    if command == "ai_cli_cancel" {
+        let clear: bool = arg_opt_bool(args, "clear")? ?? false
+        try { omega_notes.ai.ai_cli_cancel(app, arg_str(args, "providerId")?, arg_str(args, "vaultId")?, clear, arg_opt<str>(args, "requestId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(null_value())
+    }
+    if command == "ai_cli_disconnect" {
+        try { omega_notes.ai.ai_cli_disconnect(mut app, arg_str(args, "providerId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(null_value())
+    }
+    .None
+}
+
+priv fn dispatch_study_reads(
+    mut app: omega_notes.app.runtime.AppContext,
+    command: str,
+    args: std.json.Value,
+) -> Option<std.json.Value>
+    needs {
+        std.sys.Fs,
+    }
+    fails { DispatchError }
+{
     if command == "read_studies" {
         let result = try { omega_notes.ai.read_studies(app, arg_str(args, "vaultId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "read_study" {
         let result = try { omega_notes.ai.read_study(app, arg_str(args, "vaultId")?, arg_str(args, "studyId")?, arg_str(args, "kind")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return result
-    }
-    if command == "save_study" {
-        let study: std.json.Value = arg(args, "study")?
-        try { omega_notes.ai.save_study(app, arg_str(args, "vaultId")?, study)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return null_value()
-    }
-    if command == "delete_study" {
-        try { omega_notes.ai.delete_study(app, arg_str(args, "vaultId")?, arg_str(args, "studyId")?, arg_str(args, "kind")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return null_value()
-    }
-    if command == "save_study_progress" {
-        let progress: std.json.Value = arg(args, "progress")?
-        try { omega_notes.ai.save_study_progress(app, arg_str(args, "vaultId")?, arg_str(args, "studyId")?, arg_str(args, "kind")?, progress)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return null_value()
+        return .Some(result)
     }
     if command == "prepare_study_context" {
         let items: std.json.Value = arg(args, "items")?
         let result = try { omega_notes.ai.prepare_study_context(app, arg_str(args, "vaultId")?, arg_str(args, "requestId")?, items)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return result
+        return .Some(result)
     }
     if command == "validate_study_context" {
         let result = try { omega_notes.ai.validate_study_context(app, arg_str(args, "vaultId")?, arg_str(args, "requestId")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
+    }
+    .None
+}
+
+priv fn dispatch_study_writes(
+    mut app: omega_notes.app.runtime.AppContext,
+    command: str,
+    args: std.json.Value,
+) -> Option<std.json.Value>
+    needs {
+        std.sys.Fs,
+    }
+    fails { DispatchError }
+{
+    if command == "save_study" {
+        let study: std.json.Value = arg(args, "study")?
+        try { omega_notes.ai.save_study(app, arg_str(args, "vaultId")?, study)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(null_value())
+    }
+    if command == "delete_study" {
+        try { omega_notes.ai.delete_study(app, arg_str(args, "vaultId")?, arg_str(args, "studyId")?, arg_str(args, "kind")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(null_value())
+    }
+    if command == "save_study_progress" {
+        let progress: std.json.Value = arg(args, "progress")?
+        try { omega_notes.ai.save_study_progress(app, arg_str(args, "vaultId")?, arg_str(args, "studyId")?, arg_str(args, "kind")?, progress)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(null_value())
     }
     if command == "release_study_context" {
         omega_notes.ai.release_study_context(app, arg_str(args, "requestId")?)
-        return null_value()
+        return .Some(null_value())
     }
+    .None
+}
+
+priv fn dispatch_web_updates(
+    mut app: omega_notes.app.runtime.AppContext,
+    command: str,
+    args: std.json.Value,
+) -> Option<std.json.Value>
+    // bandage-ignore-next-line code-duplication -- capacidades exigidas pelo protocolo
+    needs {
+        std.sys.Fs,
+        std.sys.Env,
+        std.sys.Process,
+        std.sys.Random,
+        std.sys.Clock,
+        std.sys.Net,
+        std.sys.Poll,
+        std.sys.Stdio,
+        std.sys.TlsRoots,
+        http.Client,
+        http.HostLookup,
+    }
+    fails { DispatchError }
+{
     if command == "fetch_url_title" {
         let url_arg: str = arg_str(args, "url")?
         let fetched: Result<Option<str>, str> = try {
@@ -458,24 +719,125 @@ pub fn dispatch(
             omega_notes.app.runtime.RuntimeError { message } => .Err(message),
         }
         match fetched {
-            .Ok(result) => return to_value(result)?,
+            .Ok(result) => return .Some(to_value(result)?),
             .Err(message) => fail derr(message),
         }
     }
     if command == "updater_ready" {
-        return to_value(omega_notes.updates.ready(app.dev_mode))?
+        return .Some(to_value(omega_notes.updates.ready(app.dev_mode))?)
     }
     if command == "updater_check" {
         let result: Option<omega_notes.updates.UpdateInfo> = try { omega_notes.updates.check(mut app)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
     }
     if command == "updater_download" {
         try { omega_notes.updates.download(mut app, arg_str(args, "version")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return null_value()
+        return .Some(null_value())
     }
     if command == "updater_install" {
         let result: omega_notes.updates.InstallResult = try { omega_notes.updates.install(mut app, arg_str(args, "version")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
-        return to_value(result)?
+        return .Some(to_value(result)?)
+    }
+    .None
+}
+
+pub fn dispatch(
+    mut app: omega_notes.app.runtime.AppContext,
+    radio_sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>>,
+    command: str,
+    args: std.json.Value,
+) -> std.json.Value
+    // bandage-ignore-next-line code-duplication -- capacidades do protocolo precisam ser declaradas em cada entrypoint
+    needs {
+        std.sys.Fs,
+        std.sys.Env,
+        std.sys.Process,
+        std.sys.Random,
+        std.sys.Clock,
+        std.sys.Net,
+        std.sys.Poll,
+        std.sys.Stdio,
+        std.sys.TlsRoots,
+        http.Client,
+        http.HostLookup,
+    }
+    fails { DispatchError }
+{
+    let outcome_dispatch_image_commands: Option<std.json.Value> = dispatch_image_commands(mut app, command, args)?
+    if outcome_dispatch_image_commands is .Some(value) {
+        return value
+    }
+    let outcome_dispatch_media_commands: Option<std.json.Value> = dispatch_media_commands(mut app, radio_sources, command, args)?
+    if outcome_dispatch_media_commands is .Some(value) {
+        return value
+    }
+    let outcome_dispatch_pomodoro_commands: Option<std.json.Value> = dispatch_pomodoro_commands(mut app, command, args)?
+    if outcome_dispatch_pomodoro_commands is .Some(value) {
+        return value
+    }
+    let outcome_dispatch_pomodoro_controls: Option<std.json.Value> = dispatch_pomodoro_controls(mut app, command, args)?
+    if outcome_dispatch_pomodoro_controls is .Some(value) {
+        return value
+    }
+    let outcome_dispatch_note_library: Option<std.json.Value> = dispatch_note_library(mut app, command, args)?
+    if outcome_dispatch_note_library is .Some(value) {
+        return value
+    }
+    let outcome_dispatch_note_editing: Option<std.json.Value> = dispatch_note_editing(mut app, command, args)?
+    if outcome_dispatch_note_editing is .Some(value) {
+        return value
+    }
+    let outcome_dispatch_note_listing: Option<std.json.Value> = dispatch_note_listing(mut app, command, args)?
+    if outcome_dispatch_note_listing is .Some(value) {
+        return value
+    }
+    let outcome_dispatch_vault_commands: Option<std.json.Value> = dispatch_vault_commands(mut app, command, args)?
+    if outcome_dispatch_vault_commands is .Some(value) {
+        return value
+    }
+    let outcome_dispatch_vault_maintenance: Option<std.json.Value> = dispatch_vault_maintenance(mut app, command, args)?
+    if outcome_dispatch_vault_maintenance is .Some(value) {
+        return value
+    }
+    let outcome_dispatch_pdf_commands: Option<std.json.Value> = dispatch_pdf_commands(mut app, command, args)?
+    if outcome_dispatch_pdf_commands is .Some(value) {
+        return value
+    }
+    let outcome_dispatch_pdf_highlights: Option<std.json.Value> = dispatch_pdf_highlights(mut app, command, args)?
+    if outcome_dispatch_pdf_highlights is .Some(value) {
+        return value
+    }
+    let outcome_dispatch_ai_chat: Option<std.json.Value> = dispatch_ai_chat(mut app, command, args)?
+    if outcome_dispatch_ai_chat is .Some(value) {
+        return value
+    }
+    let outcome_dispatch_ai_messaging: Option<std.json.Value> = dispatch_ai_messaging(mut app, command, args)?
+    if outcome_dispatch_ai_messaging is .Some(value) {
+        return value
+    }
+    let outcome_dispatch_ai_session: Option<std.json.Value> = dispatch_ai_session(mut app, command, args)?
+    if outcome_dispatch_ai_session is .Some(value) {
+        return value
+    }
+    let outcome_dispatch_ai_cli_queries: Option<std.json.Value> = dispatch_ai_cli_queries(mut app, command, args)?
+    if outcome_dispatch_ai_cli_queries is .Some(value) {
+        return value
+    }
+    let outcome_dispatch_ai_cli_controls: Option<std.json.Value> = dispatch_ai_cli_controls(mut app, command, args)?
+    if outcome_dispatch_ai_cli_controls is .Some(value) {
+        return value
+    }
+    let outcome_dispatch_study_reads: Option<std.json.Value> = dispatch_study_reads(mut app, command, args)?
+    if outcome_dispatch_study_reads is .Some(value) {
+        return value
+    }
+    let outcome_dispatch_study_writes: Option<std.json.Value> = dispatch_study_writes(mut app, command, args)?
+    if outcome_dispatch_study_writes is .Some(value) {
+        return value
+    }
+    let outcome_dispatch_web_updates: Option<std.json.Value> = dispatch_web_updates(mut app, command, args)?
+    if outcome_dispatch_web_updates is .Some(value) {
+        return value
     }
     fail derr("Unknown backend command")
 }

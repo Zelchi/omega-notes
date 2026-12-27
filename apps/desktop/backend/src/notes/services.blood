@@ -155,6 +155,80 @@ priv fn visit_rename_journal(
     }
 }
 
+priv fn recovery_media_field(media_type: str) -> Option<str> {
+    if media_type == "image" {
+        .Some("imageId")
+    } else if media_type == "audio" {
+        .Some("audioId")
+    } else if media_type == "video" {
+        .Some("videoId")
+    } else {
+        .None
+    }
+}
+
+priv fn insert_recovered_id(
+    raw: str,
+    media_type: str,
+    mut images: Set<str>,
+    mut audio: Set<str>,
+    mut video: Set<str>,
+) {
+    let parsed_opt: Option<std.Uuid> = parse_uuid(raw)
+    if parsed_opt is .Some(parsed) {
+        let id: str = parsed.text()
+        if media_type == "image" {
+            let _ = images.insert(id)
+        } else if media_type == "audio" {
+            let _ = audio.insert(id)
+        } else {
+            let _ = video.insert(id)
+        }
+    }
+}
+
+priv fn collect_recovery_file(
+    path: str,
+    mut images: Set<str>,
+    mut audio: Set<str>,
+    mut video: Set<str>,
+) -> () needs { std.sys.Fs } fails { NoteError } {
+    let text: str = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail NoteError { message: "Não foi possível ler uma recuperação." },
+        std.Malformed { .. } => fail NoteError { message: "Não foi possível ler uma recuperação." },
+    }
+    let value: std.json.Value = try { std.json.Value.parse(text)? } catch {
+        std.json.Bad { .. } => fail NoteError { message: "Uma recuperação contém JSON inválido." },
+    }
+    let document: std.json.Value = try { value.get("document")? } catch {
+        NotFound { .. } => fail NoteError { message: "Uma recuperação não contém os elementos da nota." },
+    }
+    let elements: std.json.Value = try { document.get("elements")? } catch {
+        NotFound { .. } => fail NoteError { message: "Uma recuperação não contém os elementos da nota." },
+    }
+    match elements {
+        .List { items } => {
+            for element in std.buf.view_of(items) {
+                let kind: Option<str> = if element.get_view("type") is .Some(v) { v.as_str() } else { .None }
+                if kind is .None {
+                    continue
+                }
+                let media_type: str = kind ?? ""
+                let field_opt: Option<str> = recovery_media_field(media_type.clone())
+                if field_opt is .None {
+                    continue
+                }
+                let field: str = field_opt ?? ""
+                let raw: Option<view str> = if element.get_view(field) is .Some(v) { v.as_str_view() } else { .None }
+                if raw is .Some(id_text) {
+                    insert_recovered_id(id_text.clone(), media_type, mut images, mut audio, mut video)
+                }
+            }
+        }
+        _ => fail NoteError { message: "Uma recuperação não contém os elementos da nota." },
+    }
+}
+
 priv fn collect_recovery_ids(
     backups_directory: str,
     mut images: Set<str>,
@@ -162,10 +236,10 @@ priv fn collect_recovery_ids(
     mut video: Set<str>,
 ) -> () needs { std.sys.Fs } fails { NoteError } {
     let directory: str = std.path.join(backups_directory, "Recuperação")
-    if !file_exists(directory) {
+    if !file_exists(directory.clone()) {
         return
     }
-    let st: std.sys.Stat = try { std.sys.Fs.lstat(directory)? } catch {
+    let st: std.sys.Stat = try { std.sys.Fs.lstat(directory.clone())? } catch {
         std.sys.IoError { .. } => fail NoteError { message: "Não foi possível verificar a recuperação." },
     }
     if !(st.kind is .Dir) {
@@ -173,57 +247,12 @@ priv fn collect_recovery_ids(
     }
     let (paths, _) = note_paths(directory)?
     for path in paths {
-        if note_file_extension(path) != .Some("recovery") {
+        if note_file_extension(path.clone()) != .Some("recovery") {
             continue
         }
-        if !stat_is_regular_file(path) || lstat_is_symlink(path) {
+        if !stat_is_regular_file(path.clone()) || lstat_is_symlink(path.clone()) {
             continue
         }
-        let text: str = try { std.sys.Fs.read_text(path)? } catch {
-            std.sys.IoError { .. } => fail NoteError { message: "Não foi possível ler uma recuperação." },
-            std.Malformed { .. } => fail NoteError { message: "Não foi possível ler uma recuperação." },
-        }
-        let value: std.json.Value = try { std.json.Value.parse(text)? } catch {
-            std.json.Bad { .. } => fail NoteError { message: "Uma recuperação contém JSON inválido." },
-        }
-        let document: std.json.Value = try { value.get("document")? } catch {
-            NotFound { .. } => fail NoteError { message: "Uma recuperação não contém os elementos da nota." },
-        }
-        let elements: std.json.Value = try { document.get("elements")? } catch {
-            NotFound { .. } => fail NoteError { message: "Uma recuperação não contém os elementos da nota." },
-        }
-        match elements {
-            .List { items } => {
-                for element in std.buf.view_of(items) {
-                    let kind: Option<str> = if element.get_view("type") is .Some(v) { v.as_str() } else { .None }
-                    if kind is .None {
-                        continue
-                    }
-                    let media_type: str = kind ?? ""
-                    let field: str = if media_type == "image" {
-                        "imageId"
-                    } else if media_type == "audio" {
-                        "audioId"
-                    } else if media_type == "video" {
-                        "videoId"
-                    } else {
-                        continue
-                    }
-                    let raw: Option<view str> = if element.get_view(field) is .Some(v) { v.as_str_view() } else { .None }
-                    if raw is .Some(id_text) {
-                        if parse_uuid(id_text.clone()) is .Some(parsed) {
-                            if media_type == "image" {
-                                images.insert(parsed.text())
-                            } else if media_type == "audio" {
-                                audio.insert(parsed.text())
-                            } else {
-                                video.insert(parsed.text())
-                            }
-                        }
-                    }
-                }
-            }
-            _ => fail NoteError { message: "Uma recuperação não contém os elementos da nota." },
-        }
+        collect_recovery_file(path, mut images, mut audio, mut video)?
     }
 }

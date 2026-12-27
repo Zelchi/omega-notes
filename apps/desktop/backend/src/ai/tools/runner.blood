@@ -7,20 +7,34 @@ priv fn tool_note(directory: str, args: std.json.Value) -> Result<omega_notes.no
     .Ok(note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 })
 }
 
-priv fn tool_list_or_search_notes(directory: str, tool: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
-    let query: str = if tool == "search_notes" { std.text.lower(field_str(args.clone(), "query").trim()) } else { "" }
-    if tool == "search_notes" && query.is_empty() { return .Err("AI_INVALID_QUERY") }
-    let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
-    let limit: u64 = if tool == "search_notes" { 20 } else { 100 }
+priv fn tool_note_paths(directory: str) -> Result<Vec<str>, str> needs { std.sys.Fs } {
     let (paths, _) = try { omega_notes.notes.note_paths(directory.clone())? } catch {
         omega_notes.notes.NoteError { .. } => return .Err("AI_INVALID_VAULT"),
+    }
+    .Ok(paths)
+}
+
+priv fn tool_note_search_json(note: omega_notes.notes.StudyNote, content: str, tool: str, title_match: bool, text_match: bool) -> str {
+    let ref_text: str = "[[${note.id}]]"
+    let matched_json: str = if tool == "search_notes" {
+        let matched_in: str = if title_match && text_match { "both" } else if title_match { "title" } else { "text" }
+        ",\"matchedIn\":${std.json.encode<str>(matched_in)}"
+    } else { "" }
+    "{\"id\":${std.json.encode<str>(note.id)},\"title\":${std.json.encode<str>(note.title)},\"reference\":${std.json.encode<str>(ref_text)},\"contentAvailable\":${!content.trim().is_empty()}${matched_json}}"
+}
+
+priv fn tool_search_notes_collect(directory: str, tool: str, query: str, offset: u64, limit: u64) -> Result<(Vec<str>, u64, u64), str> needs { std.sys.Fs } {
+    let paths_res: Result<Vec<str>, str> = tool_note_paths(directory)
+    let paths: Vec<str> = match paths_res {
+        .Ok(v) => v,
+        .Err(code) => return .Err(code),
     }
     let items: Vec<str> = Vec.new()
     let total: u64 = 0
     let emitted: u64 = 0
     let unreadable: u64 = 0
     for path in paths {
-        if omega_notes.notes.note_file_extension(path) != .Some("omega") { continue }
+        if omega_notes.notes.note_file_extension(path.clone()) != .Some("omega") { continue }
         let note_opt: Option<omega_notes.notes.StudyNote> = try { .Some(omega_notes.notes.note_from_path(path)?) } catch { omega_notes.notes.NoteError { .. } => .None }
         if note_opt is .None {
             unreadable += 1
@@ -34,15 +48,23 @@ priv fn tool_list_or_search_notes(directory: str, tool: str, args: std.json.Valu
         let text_match: bool = tool == "search_notes" && text_lower.contains(query.clone())
         if tool == "search_notes" && !title_match && !text_match { continue }
         if total >= offset && emitted < limit {
-            let ref_text: str = "[[${note.id}]]"
-            let matched_json: str = if tool == "search_notes" {
-                let matched_in: str = if title_match && text_match { "both" } else if title_match { "title" } else { "text" }
-                ",\"matchedIn\":${std.json.encode<str>(matched_in)}"
-            } else { "" }
-            items.push("{\"id\":${std.json.encode<str>(note.id)},\"title\":${std.json.encode<str>(note.title)},\"reference\":${std.json.encode<str>(ref_text)},\"contentAvailable\":${!content.trim().is_empty()}${matched_json}}")
+            items.push(tool_note_search_json(note.clone(), content, tool.clone(), title_match, text_match))
             emitted += 1
         }
         total += 1
+    }
+    .Ok((items, total, unreadable))
+}
+
+priv fn tool_list_or_search_notes(directory: str, tool: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+    let query: str = if tool == "search_notes" { std.text.lower(field_str(args.clone(), "query").trim()) } else { "" }
+    if tool == "search_notes" && query.is_empty() { return .Err("AI_INVALID_QUERY") }
+    let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
+    let limit: u64 = if tool == "search_notes" { 20 } else { 100 }
+    let collect_res: Result<(Vec<str>, u64, u64), str> = tool_search_notes_collect(directory, tool.clone(), query, offset, limit)
+    let (items, total, unreadable) = match collect_res {
+        .Ok(v) => v,
+        .Err(code) => return .Err(code),
     }
     let end: u64 = offset + items.len()
     let next_json: str = if end < total { "${end}" } else { "null" }
@@ -109,39 +131,44 @@ priv fn tool_read_note_segment(directory: str, args: std.json.Value) -> Result<s
     try { .Ok(std.json.Value.parse(json_text)?) } catch { std.json.Bad { .. } => .Err("AI_PROTOCOL_ERROR") }
 }
 
-priv fn tool_get_kanban_board(app: omega_notes.app.runtime.AppContext, vault_id: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+priv fn tool_kanban_data(app: omega_notes.app.runtime.AppContext, vault_id: str) -> Result<omega_notes.vaults.kanban.KanbanData, str> needs { std.sys.Fs } {
     let data_opt: Option<omega_notes.vaults.kanban.KanbanData> = try { .Some(omega_notes.vaults.kanban.read_kanban(app, vault_id.clone())?) } catch {
         omega_notes.app.runtime.RuntimeError { .. } => .None,
     }
     if data_opt is .None { return .Err("KANBAN_STORAGE_FAILED") }
-    let data: omega_notes.vaults.kanban.KanbanData = data_opt ?? omega_notes.vaults.kanban.KanbanData { items: [], wip_limits: Map.new<str, u64>() }
-    let column_filter: str = field_str(args.clone(), "column")
-    let priority_filter: str = field_str(args.clone(), "priority")
-    let offset: u64 = match field_value(args, "offset").as_u64() { .Some(v) => v, .None => 0 }
-    let limit: u64 = clamp_tool_limit(field_value(args, "limit").as_u64(), 50u64, 100u64)
-    let count: u64 = data.items.len()
+    .Ok(data_opt ?? omega_notes.vaults.kanban.KanbanData { items: [], wip_limits: Map.new<str, u64>() })
+}
+
+priv fn tool_kanban_used_positions(items: Vec<omega_notes.vaults.kanban.Item>) -> Set<str> {
     let used_positions: Set<str> = Set.new<str>()
-    let next_candidate: Map<str, u64> = Map.new<str, u64>()
     let i: u64 = 0
-    while i < count {
-        match data.items[i].position {
+    while i < items.len() {
+        match items[i].position {
             .Some(pos) => {
-                let col: str = ai_kanban_status_name(data.items[i].status)
+                let col: str = ai_kanban_status_name(items[i].status)
                 used_positions.insert("${col}:${pos}")
             },
             .None => {},
         }
         i += 1
     }
+    used_positions
+}
+
+priv fn tool_kanban_assign_positions(
+    items: Vec<omega_notes.vaults.kanban.Item>,
+    mut used_positions: Set<str>,
+    mut next_candidate: Map<str, u64>,
+) -> Vec<u64> {
     let positions: Vec<u64> = Vec.new()
-    i = 0
-    while i < count {
-        let col: str = ai_kanban_status_name(data.items[i].status)
-        let explicit: Option<u64> = data.items[i].position
+    let i: u64 = 0
+    while i < items.len() {
+        let col: str = ai_kanban_status_name(items[i].status)
+        let explicit: Option<u64> = items[i].position
         let display: u64 = match explicit {
             .Some(value) => value,
             .None => {
-                let candidate: u64 = match next_candidate.lookup(col) { .Some(v) => v, .None => 0u64 }
+                let candidate: u64 = match next_candidate.lookup(col.clone()) { .Some(v) => v, .None => 0u64 }
                 while used_positions.contains("${col}:${candidate}") {
                     candidate += 1u64
                 }
@@ -153,33 +180,50 @@ priv fn tool_get_kanban_board(app: omega_notes.app.runtime.AppContext, vault_id:
         positions.push(display)
         i += 1
     }
+    positions
+}
+
+priv fn tool_kanban_display_positions(items: Vec<omega_notes.vaults.kanban.Item>) -> Vec<u64> {
+    let used_positions: Set<str> = tool_kanban_used_positions(items.clone())
+    let next_candidate: Map<str, u64> = Map.new<str, u64>()
+    tool_kanban_assign_positions(items, mut used_positions, mut next_candidate)
+}
+
+priv fn tool_kanban_cards(
+    items: Vec<omega_notes.vaults.kanban.Item>,
+    positions: Vec<u64>,
+    column_filter: str,
+    priority_filter: str,
+) -> Vec<AiKanbanCard> {
     let cards: Vec<AiKanbanCard> = Vec.new()
     let idx: u64 = 0
-    while idx < count {
-        let col_name: str = ai_kanban_status_name(data.items[idx].status)
-        let pri_name: str = ai_kanban_priority_name(data.items[idx].priority)
+    while idx < items.len() {
+        let col_name: str = ai_kanban_status_name(items[idx].status)
+        let pri_name: str = ai_kanban_priority_name(items[idx].priority)
         let col_ok: bool = column_filter.is_empty() || column_filter == col_name
         let pri_ok: bool = priority_filter.is_empty() || priority_filter == pri_name
         if col_ok && pri_ok {
             cards.push(AiKanbanCard {
-                col_index: ai_kanban_column_index(data.items[idx].status),
+                col_index: ai_kanban_column_index(items[idx].status),
                 display_pos: positions[idx],
                 orig_index: idx,
-                id: data.items[idx].id.clone(),
-                title: data.items[idx].title.clone(),
+                id: items[idx].id.clone(),
+                title: items[idx].title.clone(),
                 column_name: col_name,
                 priority_name: pri_name,
-                labels_json: std.json.encode<Vec<str>>(data.items[idx].labels.clone()),
-                due_json: ai_optional_str_json(data.items[idx].due_date.clone()),
-                note_json: ai_optional_str_json(data.items[idx].note_id.clone()),
+                labels_json: std.json.encode<Vec<str>>(items[idx].labels.clone()),
+                due_json: ai_optional_str_json(items[idx].due_date.clone()),
+                note_json: ai_optional_str_json(items[idx].note_id.clone()),
             })
         }
         idx += 1
     }
-    cards.sort_by { a, b => if a.col_index != b.col_index { a.col_index.cmp(b.col_index) } else if a.display_pos != b.display_pos { a.display_pos.cmp(b.display_pos) } else { a.orig_index.cmp(b.orig_index) } }
-    let total: u64 = cards.len()
-    if offset > 0 && offset >= total { return .Err("AI_OFFSET_OUT_OF_RANGE") }
+    cards
+}
+
+priv fn tool_kanban_cards_page(cards: Vec<AiKanbanCard>, offset: u64, limit: u64) -> Vec<str> {
     let card_json: Vec<str> = Vec.new()
+    let total: u64 = cards.len()
     let ci: u64 = 0
     while ci < total {
         if ci >= offset && card_json.len() < limit {
@@ -188,23 +232,55 @@ priv fn tool_get_kanban_board(app: omega_notes.app.runtime.AppContext, vault_id:
         }
         ci += 1
     }
-    let end: u64 = offset + card_json.len()
-    let next_json: str = if end < total { "${end}" } else { "null" }
+    card_json
+}
+
+priv fn tool_kanban_column_json(
+    status: omega_notes.vaults.kanban.Status,
+    items: Vec<omega_notes.vaults.kanban.Item>,
+    wip_limits: Map<str, u64>,
+) -> str {
+    let name: str = ai_kanban_status_name(status)
+    let card_count: u64 = 0
+    let j: u64 = 0
+    while j < items.len() {
+        if items[j].status == status { card_count += 1 }
+        j += 1
+    }
+    let wip_json: str = match wip_limits.lookup(name.clone()) {
+        .Some(value) => "${value}",
+        .None => "null",
+    }
+    "{\"status\":${std.json.encode<str>(name)},\"wipLimit\":${wip_json},\"cardCount\":${card_count}}"
+}
+
+priv fn tool_kanban_columns_json(data: omega_notes.vaults.kanban.KanbanData) -> Vec<str> {
     let columns_json: Vec<str> = Vec.new()
     for status in [omega_notes.vaults.kanban.Status.Backlog, omega_notes.vaults.kanban.Status.ToDo, omega_notes.vaults.kanban.Status.InProgress, omega_notes.vaults.kanban.Status.Review, omega_notes.vaults.kanban.Status.Finish] {
-        let name: str = ai_kanban_status_name(status)
-        let card_count: u64 = 0
-        let j: u64 = 0
-        while j < count {
-            if data.items[j].status == status { card_count += 1 }
-            j += 1
-        }
-        let wip_json: str = match data.wip_limits.lookup(name.clone()) {
-            .Some(value) => "${value}",
-            .None => "null",
-        }
-        columns_json.push("{\"status\":${std.json.encode<str>(name)},\"wipLimit\":${wip_json},\"cardCount\":${card_count}}")
+        columns_json.push(tool_kanban_column_json(status, data.items.clone(), data.wip_limits.clone()))
     }
+    columns_json
+}
+
+priv fn tool_get_kanban_board(app: omega_notes.app.runtime.AppContext, vault_id: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+    let data_res: Result<omega_notes.vaults.kanban.KanbanData, str> = tool_kanban_data(app, vault_id)
+    let data: omega_notes.vaults.kanban.KanbanData = match data_res {
+        .Ok(v) => v,
+        .Err(code) => return .Err(code),
+    }
+    let column_filter: str = field_str(args.clone(), "column")
+    let priority_filter: str = field_str(args.clone(), "priority")
+    let offset: u64 = match field_value(args.clone(), "offset").as_u64() { .Some(v) => v, .None => 0 }
+    let limit: u64 = clamp_tool_limit(field_value(args.clone(), "limit").as_u64(), 50u64, 100u64)
+    let positions: Vec<u64> = tool_kanban_display_positions(data.items.clone())
+    let cards: Vec<AiKanbanCard> = tool_kanban_cards(data.items.clone(), positions, column_filter, priority_filter)
+    cards.sort_by { a, b => if a.col_index != b.col_index { a.col_index.cmp(b.col_index) } else if a.display_pos != b.display_pos { a.display_pos.cmp(b.display_pos) } else { a.orig_index.cmp(b.orig_index) } }
+    let total: u64 = cards.len()
+    if offset > 0 && offset >= total { return .Err("AI_OFFSET_OUT_OF_RANGE") }
+    let card_json: Vec<str> = tool_kanban_cards_page(cards, offset, limit)
+    let end: u64 = offset + card_json.len()
+    let next_json: str = if end < total { "${end}" } else { "null" }
+    let columns_json: Vec<str> = tool_kanban_columns_json(data)
     let cards_joined: str = std.text.join(card_json, ",")
     let columns_joined: str = std.text.join(columns_json, ",")
     let json_text: str = "{\"columns\":[${columns_joined}],\"cards\":[${cards_joined}],\"total\":${total},\"offset\":${offset},\"limit\":${limit},\"nextOffset\":${next_json}}"

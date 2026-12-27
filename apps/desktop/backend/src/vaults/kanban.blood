@@ -89,33 +89,68 @@ pub fn valid_date(value: str) -> bool {
     day >= 1 && day <= days
 }
 
+priv fn valid_optional_timestamp(value: Option<u64>) -> bool {
+    match value {
+        .Some(ts) => ts <= MAX_DATE_TIMESTAMP,
+        .None => true,
+    }
+}
+
+priv fn valid_optional_position(value: Option<u64>) -> bool {
+    match value {
+        .Some(position) => position <= MAX_ITEMS,
+        .None => true,
+    }
+}
+
+priv fn valid_item_fields(item: Item) -> bool {
+    canonical_uuid(item.id.clone())
+        && !item.title.trim().is_empty()
+        && char_count(item.title.clone()) <= 500
+        && char_count(item.description.clone()) <= 5000
+        && item.labels.len() <= 8
+        && valid_optional_timestamp(item.created_at)
+        && valid_optional_timestamp(item.updated_at)
+        && valid_optional_position(item.position)
+}
+
+priv fn valid_item_note_and_due(item: Item) -> bool {
+    let note_ok: bool = match item.note_id {
+        .Some(note_id) => canonical_uuid(note_id),
+        .None => true,
+    }
+    let due_ok: bool = match item.due_date {
+        .Some(date) => valid_date(date),
+        .None => true,
+    }
+    note_ok && due_ok
+}
+
+priv fn valid_item_labels(labels: Vec<str>) -> bool {
+    let label_keys: Set<str> = Set.new<str>()
+    for label in labels {
+        if label.trim().is_empty() || char_count(label.clone()) > 32 || label_keys.contains(label.clone()) {
+            return false
+        }
+        label_keys.insert(label.clone())
+    }
+    true
+}
+
 pub fn validate(items: Vec<Item>) -> bool {
     if items.len() > MAX_ITEMS {
         return false
     }
     let ids: Set<str> = Set.new<str>()
     for item in items.clone() {
-        if !canonical_uuid(item.id) || ids.contains(item.id.clone()) || item.title.trim().is_empty()
-            || char_count(item.title) > 500 || char_count(item.description) > 5000
-            || item.labels.len() > 8
-            || item.created_at is .Some(ts) && ts > MAX_DATE_TIMESTAMP
-            || item.updated_at is .Some(ts) && ts > MAX_DATE_TIMESTAMP
-            || item.position is .Some(pos) && pos > MAX_ITEMS
-        {
+        if !canonical_uuid(item.id.clone()) || ids.contains(item.id.clone()) || !valid_item_fields(item.clone()) {
             return false
         }
-        if item.note_id is .Some(note_id) && !canonical_uuid(note_id) {
+        if !valid_item_note_and_due(item.clone()) {
             return false
         }
-        if item.due_date is .Some(date) && !valid_date(date) {
+        if !valid_item_labels(item.labels.clone()) {
             return false
-        }
-        let label_keys: Set<str> = Set.new<str>()
-        for label in item.labels.clone() {
-            if label.trim().is_empty() || char_count(label) > 32 || label_keys.contains(label.clone()) {
-                return false
-            }
-            label_keys.insert(label.clone())
         }
         if item.position is .Some(position) {
             let key: str = "${item.status}:${position}"
