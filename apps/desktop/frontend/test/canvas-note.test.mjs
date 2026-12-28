@@ -535,8 +535,9 @@ test('canvas stage resizes and redraws all layers after window or container size
 	assert.match(engine, /this\.resizeObserver\.observe\(this\.container\.parentElement\)/);
 	assert.match(engine, /this\.stage\.size\(\{ width, height \}\);/);
 	assert.match(engine, /this\.gridLayer\.batchDraw\(\);\s*this\.sceneLayer\.batchDraw\(\);\s*this\.overlayLayer\.batchDraw\(\);/);
-	assert.match(engine, /this\.resizePoll = setInterval\(\(\) => \{[\s\S]*?this\.handleResize\(\);[\s\S]*?\}, 500\);/);
-	assert.match(engine, /private onDocumentVisibilityChange = \(\): void => \{[\s\S]*?this\.scheduleResize\(\);/);
+	assert.match(engine, /private startResizePoll\(\): void \{[\s\S]*?this\.resizePoll = setInterval\(\(\) => \{[\s\S]*?this\.handleResize\(\);[\s\S]*?\}, 500\);/);
+	assert.match(engine, /private stopResizePoll\(\): void \{[\s\S]*?clearInterval\(this\.resizePoll\);[\s\S]*?this\.resizePoll = null;/);
+	assert.match(engine, /private onDocumentVisibilityChange = \(\): void => \{[\s\S]*?this\.stopResizePoll\(\);[\s\S]*?this\.startResizePoll\(\);[\s\S]*?this\.scheduleResize\(\);/);
 	assert.match(engine, /private scheduleResize\(\): void \{\s*if \(this\.destroyed\) return;\s*this\.handleResize\(\);/);
 	assert.match(engine, /const changed = width !== this\.stage\.width\(\) \|\| height !== this\.stage\.height\(\);/);
 	assert.match(engine, /this\.handleResize\(\);\s*const pointer = this\.stage\.getPointerPosition\(\);/);

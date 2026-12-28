@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const temporary = await mkdtemp(join(tmpdir(), 'omega-electron-smoke-'));
+process.env['OMEGA_DEV'] = '1';
 process.env['OMEGA_DEV_DOCUMENTS'] = temporary;
 process.env['OMEGA_DEV_PROFILE'] = join(temporary, 'profile');
 const settings = {

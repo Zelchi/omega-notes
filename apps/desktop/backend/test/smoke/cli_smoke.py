@@ -4,7 +4,7 @@ import json, os, stat, subprocess, tempfile, time, uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-BLOOD = ROOT / "omega-notes-backend"
+BLOOD = ROOT / "omega-core"
 
 FAKE = r'''#!/usr/bin/env python3
 import sys, json, os, time, subprocess, socket

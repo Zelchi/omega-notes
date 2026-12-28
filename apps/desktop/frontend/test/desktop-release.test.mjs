@@ -56,7 +56,7 @@ const spawnSync = (command, args, options = {}) => {
     writeFileSync(sig, 'minisign-box:' + readFileSync(file, 'utf8'));
     return { status: 0, stdout: '', stderr: '' };
   }
-  if (command.endsWith('omega-notes-backend') && args[0] === '--verify-update') {
+  if (command.endsWith('omega-core') && args[0] === '--verify-update') {
     if (process.env.FAIL_WINDOWS_VERIFY === '1' && args[1].endsWith('.exe')) return { status: 1 };
     const box = Buffer.from(readFileSync(args[2], 'utf8'), 'base64').toString('utf8');
     return { status: box === 'minisign-box:' + readFileSync(args[1], 'utf8') ? 0 : 1 };
@@ -118,11 +118,13 @@ test('packaging preserves upgrade compatibility for Electron Linux and Windows',
 	const packageScript = await readFile(new URL('../../../../scripts/package.mjs', import.meta.url), 'utf8');
 	const desktopScript = await readFile(new URL('../../../../scripts/desktop.mjs', import.meta.url), 'utf8');
 	assert.match(builder, /packageName: omega-notes/);
-	assert.match(builder, /executableName: omega-notes/);
+	assert.match(builder, /executableName: omega-client/);
+	assert.doesNotMatch(builder, /executableName: omega-notes/);
 	assert.match(builder, /desktopName: com\.omegastudy\.app\.desktop/);
 	assert.match(builder, /main: app\/electron\/dist\/main\.mjs/);
 	assert.match(builder, /from: backend/);
-	assert.match(builder, /omega-notes-backend/);
+	assert.match(builder, /omega-core/);
+	assert.doesNotMatch(builder, /omega-notes-backend/);
 	assert.match(builder, /VCRUNTIME140\.dll/);
 	assert.match(builder, /pkexec/);
 	assert.match(builder, /win:\n[\s\S]*?target:\n\s*- nsis/);
@@ -140,6 +142,8 @@ test('packaging preserves upgrade compatibility for Electron Linux and Windows',
 	assert.match(packageScript, /--win/);
 	assert.match(packageScript, /--linux/);
 	assert.match(desktopScript, /electron-builder\/cli\.js/);
+	assert.match(desktopScript, /ensureElectronClientExecutable/);
+	assert.match(desktopScript, /omega-client/);
 	assert.match(desktopScript, /VCRUNTIME140\.dll/);
 	assert.match(desktopScript, /OMEGA_BACKEND/);
 	assert.doesNotMatch([packageScript, desktopScript].join('\n'), removedDesktopRuntime);
@@ -150,7 +154,7 @@ test('release CI publishes installers and native-latest.json using Electron on L
 	const quality = await readFile(new URL('../../../../.github/workflows/quality.yml', import.meta.url), 'utf8');
 	const homepage = await readFile(new URL('../../../web/src/pages/index.astro', import.meta.url), 'utf8');
 	assert.match(workflow, /scripts\/desktop\.mjs build/);
-	assert.match(workflow, /OMEGA_VERIFY_BACKEND:.*backend\/omega-notes-backend/);
+	assert.match(workflow, /OMEGA_VERIFY_BACKEND:.*backend\/omega-core/);
 	assert.match(workflow, /minisign-0\.12-linux\.tar\.gz/);
 	assert.match(workflow, /sha256sum -c/);
 	assert.match(workflow, /UPDATER_PRIVATE_KEY: \$\{\{ secrets\.UPDATER_PRIVATE_KEY \}\}/);

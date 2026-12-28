@@ -22,13 +22,13 @@ extraMetadata:
   main: app/electron/dist/main.mjs
   desktopName: com.omegastudy.app.desktop
 linux:
-  executableName: omega-notes
+  executableName: omega-client
   syncDesktopName: true
   extraResources:
     - from: backend
       to: bin
       filter:
-        - omega-notes-backend
+        - omega-core
   target:
     - deb
     - rpm
@@ -36,7 +36,7 @@ linux:
   icon: app/icons
   desktop:
     entry:
-      StartupWMClass: omega-notes
+      StartupWMClass: omega-client
       Categories: Education;Utility;
 deb:
   packageName: omega-notes
@@ -66,13 +66,13 @@ rpm:
     - polkit
     - dnf
 win:
-  executableName: omega-notes
+  executableName: omega-client
   icon: app/icons/icon.ico
   extraResources:
     - from: backend
       to: bin
       filter:
-        - omega-notes-backend.exe
+        - omega-core.exe
         - VCRUNTIME140.dll
   target:
     - nsis

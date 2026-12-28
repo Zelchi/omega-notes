@@ -753,13 +753,12 @@ priv fn dispatch_markdown_commands(
     }
     fails { DispatchError }
 {
-    if command == "export_vault_markdown" {
-        let result = try { omega_notes.notes.export_vault_markdown(app, arg_str(args, "vaultId")?, arg_str(args, "directory")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+    if command == "export_note_markdown" {
+        let result = try { omega_notes.notes.export_note_markdown(app, arg_str(args, "vaultId")?, arg_str(args, "noteId")?, arg_str(args, "path")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
         return .Some(to_value(result)?)
     }
-    if command == "import_vault_markdown" {
-        let paths: Vec<str> = arg(args, "paths")?
-        let result = try { omega_notes.notes.import_vault_markdown(app, arg_str(args, "vaultId")?, paths)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+    if command == "import_markdown_note" {
+        let result = try { omega_notes.notes.import_markdown_note(app, arg_str(args, "vaultId")?, arg_str(args, "path")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
         return .Some(to_value(result)?)
     }
     .None

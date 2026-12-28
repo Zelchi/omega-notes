@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { chmod, copyFile, mkdir } from 'node:fs/promises';
+import { chmod, copyFile, link, mkdir, rm, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -88,6 +88,21 @@ const ensureElectron = async () => {
 
 const buildElectronMain = () => run(bun, ['run', 'build'], { cwd: electronApp });
 
+const ensureElectronClientExecutable = async (electronBinary) => {
+    const target = join(dirname(electronBinary), process.platform === 'win32' ? 'omega-client.exe' : 'omega-client');
+    const sourceStat = await stat(electronBinary);
+    const existing = await stat(target).catch(() => undefined);
+    if (existing && existing.size === sourceStat.size && existing.mtimeMs === sourceStat.mtimeMs) return target;
+    await rm(target, { force: true });
+    try {
+        await link(electronBinary, target);
+    } catch {
+        await copyFile(electronBinary, target);
+        if (process.platform !== 'win32') await chmod(target, 0o755).catch(() => {});
+    }
+    return target;
+};
+
 const runElectron = async () => {
     const [backendPath] = await Promise.all([
         resolveBackendExecutable(),
@@ -110,7 +125,7 @@ const runElectron = async () => {
         });
         await server.listen();
         const devUrl = server.resolvedUrls?.local?.[0] ?? 'http://127.0.0.1:1420/';
-        const electron = electronRequire('electron');
+        const electron = await ensureElectronClientExecutable(electronRequire('electron'));
         const electronArgs = process.platform === 'linux' && process.env.OMEGA_ELECTRON_SANDBOX !== '1'
             ? ['--no-sandbox', join(electronApp, 'dist/main.mjs'), ...extraArgs]
             : [join(electronApp, 'dist/main.mjs'), ...extraArgs];
@@ -119,6 +134,7 @@ const runElectron = async () => {
             stdio: 'inherit',
             env: {
                 ...process.env,
+                OMEGA_DEV: '1',
                 OMEGA_DEV_URL: devUrl,
                 OMEGA_BACKEND: backendPath,
             },

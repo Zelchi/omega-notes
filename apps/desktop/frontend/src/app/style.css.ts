@@ -1,4 +1,8 @@
-import { style } from "@vanilla-extract/css";
+import { globalStyle, style } from "@vanilla-extract/css";
+
+globalStyle('html[data-page-hidden="true"] *, html[data-page-hidden="true"] *::before, html[data-page-hidden="true"] *::after', {
+	animationPlayState: "paused",
+});
 
 export const styles = {
 	updateOverlay: style({

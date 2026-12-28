@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type Component } from "solid-js";
+import { createEffect, createMemo, createRenderEffect, createSignal, For, onCleanup, onMount, Show, type Component } from "solid-js";
 import type { NoteSummary } from "@/entities/note";
 import DeleteConfirmationDialog from "@/shared/ui/delete-confirmation-dialog";
 import Button from "@/shared/ui/button";
@@ -18,6 +18,7 @@ import {
 } from "../../model/library-card-actions";
 import { createPdfPageJumpInputHandlers } from "../../model/page-jump-input";
 import { observePdfLibraryPageSize } from "../../model/library-page-size-observer";
+import type { PdfDocument } from "../../api/pdfs.repository";
 import type { PdfLibraryController } from "../../model/controller";
 import PdfCoverThumbnail from "../pdf-cover-thumbnail";
 import PdfReader from "../pdf-reader";
@@ -32,10 +33,17 @@ type Props = {
 	onOpenNote: (note: NoteSummary) => void | Promise<void>;
 };
 
+const PDF_CARD_REMOVAL_MS = 200;
+
+const sortPdfDocuments = (documents: PdfDocument[]) => [...documents].sort((left, right) =>
+	left.title.localeCompare(right.title, undefined, { sensitivity: "base" }) || left.id.localeCompare(right.id),
+);
+
 const PdfPanel: Component<Props> = props => {
 	const [editingId, setEditingId] = createSignal<string>();
 	const [renameDraft, setRenameDraft] = createSignal("");
 	const [cardActionsVisibleId, setCardActionsVisibleId] = createSignal<string>();
+	const [leavingDocuments, setLeavingDocuments] = createSignal<PdfDocument[]>([]);
 	const [canResize, setCanResize] = createSignal(false);
 	const [page, setPage] = createSignal(0);
 	const [pageSize, setPageSize] = createSignal(1);
@@ -43,7 +51,64 @@ const PdfPanel: Component<Props> = props => {
 	const [pageJumpValue, setPageJumpValue] = createSignal("");
 	const [search, setSearch] = createSignal("");
 	const searchInput = createPdfLibrarySearchInputHandler(setSearch, setPage);
-	const filteredDocuments = createMemo(() => filterPdfDocuments(props.library.documents(), search()));
+	const sortedDocuments = createMemo(() => {
+		const current = props.library.documents();
+		const leaving = leavingDocuments();
+		if (!leaving.length) return current;
+		const currentIds = new Set(current.map(document => document.id));
+		return sortPdfDocuments([...current, ...leaving.filter(document => !currentIds.has(document.id))]);
+	});
+	const filteredDocuments = createMemo(() => filterPdfDocuments(sortedDocuments(), search()));
+	const leavingIds = createMemo(() => new Set(leavingDocuments().map(document => document.id)));
+	const removalTimers = new Map<string, ReturnType<typeof setTimeout>>();
+	const clearRemovalTimers = () => {
+		for (const timer of removalTimers.values()) clearTimeout(timer);
+		removalTimers.clear();
+	};
+	onCleanup(clearRemovalTimers);
+	let previousDocuments: PdfDocument[] = [];
+	let previousVaultId = props.library.activeVaultId();
+	createRenderEffect(() => {
+		const vaultId = props.library.activeVaultId();
+		const isOpen = props.library.open();
+		const documents = props.library.documents();
+		if (!isOpen || vaultId !== previousVaultId) {
+			previousVaultId = vaultId;
+			previousDocuments = documents;
+			clearRemovalTimers();
+			setLeavingDocuments(current => current.length ? [] : current);
+			return;
+		}
+		const currentIds = new Set(documents.map(document => document.id));
+		const removed = previousDocuments.filter(document => !currentIds.has(document.id));
+		previousDocuments = documents;
+		if (!removed.length) {
+			setLeavingDocuments(current => {
+				const next = current.filter(document => !currentIds.has(document.id));
+				return next.length === current.length ? current : next;
+			});
+			return;
+		}
+		const removedIds = new Set(removed.map(document => document.id));
+		for (const id of removedIds) {
+			const existing = removalTimers.get(id);
+			if (existing) {
+				clearTimeout(existing);
+				removalTimers.delete(id);
+			}
+		}
+		setLeavingDocuments(current => [
+			...current.filter(document => !currentIds.has(document.id) && !removedIds.has(document.id)),
+			...removed,
+		]);
+		for (const document of removed) {
+			const timer = setTimeout(() => {
+				removalTimers.delete(document.id);
+				setLeavingDocuments(current => current.filter(item => item.id !== document.id));
+			}, PDF_CARD_REMOVAL_MS);
+			removalTimers.set(document.id, timer);
+		}
+	});
 	const pageCount = createMemo(() => getPdfLibraryPageCount(filteredDocuments().length, pageSize()));
 	const visibleDocuments = createMemo(() => getPdfLibraryPageItems(filteredDocuments(), page(), pageSize()));
 	createEffect(() => setPage(current => clampPdfLibraryPage(current, pageCount())));
@@ -161,10 +226,12 @@ const PdfPanel: Component<Props> = props => {
 									? `repeat(${visibleDocuments().length}, minmax(0, min(96px, calc((100% - ${(visibleDocuments().length - 1) * 8}px) / ${visibleDocuments().length}))))`
 									: undefined,
 							}}>
-								<For each={visibleDocuments()}>{document =>
-										<div class={styles.card} onContextMenu={event =>
-											handlePdfCardContextMenu(event, editingId() === document.id, () => toggleCardActions(document.id))
-										}>
+								<For each={visibleDocuments()}>{document => {
+										return (
+										<div class={styles.card} classList={{ [styles.cardLeaving]: leavingIds().has(document.id) }}
+											onContextMenu={event =>
+												handlePdfCardContextMenu(event, editingId() === document.id, () => toggleCardActions(document.id))
+											}>
 										<Show when={editingId() === document.id} fallback={
 											<Button class={styles.openDocument} type="button" onClick={() => {
 												setCardActionsVisibleId(undefined);
@@ -196,7 +263,8 @@ const PdfPanel: Component<Props> = props => {
 											</div>
 										</Show>
 									</div>
-								}</For>
+									);
+								}}</For>
 							</div>
 							<div class={styles.pagination}>
 								<Button class={styles.iconButton} type="button" disabled={page() === 0} onClick={() => setPage(current => Math.max(0, current - 1))}><Icon name="back" size={16} /></Button>

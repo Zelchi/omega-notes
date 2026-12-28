@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[2]
-BIN = ROOT / "omega-notes-backend"
+BIN = ROOT / "omega-core"
 SIZE = 210 * 1024 * 1024  # > 200 MiB
 
 def rss_kb(pid: int) -> int:

@@ -26,6 +26,9 @@ Var /GLOBAL OmegaLegacyTransition
 
 !macro customInstall
   Call OmegaCleanupLegacyFiles
+  ClearErrors
+  Delete "$INSTDIR\omega-notes.exe"
+  Delete "$INSTDIR\resources\bin\omega-notes-backend.exe"
   WriteRegStr HKCU "${UNINSTALL_REGISTRY_KEY}" "InstallLocation" "$INSTDIR"
 !macroend
 

@@ -30,7 +30,9 @@ test('Electron refreshes tray labels after app-driven show and hide', async () =
 	assert.match(main, /const hide = \(\): void => \{[\s\S]*?refreshTray\(\);/);
 	assert.match(main, /case 'configure_tray_menu':[\s\S]*?refreshTray\(\);[\s\S]*?return;/);
 	assert.match(main, /tray\.setImage\(trayIcons\[nextTrayIconState\]\)/);
-	assert.match(main, /icon: windowIcon/);
+	assert.match(main, /window\.once\('ready-to-show', \(\) => \{[\s\S]*?show\(\);[\s\S]*?setTimeout\(initializeTray, 0\);/);
+	assert.match(main, /const initializeTray = \(\): void => \{[\s\S]*?windowIcon = nativeImage\.createFromPath\([\s\S]*?window\.setIcon\(windowIcon\)/);
+	assert.doesNotMatch(main, /icon: windowIcon/);
 });
 
 test('Electron disables Pomodoro tray actions when the feature is off', async () => {

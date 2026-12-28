@@ -4,7 +4,7 @@ import json, os, socket, subprocess, tempfile, threading, uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-BLOOD = ROOT / "omega-notes-backend"
+BLOOD = ROOT / "omega-core"
 
 def call(proc, payload):
     proc.stdin.write((json.dumps(payload) if isinstance(payload, (dict, list)) else payload) + "\n")

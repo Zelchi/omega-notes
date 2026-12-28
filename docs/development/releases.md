@@ -4,7 +4,7 @@ O desktop compartilha SolidJS e o backend em Blood (`apps/desktop/backend`). Lin
 
 ## Desenvolvimento e builds
 
-`make dev` e `make build-desktop` usam Electron nos dois sistemas (`bun scripts/desktop.mjs dev|build`). `make package-linux` gera `.deb`/`.rpm` e `make package-windows` gera o instalador NSIS `.exe` em `apps/desktop/release`. No Windows, `scripts/desktop.mjs` copia `VCRUNTIME140.dll` para junto do backend Blood antes do empacotamento e o `electron-builder` o inclui em `resources/bin` ao lado de `omega-notes-backend.exe`.
+`make dev` e `make build-desktop` usam Electron nos dois sistemas (`bun scripts/desktop.mjs dev|build`). `make package-linux` gera `.deb`/`.rpm` e `make package-windows` gera o instalador NSIS `.exe` em `apps/desktop/release`. No Windows, `scripts/desktop.mjs` copia `VCRUNTIME140.dll` para junto do backend Blood antes do empacotamento e o `electron-builder` o inclui em `resources/bin` ao lado de `omega-core.exe`.
 
 ## Atualizações
 
@@ -15,7 +15,7 @@ Os dois sistemas consultam o mesmo `native-latest.json` com a mesma chave Minisi
 
 ## CI e publicação
 
-Ao enviar uma tag `vX.Y.Z`, o GitHub Actions compila Electron + Blood no Linux (`.deb`/`.rpm`) e no Windows (NSIS `.exe`), assina os 3 instaladores, verifica todas as assinaturas com `omega-notes-backend --verify-update`, gera `native-latest.json` e publica a release.
+Ao enviar uma tag `vX.Y.Z`, o GitHub Actions compila Electron + Blood no Linux (`.deb`/`.rpm`) e no Windows (NSIS `.exe`), assina os 3 instaladores, verifica todas as assinaturas com `omega-core --verify-update`, gera `native-latest.json` e publica a release.
 
 Atualize a versão em `apps/desktop/package.json`; `make release-prepare` (ou `bun scripts/release.mjs prepare`) sincroniza `backend/package.blood` e `backend/src/updates/config.blood`. Acrescente `## vX.Y.Z` em `changelog.md` e envie a tag. O workflow:
 

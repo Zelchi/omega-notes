@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from './bun-test.mjs';
+import { suggestMarkdownFileName } from '../src/features/transform-notes/model/markdown-file-name.ts';
+
+const source = async path => (await readFile(new URL(path, import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
+
+test('Markdown export file names sanitize titles and fall back safely', () => {
+	assert.equal(suggestMarkdownFileName('Minha nota'), 'Minha nota.md');
+	assert.equal(suggestMarkdownFileName('a/b:c*?"<>|'), 'a_b_c______.md');
+	assert.equal(suggestMarkdownFileName('  .  '), 'nota.md');
+	assert.equal(suggestMarkdownFileName(''), 'nota.md');
+	assert.equal(suggestMarkdownFileName('x'.repeat(80)).length, 63);
+});
+
+test('Transform panel is a left box tab with single-file menu actions', async () => {
+	const [titlebar, app, visibility, panel, styles, ptBr, en] = await Promise.all([
+		source('../src/app/ui/window-titlebar/index.tsx'),
+		source('../src/app/index.tsx'),
+		source('../src/app/model/window-visibility.ts'),
+		source('../src/features/transform-notes/ui/transform-panel/index.tsx'),
+		source('../src/features/transform-notes/ui/transform-panel/style.css.ts'),
+		source('../lang/pt-br.json').then(JSON.parse),
+		source('../lang/en.json').then(JSON.parse),
+	]);
+	const transformButton = titlebar.indexOf('props.t("transformOpen")');
+	assert.ok(transformButton > titlebar.indexOf('<div class={styles.left}>'));
+	assert.ok(transformButton < titlebar.indexOf('props.t("kanbanOpen")'));
+	assert.match(titlebar, /<Icon name="box" size=\{16\} \/>/);
+	assert.doesNotMatch(titlebar, /props\.t\("importMarkdown"\)|props\.t\("exportMarkdown"\)/);
+	assert.match(app, /TransformPanel = lazy\(\(\) => import\("@\/features\/transform-notes\/ui\/transform-panel"\)\)/);
+	assert.match(app, /<Show when=\{transformMounted\(\)\}>[\s\S]*?<TransformPanel/);
+	assert.match(visibility, /transform: "left"/);
+	assert.match(panel, /id="transform-panel"/);
+	assert.match(panel, /registerVisibilityAnimation\(element, presence\.exiting, "panel-left"\)/);
+	assert.match(panel, /<Icon name="upload" size=\{15\} \/>[\s\S]*?props\.t\("transformImport"\)[\s\S]*?<Icon name="download" size=\{15\} \/>[\s\S]*?props\.t\("transformExport"\)/);
+	assert.match(panel, /onDragOver=\{handleDragOver\}[\s\S]*?onDragLeave=\{handleDragLeave\}[\s\S]*?onDrop=\{handleDrop\}/);
+	assert.match(panel, /files\.length !== 1/);
+	assert.match(panel, /isMarkdownFile\(file\)/);
+	assert.match(styles, /dropActive: style\(/);
+	assert.match(styles, /actionButton: style\(\[button, \{[\s\S]*?fontSize: 12, fontWeight: 600/);
+	assert.match(styles, /minHeight: 32, padding: "6px 10px"/);
+	assert.match(styles, /top: windowLayout\.titlebarHeight \+ 1, left: 1, bottom: 1/);
+	assert.match(styles, /actions: style\(\{ display: "grid", gridTemplateColumns: "repeat\(2, minmax\(0, 1fr\)\)"/);
+	assert.equal(ptBr.transformTitle, 'Conversor');
+	assert.equal(ptBr.transformExport, 'Export');
+	assert.equal(ptBr.transformImport, 'Import');
+	assert.equal(en.transformTitle, 'Converter');
+	assert.equal(en.transformExport, 'Export');
+	assert.equal(en.transformImport, 'Import');
+});
+
+test('Markdown transfer commands and dialogs accept only one file at a time', async () => {
+	const [controller, repository, backend, dispatch, electron, commands, app] = await Promise.all([
+		source('../src/app/controller.ts'),
+		source('../src/features/transform-notes/api/markdown.repository.ts'),
+		source('../../backend/src/notes/markdown.blood'),
+		source('../../backend/src/protocol/dispatch.blood'),
+		source('../../app/electron/src/main.ts'),
+		source('../../app/commands.json').then(JSON.parse),
+		source('../src/app/index.tsx'),
+	]);
+	assert.match(controller, /await saveFile\(\{[\s\S]*?defaultPath: suggestMarkdownFileName\(note\.title\)/);
+	assert.match(controller, /await open\(\{ title: t\("importMarkdownFile"\), filters: \[\{ name: "Markdown", extensions: \["md", "markdown"\] \}\] \}\)/);
+	assert.doesNotMatch(controller, /multiple:\s*true/);
+	assert.match(controller, /importMarkdownFromPath/);
+	assert.match(app, /pathForFile\(file\)/);
+	assert.match(app, /onImportFile=\{\(file\) => \{ void handleDroppedMarkdown\(file\);/);
+	assert.match(repository, /invoke<MarkdownExportResult>\("export_note_markdown", \{ vaultId, noteId, path \}\)/);
+	assert.match(repository, /invoke<MarkdownImportResult>\("import_markdown_note", \{ vaultId, path \}\)/);
+	assert.match(backend, /pub fn export_note_markdown\([\s\S]*?note_id: str,[\s\S]*?path: str,/);
+	assert.match(backend, /pub fn import_markdown_note\([\s\S]*?source_path: str,/);
+	assert.doesNotMatch(backend, /export_vault_markdown|import_vault_markdown|unique_markdown_path/);
+	assert.match(dispatch, /command == "export_note_markdown"/);
+	assert.match(dispatch, /command == "import_markdown_note"/);
+	assert.match(electron, /case 'dialog_save':[\s\S]*?dialog\.showSaveDialog/);
+	assert.ok(commands.includes('export_note_markdown'));
+	assert.ok(commands.includes('import_markdown_note'));
+});

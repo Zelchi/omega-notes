@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { Backend } from '../src/backend.ts';
 const directory = dirname(fileURLToPath(import.meta.url));
-const executable = process.env.OMEGA_BACKEND || join(directory, '../../../backend', `omega-notes-backend${process.platform === 'win32' ? '.exe' : ''}`);
+const executable = process.env.OMEGA_BACKEND || join(directory, '../../../backend', `omega-core${process.platform === 'win32' ? '.exe' : ''}`);
 
 test('Electron backend allowlist includes PDF and cross-vault media asset deletion commands', async () => {
     const commands = JSON.parse(await readFile(join(directory, '../../commands.json'), 'utf8'));

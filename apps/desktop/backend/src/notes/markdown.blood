@@ -3,16 +3,22 @@ namespace omega_notes.notes
 @derive(std.Json, Copy)
 @std.Json(rename_all: "camelCase")
 pub struct MarkdownExportResult {
-    pub exported: u64
-    pub failed: u64
+    pub exported: bool
 }
 
-@derive(std.Json, Copy)
+@derive(std.Json)
 @std.Json(rename_all: "camelCase")
 pub struct MarkdownImportResult {
-    pub imported: u64
-    pub failed: u64
+    pub note_id: str
 }
+
+priv struct EmbeddedImage {
+    image_id: str,
+    width: f64,
+    height: f64,
+}
+
+priv const MARKDOWN_MAX_BYTES: u64 = 67_108_864u64 // 64 MiB
 
 pub fn merr(message: str) -> omega_notes.app.runtime.RuntimeError {
     omega_notes.app.runtime.error(message)
@@ -105,32 +111,62 @@ priv fn markdown_extension(path: str) -> bool {
     }
 }
 
-priv fn safe_file_stem(title: str, fallback_id: str) -> str {
-    let out: str = ""
-    let count: u64 = 0u64
-    for ch in single_line_title(title).chars() {
-        if count >= 60u64 { break }
-        let unsafe: bool = ch < ' ' || ch == '\u{007F}' || ch == '/' || ch == '\\' || ch == ':' || ch == '*'
-            || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|'
-        if unsafe { out = "${out}_" } else { out.push_char(ch) }
-        count += 1u64
+priv fn export_destination(path: str) -> str fails { omega_notes.app.runtime.RuntimeError } {
+    let trimmed: str = path.trim().clone()
+    if trimmed.is_empty() { fail merr("MARKDOWN_EXPORT_FAILED") }
+    if markdown_extension(trimmed.clone()) { trimmed } else { "${trimmed}.md" }
+}
+
+priv fn image_mime_type(extension: str) -> str {
+    let lower: str = std.text.ascii_lower_str(extension.trim().clone())
+    if lower == "jpg" || lower == "jpeg" { "image/jpeg" }
+    else if lower == "gif" { "image/gif" }
+    else if lower == "webp" { "image/webp" }
+    else if lower == "bmp" { "image/bmp" }
+    else if lower == "avif" { "image/avif" }
+    else { "image/png" }
+}
+
+priv fn image_embed_markdown(notes_directory: str, image_id: str) -> str needs { std.sys.Fs } {
+    let path_opt: Option<str> = try {
+        .Some(omega_notes.images.resolve_image_path(notes_directory, image_id)?)
+    } catch {
+        omega_notes.app.runtime.RuntimeError { .. } => .None,
     }
-    let trimmed: str = out.trim()
-    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
-        fallback_id.clone()
-    } else {
-        trimmed.clone()
+    match path_opt {
+        .Some(path) => {
+            let bytes_opt: Option<Vec<u8>> = omega_notes.storage.read_optional(path.clone())
+            match bytes_opt {
+                .Some(bytes) => {
+                    let extension: str = match omega_notes.notes.note_file_extension(path) {
+                        .Some(value) => value,
+                        .None => "",
+                    }
+                    let mime: str = image_mime_type(extension)
+                    let encoded: str = std.enc.base64_str(bytes, .Standard)
+                    "![Imagem](data:${mime};base64,${encoded})"
+                },
+                .None => "",
+            }
+        },
+        .None => "",
     }
 }
 
-priv fn unique_markdown_path(directory: str, stem: str) -> str needs { std.sys.Fs } {
-    let candidate: str = std.path.join(directory, "${stem}.md")
-    let index: u64 = 2u64
-    while omega_notes.storage.file_exists(candidate.clone()) && index <= 9999u64 {
-        candidate = std.path.join(directory, "${stem}-${index}.md")
-        index += 1u64
+priv fn note_images_markdown(notes_directory: str, document: NoteDocument) -> str needs { std.sys.Fs } {
+    let parts: Vec<str> = Vec.new()
+    match document {
+        .Text { elements, .. } => {
+            for element in elements {
+                if element is .Image { image_id, .. } {
+                    let markdown: str = image_embed_markdown(notes_directory.clone(), image_id)
+                    if !markdown.is_empty() { parts.push(markdown) }
+                }
+            }
+        },
+        .Canvas { .. } => {},
     }
-    candidate
+    std.text.join(parts, "\n\n")
 }
 
 priv fn text_document(body: str) -> NoteDocument needs { std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
@@ -153,61 +189,344 @@ priv fn text_document(body: str) -> NoteDocument needs { std.sys.Random, std.sys
     }
 }
 
-pub fn export_vault_markdown(
-    app: omega_notes.app.runtime.AppContext,
-    vault_id: str,
-    directory: str,
-) -> MarkdownExportResult
+priv fn bytes_u16_be(bytes: [u8], at: u64) -> u64 {
+    if at + 2u64 > bytes.len() { return 0u64 }
+    bytes[at].to_u64() * 256u64 + bytes[at + 1u64].to_u64()
+}
+
+priv fn bytes_u16_le(bytes: [u8], at: u64) -> u64 {
+    if at + 2u64 > bytes.len() { return 0u64 }
+    bytes[at].to_u64() + bytes[at + 1u64].to_u64() * 256u64
+}
+
+priv fn bytes_u32_be(bytes: [u8], at: u64) -> u64 {
+    if at + 4u64 > bytes.len() { return 0u64 }
+    bytes[at].to_u64() * 16_777_216u64 + bytes[at + 1u64].to_u64() * 65_536u64
+        + bytes[at + 2u64].to_u64() * 256u64 + bytes[at + 3u64].to_u64()
+}
+
+priv fn bytes_u24_le(bytes: [u8], at: u64) -> u64 {
+    if at + 3u64 > bytes.len() { return 0u64 }
+    bytes[at].to_u64() + bytes[at + 1u64].to_u64() * 256u64 + bytes[at + 2u64].to_u64() * 65_536u64
+}
+
+priv fn bytes_u32_le(bytes: [u8], at: u64) -> u64 {
+    if at + 4u64 > bytes.len() { return 0u64 }
+    bytes[at].to_u64() + bytes[at + 1u64].to_u64() * 256u64
+        + bytes[at + 2u64].to_u64() * 65_536u64 + bytes[at + 3u64].to_u64() * 16_777_216u64
+}
+
+priv fn bytes_i32_le(bytes: [u8], at: u64) -> i64 {
+    let value: u64 = bytes_u32_le(bytes, at)
+    if value >= 2_147_483_648u64 {
+        value.to_i64() - 4_294_967_296i64
+    } else {
+        value.to_i64()
+    }
+}
+
+priv fn jpeg_dimensions(bytes: [u8]) -> (f64, f64) {
+    if bytes.len() < 4u64 { return (0.0, 0.0) }
+    let offset: u64 = 2u64
+    while offset + 3u64 < bytes.len() {
+        if bytes[offset] != 0xFFu8 { offset += 1u64; continue }
+        let marker: u8 = bytes[offset + 1u64]
+        let segment_start: u64 = offset + 2u64
+        offset = segment_start
+        if marker == 0xD8u8 || marker == 0x01u8 || (marker >= 0xD0u8 && marker <= 0xD9u8) {
+            continue
+        }
+        if segment_start + 2u64 > bytes.len() { break }
+        let length: u64 = bytes_u16_be(bytes, segment_start)
+        if length < 2u64 { break }
+        let is_sof: bool = (marker >= 0xC0u8 && marker <= 0xC3u8)
+            || (marker >= 0xC5u8 && marker <= 0xC7u8)
+            || (marker >= 0xC9u8 && marker <= 0xCBu8)
+            || (marker >= 0xCDu8 && marker <= 0xCFu8)
+        if is_sof {
+            if segment_start + 7u64 <= bytes.len() {
+                return (bytes_u16_be(bytes, segment_start + 5u64).to_f64(), bytes_u16_be(bytes, segment_start + 3u64).to_f64())
+            }
+            break
+        }
+        offset = segment_start + length
+    }
+    (0.0, 0.0)
+}
+
+priv fn image_dimensions(bytes: [u8]) -> (f64, f64) {
+    if bytes.len() >= 24u64
+        && bytes[0] == 0x89u8 && bytes[1] == 0x50u8 && bytes[2] == 0x4Eu8 && bytes[3] == 0x47u8
+        && bytes[4] == 0x0Du8 && bytes[5] == 0x0Au8 && bytes[6] == 0x1Au8 && bytes[7] == 0x0Au8 {
+        return (bytes_u32_be(bytes, 16u64).to_f64(), bytes_u32_be(bytes, 20u64).to_f64())
+    }
+    if bytes.len() >= 10u64 && bytes[0] == 0x47u8 && bytes[1] == 0x49u8 && bytes[2] == 0x46u8 && bytes[3] == 0x38u8 {
+        return (bytes_u16_le(bytes, 6u64).to_f64(), bytes_u16_le(bytes, 8u64).to_f64())
+    }
+    if bytes.len() >= 26u64 && bytes[0] == 0x42u8 && bytes[1] == 0x4Du8 {
+        let width: i64 = std.i64.abs(bytes_i32_le(bytes, 18u64))
+        let height: i64 = std.i64.abs(bytes_i32_le(bytes, 22u64))
+        return (width.to_f64(), height.to_f64())
+    }
+    if bytes.len() >= 30u64 && bytes[0] == 0x52u8 && bytes[1] == 0x49u8 && bytes[2] == 0x46u8 && bytes[3] == 0x46u8
+        && bytes[8] == 0x57u8 && bytes[9] == 0x45u8 && bytes[10] == 0x42u8 && bytes[11] == 0x50u8 {
+        if bytes[12] == 0x56u8 && bytes[13] == 0x50u8 && bytes[14] == 0x38u8 && bytes[15] == 0x58u8 {
+            return (bytes_u24_le(bytes, 24u64).to_f64() + 1.0, bytes_u24_le(bytes, 27u64).to_f64() + 1.0)
+        }
+        if bytes[12] == 0x56u8 && bytes[13] == 0x50u8 && bytes[14] == 0x38u8 && bytes[15] == 0x20u8 {
+            let width: u64 = bytes_u16_le(bytes, 26u64) % 16_384u64
+            let height: u64 = bytes_u16_le(bytes, 28u64) % 16_384u64
+            return (width.to_f64(), height.to_f64())
+        }
+        if bytes[12] == 0x56u8 && bytes[13] == 0x50u8 && bytes[14] == 0x38u8 && bytes[15] == 0x4Cu8 && bytes[20] == 0x2Fu8 {
+            let bits: u64 = bytes_u32_le(bytes, 21u64)
+            let width: u64 = bits % 16_384u64 + 1u64
+            let height: u64 = (bits / 16_384u64) % 16_384u64 + 1u64
+            return (width.to_f64(), height.to_f64())
+        }
+    }
+    if bytes.len() >= 4u64 && bytes[0] == 0xFFu8 && bytes[1] == 0xD8u8 {
+        return jpeg_dimensions(bytes)
+    }
+    (0.0, 0.0)
+}
+
+priv fn scaled_image_size(bytes: [u8]) -> (f64, f64) {
+    let (raw_width, raw_height) = image_dimensions(bytes)
+    if raw_width <= 0.0 || raw_height <= 0.0 { return (360.0, 240.0) }
+    let width: f64 = if raw_width > 360.0 { 360.0 } else if raw_width < 48.0 { 48.0 } else { raw_width }
+    let height: f64 = width * raw_height / raw_width
+    if height < 1.0 { (width, 1.0) } else { (width, height) }
+}
+
+priv fn strip_base64_whitespace(value: str) -> str {
+    let out: str = ""
+    for ch in value.chars() {
+        if ch == ' ' || ch == '\n' || ch == '\r' || ch == '\t' { continue }
+        out.push_char(ch)
+    }
+    out
+}
+
+priv fn normalize_markdown_spacing(value: str) -> str {
+    let out: str = ""
+    let newlines: u64 = 0u64
+    for ch in value.chars() {
+        if ch == '\n' {
+            newlines += 1u64
+            if newlines <= 2u64 { out.push_char(ch) }
+        } else {
+            newlines = 0u64
+            out.push_char(ch)
+        }
+    }
+    std.text.trim_end(out)
+}
+
+priv fn estimated_text_height(body: str) -> f64 {
+    let lines: u64 = 0u64
+    for line in body.lines() {
+        let length: u64 = line.len()
+        let wrapped: u64 = if length == 0u64 { 1u64 } else { (length + 87u64) / 88u64 }
+        lines += wrapped
+    }
+    let effective_lines: u64 = if lines == 0u64 { 1u64 } else { lines }
+    effective_lines.to_f64() * 26.4 + 16.0
+}
+
+priv fn markdown_document(body: str, images: Vec<EmbeddedImage>) -> NoteDocument
+    needs { std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
+{
+    let text_id: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail merr("MARKDOWN_IMPORT_FAILED") }
+    let elements: Vec<NoteElement> = Vec.new()
+    elements.push(NoteElement.Text {
+        id: text_id,
+        x: 32.0,
+        y: 32.0,
+        width: 728.0,
+        height: 44.0,
+        text: body.clone(),
+        alignment: .Left,
+        paragraph_alignments: [],
+    })
+    let y: f64 = 32.0 + estimated_text_height(body) + 16.0
+    for image in images {
+        let element_id: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail merr("MARKDOWN_IMPORT_FAILED") }
+        elements.push(NoteElement.Image {
+            id: element_id,
+            x: 32.0,
+            y: y,
+            width: image.width,
+            height: image.height,
+            image_id: image.image_id.clone(),
+        })
+        y = y + image.height + 16.0
+    }
+    let page_height: f64 = if y + 32.0 > 1123.0 { y + 32.0 } else { 1123.0 }
+    NoteDocument.Text {
+        version: 1,
+        page: PageSize { width: 794.0, height: page_height },
+        elements: elements,
+    }
+}
+
+priv fn extract_markdown_images(
+    notes_directory: str,
+    body: str,
+) -> (str, Vec<EmbeddedImage>)
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
 {
-    omega_notes.notes.commands.require_vault_active(app.clone(), vault_id, "NOTE_LOAD_VAULT_CHANGED")?
-    let destination: str = directory.trim().clone()
-    if destination.is_empty() { fail merr("MARKDOWN_EXPORT_FAILED") }
-    if !omega_notes.storage.file_exists(destination.clone()) {
-        try { std.sys.Fs.make_dir_all(destination.clone())? } catch { std.sys.IoError { .. } => fail merr("MARKDOWN_EXPORT_FAILED") }
+    let images: Vec<EmbeddedImage> = Vec.new()
+    let out: str = ""
+    let cursor: u64 = 0u64
+    while cursor < body.len() {
+        let start_opt: Option<u64> = try { .Some(body.find_from("![", cursor)?) } catch { NotFound { .. } => .None }
+        let start: u64 = match start_opt {
+            .Some(value) => value,
+            .None => {
+                let tail: str = body[cursor..].clone()
+                out = "${out}${tail}"
+                break
+            },
+        }
+        let label_end_opt: Option<u64> = try { .Some(body.find_from("](", start + 2u64)?) } catch { NotFound { .. } => .None }
+        let label_end: u64 = match label_end_opt {
+            .Some(value) => value,
+            .None => {
+                let tail: str = body[cursor..].clone()
+                out = "${out}${tail}"
+                break
+            },
+        }
+        let uri_start: u64 = label_end + 2u64
+        let close_opt: Option<u64> = try { .Some(body.find_from(")", uri_start)?) } catch { NotFound { .. } => .None }
+        let close: u64 = match close_opt {
+            .Some(value) => value,
+            .None => {
+                let tail: str = body[cursor..].clone()
+                out = "${out}${tail}"
+                break
+            },
+        }
+        let literal_end: u64 = close + 1u64
+        let uri: str = body[uri_start..close].clone()
+        let lowered: str = std.text.ascii_lower_str(uri.clone())
+        let matched: bool = false
+        if lowered.starts_with("data:image/") {
+            let comma_opt: Option<u64> = try { .Some(lowered.find_from(";base64,", 11u64)?) } catch { NotFound { .. } => .None }
+            match comma_opt {
+                .Some(comma) => {
+                    let encoded: str = strip_base64_whitespace(uri[comma + 8u64..].clone())
+                    let decoded_opt: Option<Vec<u8>> = try {
+                        .Some(std.enc.base64_decode_vec(std.bytes.of_str(encoded), .Standard)?)
+                    } catch {
+                        std.Malformed { .. } => .None,
+                    }
+                    match decoded_opt {
+                        .Some(bytes) => {
+                            let extension_opt: Option<str> = try {
+                                .Some(omega_notes.images.extension_from_bytes(bytes)?)
+                            } catch {
+                                omega_notes.app.runtime.RuntimeError { .. } => .None,
+                            }
+                            match extension_opt {
+                                .Some(extension) => {
+                                    let (width, height) = scaled_image_size(bytes)
+                                    let image_id: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail merr("MARKDOWN_IMPORT_FAILED") }
+                                    let stored_id: str = omega_notes.images.store_unique_bytes(notes_directory.clone(), image_id, extension, bytes)?
+                                    images.push(EmbeddedImage { image_id: stored_id, width: width, height: height })
+                                    let chunk: str = body[cursor..start].clone()
+                                    out = "${out}${chunk}"
+                                    cursor = literal_end
+                                    matched = true
+                                },
+                                .None => {},
+                            }
+                        },
+                        .None => {},
+                    }
+                },
+                .None => {},
+            }
+        }
+        if !matched {
+            let chunk: str = body[cursor..literal_end].clone()
+            out = "${out}${chunk}"
+            cursor = literal_end
+        }
     }
-    if !omega_notes.storage.is_safe_directory(destination.clone()) { fail merr("MARKDOWN_EXPORT_FAILED") }
-    let (notes_directory, backups_directory) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
-    let library: NoteLibrary = try {
-        omega_notes.app.library.list_notes(notes_directory, backups_directory)?
+    if images.len() == 0u64 {
+        return (body.clone(), images)
+    }
+    (normalize_markdown_spacing(out), images)
+}
+
+/// Exports one text note to a single Markdown file at `path`, embedding note images as data URIs.
+pub fn export_note_markdown(
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    note_id: str,
+    path: str,
+) -> MarkdownExportResult
+    needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError }
+{
+    omega_notes.notes.commands.require_vault_active(app.clone(), vault_id, "NOTE_LOAD_VAULT_CHANGED")?
+    let valid_id: bool = try {
+        validate_note_id(note_id.clone())?
+        true
+    } catch {
+        NoteError { .. } => false,
+    }
+    if !valid_id { fail merr("MARKDOWN_EXPORT_FAILED") }
+    let (notes_directory, _) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+    let source_path: str = note_path(notes_directory.clone(), note_id.clone())
+    if !omega_notes.storage.is_safe_regular_file(source_path.clone()) {
+        fail merr("MARKDOWN_EXPORT_FAILED")
+    }
+    let note: StudyNote = try {
+        note_from_path_with_id(source_path.clone(), note_id)?
     } catch {
         NoteError { .. } => fail merr("MARKDOWN_EXPORT_FAILED"),
     }
-    let exported: u64 = 0u64
-    let failed: u64 = 0u64
-    for note in library.notes {
-        if !(note.document is .Text) {
-            continue
-        }
-        let stem: str = safe_file_stem(note.title.clone(), note.id.clone())
-        let path: str = unique_markdown_path(destination.clone(), stem)
-        let content: str = note_to_markdown(note.clone())
-        let wrote: bool = try {
-            omega_notes.storage.atomic_write(path, std.bytes.of_str(content))?
-            true
-        } catch {
-            omega_notes.storage.StorageError { .. } => false,
-        }
-        if wrote { exported += 1u64 } else { failed += 1u64 }
+    if !(note.document is .Text) { fail merr("MARKDOWN_EXPORT_UNSUPPORTED") }
+    let destination: str = export_destination(path)?
+    let parent: str = try {
+        std.path.parent(destination.clone())?
+    } catch {
+        NotFound { .. } => fail merr("MARKDOWN_EXPORT_FAILED"),
     }
-    MarkdownExportResult { exported, failed }
+    if !omega_notes.storage.is_safe_directory(parent) { fail merr("MARKDOWN_EXPORT_FAILED") }
+    if omega_notes.storage.file_exists(destination.clone())
+        && !omega_notes.storage.is_safe_regular_file(destination.clone()) {
+        fail merr("MARKDOWN_EXPORT_FAILED")
+    }
+    let content: str = note_to_markdown(note.clone())
+    let images_markdown: str = note_images_markdown(notes_directory, note.document.clone())
+    let full_content: str = if images_markdown.is_empty() { content } else { "${content}\n\n${images_markdown}" }
+    try {
+        omega_notes.storage.atomic_write(destination, std.bytes.of_str(full_content))?
+    } catch {
+        omega_notes.storage.StorageError { .. } => fail merr("MARKDOWN_EXPORT_FAILED"),
+    }
+    MarkdownExportResult { exported: true }
 }
 
 priv fn import_markdown_file(
     notes_directory: str,
     backups_directory: str,
     source_path: str,
-) -> () needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+) -> StudyNote needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
     if !markdown_extension(source_path.clone()) { fail merr("MARKDOWN_IMPORT_UNSUPPORTED") }
     let st: std.sys.Stat = try { std.sys.Fs.stat(source_path.clone())? } catch {
         std.sys.IoError { .. } => fail merr("MARKDOWN_IMPORT_READ_FAILED"),
     }
-    if !(st.kind is .File) || st.len > 8_388_608u64 { fail merr("MARKDOWN_IMPORT_READ_FAILED") }
+    if !(st.kind is .File) || st.len > MARKDOWN_MAX_BYTES { fail merr("MARKDOWN_IMPORT_READ_FAILED") }
     let content: str = try { std.sys.Fs.read_text(source_path.clone())? } catch {
         std.sys.IoError { .. } => fail merr("MARKDOWN_IMPORT_READ_FAILED"),
         std.Malformed { .. } => fail merr("MARKDOWN_IMPORT_READ_FAILED"),
     }
-    let (raw_title, body) = parse_markdown_content(content, source_path)
+    let (raw_title, raw_body) = parse_markdown_content(content, source_path)
+    let (body, images) = extract_markdown_images(notes_directory.clone(), raw_body)?
     let parsed_title: str = truncate_title(raw_title)
     let title: str = if parsed_title.is_empty() { "Nota importada" } else { parsed_title }
     try {
@@ -217,34 +536,26 @@ priv fn import_markdown_file(
         NoteError { .. } => fail merr("MARKDOWN_IMPORT_FAILED"),
     }
     let note_id: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail merr("MARKDOWN_IMPORT_FAILED") }
-    let document: NoteDocument = text_document(body)?
+    let document: NoteDocument = markdown_document(body, images)?
     let note: StudyNote = try {
-        write_note(notes_directory, backups_directory, note_id, title.clone(), document)?
+        write_note(notes_directory.clone(), backups_directory.clone(), note_id, title.clone(), document)?
     } catch {
         NoteError { .. } => fail merr("MARKDOWN_IMPORT_FAILED"),
     }
     omega_notes.app.library.update_cached_note_summaries(notes_directory, [note.clone()])
+    note
 }
 
-pub fn import_vault_markdown(
+/// Imports one Markdown file as a new text note.
+pub fn import_markdown_note(
     app: omega_notes.app.runtime.AppContext,
     vault_id: str,
-    paths: Vec<str>,
+    source_path: str,
 ) -> MarkdownImportResult
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
 {
     omega_notes.notes.commands.require_vault_active(app.clone(), vault_id, "NOTE_LOAD_VAULT_CHANGED")?
     let (notes_directory, backups_directory) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
-    let imported: u64 = 0u64
-    let failed: u64 = 0u64
-    for source in paths {
-        let ok: bool = try {
-            import_markdown_file(notes_directory.clone(), backups_directory.clone(), source)?
-            true
-        } catch {
-            omega_notes.app.runtime.RuntimeError { .. } => false,
-        }
-        if ok { imported += 1u64 } else { failed += 1u64 }
-    }
-    MarkdownImportResult { imported, failed }
+    let note: StudyNote = import_markdown_file(notes_directory, backups_directory, source_path)?
+    MarkdownImportResult { note_id: note.id.clone() }
 }

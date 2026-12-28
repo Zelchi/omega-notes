@@ -57,7 +57,7 @@ if (command === 'prepare') {
     const signingKey = process.env.UPDATER_PRIVATE_KEY;
     if (!signingKey) throw new Error('Configure UPDATER_PRIVATE_KEY.');
     const signingPassword = process.env.UPDATER_PRIVATE_PASSWORD || '';
-    const verifier = process.env.OMEGA_VERIFY_BACKEND || join(desktop, 'backend/omega-notes-backend');
+    const verifier = process.env.OMEGA_VERIFY_BACKEND || join(desktop, 'backend/omega-core');
     const signatures = {};
     const keyDirectory = await mkdtemp(join(tmpdir(), 'omega-updater-'));
     try {

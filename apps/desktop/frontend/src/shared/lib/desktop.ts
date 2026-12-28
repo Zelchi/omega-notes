@@ -131,5 +131,6 @@ export async function listen<T>(event: string, handler: (event: { payload: T }) 
 }
 export const confirm = (message: string, options: { title?: string; kind?: string; okLabel?: string; cancelLabel?: string } = {}): Promise<boolean> => invoke('dialog_confirm', { message, options });
 export const open = (options: { title?: string; multiple?: boolean; directory?: boolean; filters?: { name: string; extensions: string[] }[] }): Promise<string | string[] | null> => invoke('dialog_open', { options });
+export const saveFile = (options: { title?: string; defaultPath?: string; filters?: { name: string; extensions: string[] }[] }): Promise<string | null> => invoke('dialog_save', { options });
 export const openUrl = (url: string): Promise<void> => invoke('open_url', { url });
 export const pathForFile = (file: File): Promise<string> => Promise.resolve(desktop().pathForFile(file));

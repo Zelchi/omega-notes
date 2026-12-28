@@ -20,6 +20,7 @@ import { removeCanvasMediaReference } from "./canvas-document";
 import { withDocumentReadSlot } from "./document-read-limiter";
 import { createNoteDisplayTitleIndex, NOTE_TITLE_MAX_LENGTH } from "./note-titles";
 import type { NoteLinkPatch } from "./note-link-patch";
+import { isPageHidden, onPageVisibilityChange } from "@/shared/lib/page-visibility";
 
 const documentSignature = (document: NoteDocument): string => JSON.stringify(document, (_key, value: unknown) => {
 	if (value && typeof value === "object" && !Array.isArray(value)) return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
@@ -418,8 +419,9 @@ export const useNotes = (activeVaultId: Accessor<string | undefined>, observeExt
 		let stopped = false;
 		let refreshController: AbortController | undefined;
 		let unregisterRefresh: (() => void) | undefined;
+		let pollTimer: ReturnType<typeof setInterval> | undefined;
 		const refresh = async () => {
-			if (stopped || refreshing || resolvingConflict() || loading() || loadedVaultId !== vaultId || document.hidden) return;
+			if (stopped || refreshing || resolvingConflict() || loading() || loadedVaultId !== vaultId || isPageHidden()) return;
 			refreshing = true;
 			const controller = new AbortController();
 			refreshController = controller;
@@ -452,11 +454,21 @@ export const useNotes = (activeVaultId: Accessor<string | undefined>, observeExt
 				refreshing = false;
 			}
 		};
-		const timer = setInterval(() => { void refresh(); }, 2000);
-		const focus = () => { void refresh(); };
+		const startPolling = () => {
+			if (!pollTimer) pollTimer = setInterval(() => { void refresh(); }, 2000);
+		};
+		const stopPolling = () => {
+			if (pollTimer) { clearInterval(pollTimer); pollTimer = undefined; }
+		};
+		const stopVisibility = onPageVisibilityChange(hidden => {
+			if (hidden) stopPolling();
+			else if (!stopped) { startPolling(); void refresh(); }
+		});
+		const focus = () => { if (!isPageHidden()) void refresh(); };
+		if (!isPageHidden()) startPolling();
 		window.addEventListener("focus", focus);
 		void refresh();
-		onCleanup(() => { stopped = true; clearInterval(timer); window.removeEventListener("focus", focus); refreshController?.abort(); unregisterRefresh?.(); });
+		onCleanup(() => { stopped = true; stopPolling(); stopVisibility(); window.removeEventListener("focus", focus); refreshController?.abort(); unregisterRefresh?.(); });
 	});
 	const resolveConflict = async (id: string, keepLocal: boolean, suffix: string) => {
 		const vaultId = activeVaultId();

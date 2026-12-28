@@ -1,6 +1,6 @@
-import { open, withCancellableReadsPaused } from "@/shared/lib/desktop";
+import { open, saveFile, withCancellableReadsPaused } from "@/shared/lib/desktop";
 import { useCreateNoteFromLink } from "@/features/create-note-from-link";
-import { exportVaultMarkdown as exportVaultMarkdownCommand, importVaultMarkdown as importVaultMarkdownCommand } from "@/features/transfer-markdown";
+import { exportNoteMarkdown as exportNoteMarkdownCommand, importMarkdownNote as importMarkdownNoteCommand, suggestMarkdownFileName } from "@/features/transform-notes";
 import type { StudiesController } from "@/features/study-notes/model/controller";
 import type { StudyKind } from "@/entities/study";
 import { useNoteDeletion } from "@/features/delete-note/model/controller";
@@ -31,7 +31,7 @@ import { createLazyController } from "./model/lazy-controller";
 import { createSaveCheckpoints } from "./model/save-checkpoints";
 
 type MarkdownTransferOutcome =
-	| { ok: true; exported?: number; imported?: number; failed: number }
+	| { ok: true }
 	| { ok: false; cancelled?: boolean; error?: string };
 
 export const useAppController = () => {
@@ -69,6 +69,11 @@ export const useAppController = () => {
 	let saveStudies: (() => Promise<boolean>) | undefined;
 	const [vaultActionPending, setVaultActionPending] = createSignal(false);
 	const [markdownBusy, setMarkdownBusy] = createSignal(false);
+	const [transformOpen, setTransformOpen] = createSignal(false);
+	createEffect(() => {
+		vaults.activeVaultId();
+		setTransformOpen(false);
+	});
 	const { beforeAiRequest, beforeShutdown } = createSaveCheckpoints({
 		resolvingConflict: () => notes.resolvingConflict(),
 		saveNoteTitle: () => saveNoteTitle?.() ?? Promise.resolve(true),
@@ -187,6 +192,11 @@ export const useAppController = () => {
 		if (!pomodoro.open()) hideOtherWindows("pomodoro");
 		pomodoro.setOpen((open) => !open);
 	};
+	const toggleTransform = () => {
+		if (!vaults.activeVaultId()) return;
+		if (!transformOpen()) hideOtherWindows("transform");
+		setTransformOpen((open) => !open);
+	};
 	const studyConnected = () => aiChat.status().connected && aiChat.status().authenticated;
 	const studyAiBusy = () => aiChat.pending() || aiChat.sending() || aiChat.chat().busy;
 	const canGenerateStudy = () => chatAvailable() && !notes.loading() && !vaultActionPending() && !studyAiBusy() &&
@@ -253,7 +263,7 @@ export const useAppController = () => {
 		setLayout: preferences.setCanvasLayout,
 		enabled: () => navigation.route() === "canvas" && navigation.mode() === "edit" &&
 			!notes.loading() && !navigation.nameDialogVisible() && !vaults.dialogOpen() && !settingsOpen() &&
-			!chatOpen() && !kanban.open() && !pdfs.open() && !pomodoro.open() && !studies.open() &&
+			!chatOpen() && !kanban.open() && !pdfs.open() && !pomodoro.open() && !transformOpen() && !studies.open() &&
 			!noteDeletion.open() && !noteDeletion.pending() && !vaultActionPending() && !updates.installing() && !notes.loadIssues().length,
 	});
 	const noteDeletion = useNoteDeletion({
@@ -300,6 +310,7 @@ export const useAppController = () => {
 		if (shouldHideWindow(keep, "kanban")) kanban.setOpen(false);
 		if (shouldHideWindow(keep, "pdfs")) pdfs.setOpen(false);
 		if (shouldHideWindow(keep, "pomodoro")) pomodoro.setOpen(false);
+		if (shouldHideWindow(keep, "transform")) setTransformOpen(false);
 		if (shouldHideWindow(keep, "settings")) setSettingsOpen(false);
 		if (shouldHideWindow(keep, "vault")) vaults.hideDialog();
 		if (shouldHideWindow(keep, "study")) studies.close();
@@ -415,7 +426,7 @@ export const useAppController = () => {
 
 		const onCanvasLayoutShortcut = (event: KeyboardEvent) => {
 			if (event.defaultPrevented || event.isComposing || !vaults.activeVaultId() || navigation.route() !== "canvas" || settingsOpen() || chatOpen() ||
-				kanban.open() || pdfs.open() || pomodoro.open() || vaults.dialogOpen() || studies.open() || noteDeletion.open() ||
+				kanban.open() || pdfs.open() || pomodoro.open() || transformOpen() || vaults.dialogOpen() || studies.open() || noteDeletion.open() ||
 				noteDeletion.pending() || navigation.nameDialogVisible() || updates.installing()) return;
 			if (!matchesCanvasLayoutShortcut(event, preferences.canvasLayoutShortcut())) return;
 			event.preventDefault();
@@ -439,6 +450,8 @@ export const useAppController = () => {
 				pdfs.setOpen(false);
 			} else if (pomodoro.open()) {
 				pomodoro.setOpen(false);
+			} else if (transformOpen()) {
+				setTransformOpen(false);
 			} else {
 				navigation.handleEscape();
 			}
@@ -532,18 +545,28 @@ export const useAppController = () => {
 			setVaultActionPending(false);
 		}
 	};
+	const selectedTextNote = () => {
+		if (navigation.route() !== "note") return undefined;
+		const note = navigation.selectedNote();
+		return note && note.document.format === "omega-document" ? note : undefined;
+	};
 	const markdownTransferAvailable = () => !markdownBusy() && Boolean(vaults.activeVaultId()) && !notes.loading()
 		&& !vaultActionPending() && !updates.installing() && !canvasHistory.pending() && !notes.resolvingConflict();
 	const exportMarkdown = async (): Promise<MarkdownTransferOutcome> => {
 		const vaultId = vaults.activeVaultId();
-		if (!vaultId || !markdownTransferAvailable()) return { ok: false, error: "MARKDOWN_TRANSFER_UNAVAILABLE" };
+		const note = selectedTextNote();
+		if (!vaultId || !note || !markdownTransferAvailable()) return { ok: false, error: "MARKDOWN_TRANSFER_UNAVAILABLE" };
 		setMarkdownBusy(true);
 		try {
-			const selected = await open({ title: t("exportMarkdownFolder"), directory: true });
-			if (typeof selected !== "string") return { ok: false, cancelled: true };
+			const selected = await saveFile({
+				title: t("exportMarkdownFile"),
+				defaultPath: suggestMarkdownFileName(note.title),
+				filters: [{ name: "Markdown", extensions: ["md", "markdown"] }],
+			});
+			if (typeof selected !== "string" || !selected) return { ok: false, cancelled: true };
 			if (!(await beforeShutdown()) || vaultId !== vaults.activeVaultId()) return { ok: false, error: "MARKDOWN_EXPORT_FAILED" };
-			const result = await exportVaultMarkdownCommand(vaultId, selected);
-			return { ok: true, exported: result.exported, failed: result.failed };
+			await exportNoteMarkdownCommand(vaultId, note.id, selected);
+			return { ok: true };
 		} catch (error) {
 			console.error(error);
 			return { ok: false, error: "MARKDOWN_EXPORT_FAILED" };
@@ -551,21 +574,35 @@ export const useAppController = () => {
 			setMarkdownBusy(false);
 		}
 	};
+	const runMarkdownImport = async (vaultId: string, sourcePath: string): Promise<MarkdownTransferOutcome> => {
+		try {
+			if (!(await beforeShutdown()) || vaultId !== vaults.activeVaultId()) return { ok: false, error: "MARKDOWN_IMPORT_FAILED" };
+			await importMarkdownNoteCommand(vaultId, sourcePath);
+			notes.reload();
+			return { ok: true };
+		} catch (error) {
+			console.error(error);
+			return { ok: false, error: "MARKDOWN_IMPORT_FAILED" };
+		}
+	};
 	const importMarkdown = async (): Promise<MarkdownTransferOutcome> => {
 		const vaultId = vaults.activeVaultId();
 		if (!vaultId || !markdownTransferAvailable()) return { ok: false, error: "MARKDOWN_TRANSFER_UNAVAILABLE" };
 		setMarkdownBusy(true);
 		try {
-			const selected = await open({ title: t("importMarkdownFiles"), multiple: true, filters: [{ name: "Markdown", extensions: ["md", "markdown"] }] });
-			const paths = Array.isArray(selected) ? selected : selected ? [selected] : [];
-			if (!paths.length) return { ok: false, cancelled: true };
-			if (!(await beforeShutdown()) || vaultId !== vaults.activeVaultId()) return { ok: false, error: "MARKDOWN_IMPORT_FAILED" };
-			const result = await importVaultMarkdownCommand(vaultId, paths);
-			if (result.imported > 0) notes.reload();
-			return { ok: true, imported: result.imported, failed: result.failed };
-		} catch (error) {
-			console.error(error);
-			return { ok: false, error: "MARKDOWN_IMPORT_FAILED" };
+			const selected = await open({ title: t("importMarkdownFile"), filters: [{ name: "Markdown", extensions: ["md", "markdown"] }] });
+			if (typeof selected !== "string" || !selected) return { ok: false, cancelled: true };
+			return await runMarkdownImport(vaultId, selected);
+		} finally {
+			setMarkdownBusy(false);
+		}
+	};
+	const importMarkdownFromPath = async (sourcePath: string): Promise<MarkdownTransferOutcome> => {
+		const vaultId = vaults.activeVaultId();
+		if (!vaultId || !sourcePath || !markdownTransferAvailable()) return { ok: false, error: "MARKDOWN_TRANSFER_UNAVAILABLE" };
+		setMarkdownBusy(true);
+		try {
+			return await runMarkdownImport(vaultId, sourcePath);
 		} finally {
 			setMarkdownBusy(false);
 		}
@@ -577,6 +614,7 @@ export const useAppController = () => {
 		canvasHistory,
 		aiChat, aiChatLoaded: () => Boolean(aiChatLazy.controller()), chatOpen, setChatOpen, chatAvailable,
 		kanban, toggleKanban, pdfs, togglePdfLibrary, pomodoro, togglePomodoro,
+		transformOpen, setTransformOpen, toggleTransform,
 		openAiNote, createKanbanNote,
 		updates,
 		registerBeforeShutdown: (save?: () => Promise<boolean>) => { saveNoteTitle = save; },
@@ -595,6 +633,7 @@ export const useAppController = () => {
 		markdownBusy,
 		exportMarkdown,
 		importMarkdown,
+		importMarkdownFromPath,
 		deleteMediaFromAllVaults,
 		selectVault,
 		createVault,

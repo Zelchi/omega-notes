@@ -33,7 +33,7 @@ protocol.registerSchemesAsPrivileged([{
 const directory = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(directory, '../..');
 const desktop = resolve(directory, '../../..');
-const development = !app.isPackaged;
+const development = process.env['OMEGA_DEV'] === '1' || !app.isPackaged;
 const devUrl = development ? process.env['OMEGA_DEV_URL'] : undefined;
 const pdfjsPackageRoot = devUrl
 	? dirname(createRequire(join(desktop, 'package.json')).resolve('pdfjs-dist/package.json'))
@@ -48,8 +48,10 @@ if (process.platform === 'linux') app.setDesktopName('com.omegastudy.app.desktop
 export let desktopReady: Promise<BrowserWindow | undefined> | undefined;
 
 let window: BrowserWindow | undefined;
+let windowReadyToShow = false;
 let tray: Tray | undefined;
 let trayIcons: Record<TrayIconVariant, NativeImage> | undefined;
+let trayInitTimer: ReturnType<typeof setTimeout> | undefined;
 let backend: Backend | undefined;
 let storageMigration: StorageMigration | undefined;
 let quitting = false;
@@ -79,7 +81,7 @@ const emit = (event: string, payload: unknown): void => {
 };
 
 const show = (): void => {
-	if (!window) return;
+	if (!window || !windowReadyToShow) return;
 	if (window.isMinimized()) window.restore();
 	window.show();
 	window.focus();
@@ -87,7 +89,7 @@ const show = (): void => {
 };
 
 const hide = (): void => {
-	if (!window) return;
+	if (!window || !windowReadyToShow) return;
 	if (tray) window.hide(); else window.minimize();
 	refreshTray();
 };
@@ -155,6 +157,10 @@ export function quit(): Promise<void> {
 	if (resizeTimer) {
 		clearTimeout(resizeTimer);
 		resizeTimer = undefined;
+	}
+	if (trayInitTimer) {
+		clearTimeout(trayInitTimer);
+		trayInitTimer = undefined;
 	}
 	shutdown = (async () => {
 		if (backend) {
@@ -310,6 +316,30 @@ async function invoke(command: string, args: Record<string, unknown>): Promise<u
 			});
 			return result.canceled ? null : multiple ? result.filePaths : result.filePaths[0];
 		}
+		case 'dialog_save': {
+			if (!window) return null;
+			const options = isRecord(args['options']) ? args['options'] : {};
+			const rawFilters = options['filters'];
+			const filters: FileFilter[] | undefined = Array.isArray(rawFilters)
+				? rawFilters.slice(0, 32).filter((filter): filter is FileFilter =>
+					isRecord(filter)
+					&& typeof filter['name'] === 'string'
+					&& filter['name'].length > 0
+					&& filter['name'].length <= 128
+					&& Array.isArray(filter['extensions'])
+					&& filter['extensions'].length > 0
+					&& filter['extensions'].length <= 32
+					&& filter['extensions'].every((extension): extension is string => typeof extension === 'string' && /^[A-Za-z0-9]{1,16}$/.test(extension)))
+				: undefined;
+			const title = typeof options['title'] === 'string' && options['title'].length > 0 && options['title'].length <= 256
+				? options['title'] : undefined;
+			const rawDefaultPath = options['defaultPath'];
+			const defaultPath = typeof rawDefaultPath === 'string' && rawDefaultPath.length > 0 && rawDefaultPath.length <= 4096
+				&& !/[\x00-\x1f\x7f]/.test(rawDefaultPath)
+				? resolve(app.getPath('documents'), rawDefaultPath) : undefined;
+			const result = await dialog.showSaveDialog(window, { title, defaultPath, filters });
+			return result.canceled ? null : result.filePath ?? null;
+		}
 		case 'open_url': {
 			if (typeof args['url'] !== 'string' || args['url'].length > 16_384 || /[\x00-\x1f\x7f]/.test(args['url'])) throw new Error('Invalid external URL');
 			const url = new URL(args['url']);
@@ -317,9 +347,9 @@ async function invoke(command: string, args: Record<string, unknown>): Promise<u
 			await shell.openExternal(url.href);
 			return;
 		}
-		case 'updater_ready': return app.isPackaged && await backend!.invoke<boolean>(command, args);
+		case 'updater_ready': return !development && app.isPackaged && await backend!.invoke<boolean>(command, args);
 		case 'updater_install': {
-			if (!app.isPackaged) throw new Error('Updates require a packaged app');
+			if (development || !app.isPackaged) throw new Error('Updates require a packaged app');
 			if (!shouldRelaunchAfterInstall()) {
 				await backend!.invoke(command, args);
 				await quit();
@@ -369,19 +399,116 @@ if (!app.requestSingleInstanceLock()) {
 			dataDir: app.getPath('userData'),
 			autoMigrate: process.platform === 'win32',
 		});
-		try {
-			await storageMigration.initialize();
-		} catch (error) {
-			dialog.showErrorBox('Ômega Notes', String(error));
-			await quit();
-			return undefined;
-		}
+		const migrationReady = storageMigration.initialize();
+
+		window = new BrowserWindow({
+			width: 1000,
+			height: 700,
+			minWidth: 858,
+			minHeight: 700,
+			title: 'Ômega',
+			frame: false,
+			transparent: true,
+			show: false,
+			backgroundColor: '#00000000',
+			webPreferences: {
+				preload: join(directory, 'preload.cjs'),
+				contextIsolation: true,
+				nodeIntegration: false,
+				sandbox: true,
+				spellcheck: false,
+				backgroundThrottling: true,
+				devTools: development,
+				v8CacheOptions: 'bypassHeatCheck',
+			},
+		});
+		Menu.setApplicationMenu(null);
+		ipcMain.handle('omega:invoke', (event, command: unknown, args: unknown = {}) => {
+			validateSender(event);
+			if (typeof command !== 'string' || !isRecord(args)) throw new Error('Invalid desktop request');
+			return invoke(command, args);
+		});
+		window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+		window.webContents.on('will-navigate', event => event.preventDefault());
+		window.webContents.on('will-redirect', event => event.preventDefault());
+		window.webContents.on('will-frame-navigate', event => event.preventDefault());
+		window.webContents.on('will-attach-webview', event => event.preventDefault());
+		window.webContents.on('render-process-gone', (_event, details) => {
+			if (quitting) return;
+			console.error('Renderer process exited unexpectedly:', details.reason);
+			dialog.showErrorBox('Ômega Notes', 'A interface do aplicativo encerrou inesperadamente. Reabra o aplicativo para continuar.');
+			void quit();
+		});
+		window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => callback(
+			contents === window?.webContents && (
+				(permission === 'clipboard-sanitized-write' && isTrustedMainAppFrame(contents, details.requestingUrl, details.isMainFrame))
+				|| (permission === 'clipboard-read' && isTrustedMainAppFrame(contents, details.requestingUrl, details.isMainFrame))
+				|| (permission === 'pointerLock' && isTrustedMainAppFrame(contents, details.requestingUrl, details.isMainFrame))
+				|| (permission === 'fullscreen' && isTrustedMainAppFrame(contents, details.requestingUrl, details.isMainFrame))
+			),
+		));
+		window.webContents.session.setPermissionCheckHandler((contents, permission, _origin, details) =>
+			contents === window?.webContents && (
+				(permission === 'clipboard-sanitized-write' && isTrustedMainAppFrame(contents, details.requestingUrl, Boolean(details.isMainFrame)))
+				|| (permission === 'clipboard-read' && isTrustedMainAppFrame(contents, details.requestingUrl, Boolean(details.isMainFrame)))
+				|| (permission === 'pointerLock' && isTrustedMainAppFrame(contents, details.requestingUrl, Boolean(details.isMainFrame)))
+				|| (permission === 'fullscreen' && isTrustedMainAppFrame(contents, details.requestingUrl, Boolean(details.isMainFrame)))
+			),
+		);
+		window.on('resize', scheduleResizeEmit);
+		window.on('move', scheduleResizeEmit);
+		screen.on('display-metrics-changed', scheduleResizeEmit);
+		screen.on('display-removed', scheduleResizeEmit);
+		window.on('maximize', () => emit('window-resized', null));
+		window.on('unmaximize', () => emit('window-resized', null));
+		window.on('show', () => refreshTray());
+		window.on('hide', () => refreshTray());
+		window.on('minimize', () => refreshTray());
+		window.on('restore', () => refreshTray());
+		window.on('close', event => {
+			if (quitting) return;
+			if (!window || window.isDestroyed() || window.webContents.isCrashed()) {
+				void quit();
+				return;
+			}
+			event.preventDefault();
+			emit('window-close-requested', null);
+		});
+
+		const initializeTray = (): void => {
+			trayInitTimer = undefined;
+			if (tray || quitting || !window || window.isDestroyed()) return;
+			const windowIcon = nativeImage.createFromPath(join(appRoot, 'icons/128x128.png'));
+			if (process.platform !== 'darwin') window.setIcon(windowIcon);
+			trayIcons = {
+				idle: windowIcon,
+				music: nativeImage.createFromPath(join(appRoot, 'icons/tray-icon-music.png')),
+				pomodoro: nativeImage.createFromPath(join(appRoot, 'icons/tray-icon-pomodoro.png')),
+				both: nativeImage.createFromPath(join(appRoot, 'icons/tray-icon-both.png')),
+			};
+			try {
+				tray = new Tray(trayIcons.idle);
+				tray.setToolTip('Ômega Notes');
+				tray.on('click', () => { if (window?.isVisible()) hide(); else show(); });
+				refreshTray();
+			} catch (error) {
+				console.error('Tray unavailable:', error);
+			}
+		};
+		window.once('ready-to-show', () => {
+			if (quitting || !window || window.isDestroyed()) return;
+			windowReadyToShow = true;
+			show();
+			trayInitTimer = setTimeout(initializeTray, 0);
+		});
+
 		if (process.platform === 'win32') process.env['OMEGA_WINDOWS_UPDATER'] = '1';
-		const executable = development && process.env['OMEGA_BACKEND']
-			? resolve(process.env['OMEGA_BACKEND'])
-			: app.isPackaged
-				? join(process.resourcesPath, 'bin', `omega-notes-backend${process.platform === 'win32' ? '.exe' : ''}`)
-				: join(desktop, 'backend', `omega-notes-backend${process.platform === 'win32' ? '.exe' : ''}`);
+		const executable = development
+			? process.env['OMEGA_BACKEND']
+				? resolve(process.env['OMEGA_BACKEND'])
+				: join(desktop, 'backend', `omega-core${process.platform === 'win32' ? '.exe' : ''}`)
+			: join(process.resourcesPath, 'bin', `omega-core${process.platform === 'win32' ? '.exe' : ''}`);
+		let backendReady = false;
 		backend = new Backend(
 			executable,
 			[
@@ -398,15 +525,23 @@ if (!app.requestSingleInstanceLock()) {
 				}
 			},
 			error => {
-				if (!quitting && window) {
+				if (quitting) return;
+				if (!backendReady) {
+					dialog.showErrorBox('Ômega Notes', String(error));
+					void quit();
+					return;
+				}
+				if (window && !window.isDestroyed()) {
 					dialog.showErrorBox('Ômega Notes', `O backend encerrou. Copie qualquer texto não salvo antes de reabrir o aplicativo.\n\n${error.message}`);
 				}
 			},
 		);
+		void backend.ready().then(() => { backendReady = true; }, () => {});
+
 		try {
 			const [commandList] = await Promise.all([
 				readFile(join(appRoot, 'commands.json'), 'utf8').then(raw => JSON.parse(raw) as string[]),
-				backend.ready(),
+				migrationReady,
 			]);
 			commands = new Set<string>(commandList);
 			protocol.handle('omega-image', request => serveNoteImage(
@@ -414,93 +549,6 @@ if (!app.requestSingleInstanceLock()) {
 				(vaultId, imageId) => backend!.invoke<string>('resolve_note_image_path', { vaultId, imageId }),
 				devUrl ? pdfjsPackageRoot : join(desktop, 'frontend/dist'),
 			));
-			const windowIcon = nativeImage.createFromPath(join(appRoot, 'icons/128x128.png'));
-			trayIcons = {
-				idle: windowIcon,
-				music: nativeImage.createFromPath(join(appRoot, 'icons/tray-icon-music.png')),
-				pomodoro: nativeImage.createFromPath(join(appRoot, 'icons/tray-icon-pomodoro.png')),
-				both: nativeImage.createFromPath(join(appRoot, 'icons/tray-icon-both.png')),
-			};
-			window = new BrowserWindow({
-				width: 1000,
-				height: 700,
-				minWidth: 858,
-				minHeight: 700,
-				title: 'Ômega',
-				frame: false,
-				transparent: true,
-				show: false,
-				backgroundColor: '#00000000',
-				icon: windowIcon,
-				webPreferences: {
-					preload: join(directory, 'preload.cjs'),
-					contextIsolation: true,
-					nodeIntegration: false,
-					sandbox: true,
-					spellcheck: false,
-				},
-			});
-			Menu.setApplicationMenu(null);
-			ipcMain.handle('omega:invoke', (event, command: unknown, args: unknown = {}) => {
-				validateSender(event);
-				if (typeof command !== 'string' || !isRecord(args)) throw new Error('Invalid desktop request');
-				return invoke(command, args);
-			});
-			window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-			window.webContents.on('will-navigate', event => event.preventDefault());
-			window.webContents.on('will-redirect', event => event.preventDefault());
-			window.webContents.on('will-frame-navigate', event => event.preventDefault());
-			window.webContents.on('will-attach-webview', event => event.preventDefault());
-			window.webContents.on('render-process-gone', (_event, details) => {
-				if (quitting) return;
-				console.error('Renderer process exited unexpectedly:', details.reason);
-				dialog.showErrorBox('Ômega Notes', 'A interface do aplicativo encerrou inesperadamente. Reabra o aplicativo para continuar.');
-				void quit();
-			});
-			window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => callback(
-				contents === window?.webContents && (
-					(permission === 'clipboard-sanitized-write' && isTrustedMainAppFrame(contents, details.requestingUrl, details.isMainFrame))
-					|| (permission === 'clipboard-read' && isTrustedMainAppFrame(contents, details.requestingUrl, details.isMainFrame))
-					|| (permission === 'pointerLock' && isTrustedMainAppFrame(contents, details.requestingUrl, details.isMainFrame))
-					|| (permission === 'fullscreen' && isTrustedMainAppFrame(contents, details.requestingUrl, details.isMainFrame))
-				),
-			));
-			window.webContents.session.setPermissionCheckHandler((contents, permission, _origin, details) =>
-				contents === window?.webContents && (
-					(permission === 'clipboard-sanitized-write' && isTrustedMainAppFrame(contents, details.requestingUrl, Boolean(details.isMainFrame)))
-					|| (permission === 'clipboard-read' && isTrustedMainAppFrame(contents, details.requestingUrl, Boolean(details.isMainFrame)))
-					|| (permission === 'pointerLock' && isTrustedMainAppFrame(contents, details.requestingUrl, Boolean(details.isMainFrame)))
-					|| (permission === 'fullscreen' && isTrustedMainAppFrame(contents, details.requestingUrl, Boolean(details.isMainFrame)))
-				),
-			);
-			window.on('resize', scheduleResizeEmit);
-			window.on('move', scheduleResizeEmit);
-			screen.on('display-metrics-changed', scheduleResizeEmit);
-			screen.on('display-removed', scheduleResizeEmit);
-			window.on('maximize', () => emit('window-resized', null));
-			window.on('unmaximize', () => emit('window-resized', null));
-			window.on('show', () => refreshTray());
-			window.on('hide', () => refreshTray());
-			window.on('minimize', () => refreshTray());
-			window.on('restore', () => refreshTray());
-			window.on('close', event => {
-				if (quitting) return;
-				if (!window || window.isDestroyed() || window.webContents.isCrashed()) {
-					void quit();
-					return;
-				}
-				event.preventDefault();
-				emit('window-close-requested', null);
-			});
-			try {
-				tray = new Tray(trayIcons.idle);
-				tray.setToolTip('Ômega Notes');
-				tray.on('click', () => { if (window?.isVisible()) hide(); else show(); });
-				refreshTray();
-			} catch (error) {
-				console.error('Tray unavailable:', error);
-			}
-			window.once('ready-to-show', () => show());
 			if (devUrl) await window.loadURL(devUrl); else await window.loadFile(join(desktop, 'frontend/dist/index.html'));
 			return window;
 		} catch (error) {
@@ -508,5 +556,9 @@ if (!app.requestSingleInstanceLock()) {
 			await quit();
 			return undefined;
 		}
+	}).catch(async error => {
+		dialog.showErrorBox('Ômega Notes', String(error));
+		await quit();
+		return undefined;
 	});
 }

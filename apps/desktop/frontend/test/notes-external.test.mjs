@@ -8,7 +8,8 @@ const setup = async t => {
     const keys = ['window', 'document', 'setInterval', 'clearInterval'];
     const originals = keys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
     const disk = new Map([['note-1', note('note-1', 'original')]]), intervals = new Set();
-    let revision = 0, readGate, captured, copies = 0, library, setVault;
+    const visibilityListeners = new Set();
+    let revision = 0, changesCalls = 0, readGate, captured, copies = 0, library, setVault;
     const snapshot = () => structuredClone({ notes: [...disk.values()], issues: [], referenceTitles: {} });
     const invoke = async (command, args) => {
         if (command === 'stream_note_summaries') {
@@ -19,6 +20,7 @@ const setup = async t => {
             return;
         }
         if (command === 'notes_changes') {
+            changesCalls++;
             return { fullResync: true, changeToken: String(revision), changedIds: [], removedIds: [], notes: [], issues: [], referenceTitles: {} };
         }
         if (command === 'acknowledge_note_changes') {
@@ -41,9 +43,14 @@ const setup = async t => {
         }
         throw Error('Unexpected command ' + command);
     };
+    const documentMock = {
+        hidden: false,
+        addEventListener(type, listener) { if (type === 'visibilitychange') visibilityListeners.add(listener); },
+        removeEventListener(type, listener) { if (type === 'visibilitychange') visibilityListeners.delete(listener); },
+    };
     const values = [
         { omegaDesktop: mockDesktop(invoke), addEventListener() {}, removeEventListener() {} },
-        { hidden: false }, callback => { intervals.add(callback); return callback; }, callback => intervals.delete(callback),
+        documentMock, callback => { intervals.add(callback); return callback; }, callback => intervals.delete(callback),
     ];
     keys.forEach((key, index) => Object.defineProperty(globalThis, key, { configurable: true, value: values[index] }));
     createRoot(dispose => {
@@ -64,6 +71,12 @@ const setup = async t => {
     await tick(); await tick();
     await library.loadNote('note-1');
     return { library, disk, tick, setVault,
+        intervalCount: () => intervals.size,
+        changesCalls: () => changesCalls,
+        setHidden: hidden => {
+            documentMock.hidden = hidden;
+            for (const listener of [...visibilityListeners]) listener();
+        },
         external: value => { disk.set(value.id, value); revision++; }, touch: () => { revision++; },
         edit: text => library.updateDocument('note-1', note('note-1', text).document),
         holdRead: () => { readGate = deferred(); return readGate; }, readSnapshot: () => captured, waitFor };
@@ -101,6 +114,20 @@ test('loading the file version discards queued drafts without writing them back'
 test('external additions and deletions update clean notes after a stable revision', async t => {
     const f = await setup(t); f.disk.delete('note-1'); f.external(note('note-2', 'new external note'));
     await f.waitFor(() => f.library.notes().map(value => value.id).join(',') === 'note-2', true);
+});
+
+test('external note polling stops while hidden and refreshes when the page becomes visible again', async t => {
+    const f = await setup(t);
+    assert.ok(f.intervalCount() > 0);
+    const callsBeforeHide = f.changesCalls();
+    f.setHidden(true);
+    assert.equal(f.intervalCount(), 0);
+    await f.tick();
+    assert.equal(f.changesCalls(), callsBeforeHide);
+    f.external(note('note-1', 'changed while hidden'));
+    f.setHidden(false);
+    assert.equal(f.intervalCount(), 1);
+    await f.waitFor(() => f.changesCalls() > callsBeforeHide);
 });
 
 test('returning to a vault reads files instead of reusing its old cache', async t => {

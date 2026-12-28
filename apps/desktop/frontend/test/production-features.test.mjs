@@ -205,7 +205,7 @@ test('PDF library paginates cards according to available height without a scroll
 
 test('PDF library search and page-jump controls use their behavior controllers', async () => {
 	const panel = await source('../src/features/manage-pdfs/ui/pdf-panel/index.tsx');
-	assert.match(panel, /filterPdfDocuments\(props\.library\.documents\(\), search\(\)\)/);
+	assert.match(panel, /filterPdfDocuments\(sortedDocuments\(\), search\(\)\)/);
 	assert.match(panel, /onInput=\{searchInput\}/);
 	assert.match(panel, /createPdfLibrarySearchInputHandler\(setSearch, setPage\)/);
 	assert.match(panel, /createPdfLibraryPageJumpController\(\{[\s\S]*?pageJumpOpen,[\s\S]*?pageJumpValue,[\s\S]*?setPage,/);

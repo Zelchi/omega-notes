@@ -501,13 +501,7 @@ export class CanvasEngine {
 		window.visualViewport?.addEventListener("resize", this.onWindowResize);
 		document.addEventListener("visibilitychange", this.onDocumentVisibilityChange);
 		this.scheduleResize();
-		// Electron/Windows can miss a ResizeObserver delivery after maximize/restore;
-		// a light check with no redraw when unchanged keeps the stage in sync.
-		this.resizePoll = setInterval(() => {
-			if (this.destroyed || !this.active) return;
-			if (document.visibilityState === "hidden") return;
-			this.handleResize();
-		}, 500);
+		this.startResizePoll();
 		this.updateCursor();
 		this.emitHistoryStatus();
 	}
@@ -1341,10 +1335,7 @@ export class CanvasEngine {
 			this.callbacks.onMarqueeChange?.(false);
 		}
 		this.resizeObserver.disconnect();
-		if (this.resizePoll !== null) {
-			clearInterval(this.resizePoll);
-			this.resizePoll = null;
-		}
+		this.stopResizePoll();
 		window.removeEventListener("resize", this.onWindowResize);
 		window.visualViewport?.removeEventListener("resize", this.onWindowResize);
 		document.removeEventListener("visibilitychange", this.onDocumentVisibilityChange);
@@ -1384,8 +1375,29 @@ export class CanvasEngine {
 	};
 
 	private onDocumentVisibilityChange = (): void => {
-		if (document.visibilityState === "visible") this.scheduleResize();
+		if (document.visibilityState === "hidden") {
+			this.stopResizePoll();
+			return;
+		}
+		this.startResizePoll();
+		this.scheduleResize();
 	};
+
+	// Electron/Windows can miss a ResizeObserver delivery after maximize/restore;
+	// a light check with no redraw when unchanged keeps the stage in sync.
+	private startResizePoll(): void {
+		if (this.destroyed || this.resizePoll !== null || document.visibilityState === "hidden") return;
+		this.resizePoll = setInterval(() => {
+			if (this.destroyed || !this.active) return;
+			this.handleResize();
+		}, 500);
+	}
+
+	private stopResizePoll(): void {
+		if (this.resizePoll === null) return;
+		clearInterval(this.resizePoll);
+		this.resizePoll = null;
+	}
 
 	private scheduleResize(): void {
 		if (this.destroyed) return;

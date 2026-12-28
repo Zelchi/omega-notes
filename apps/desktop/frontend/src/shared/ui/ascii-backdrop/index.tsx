@@ -3,6 +3,7 @@ import type { BackgroundHandle, BackgroundPreset } from "asciify-engine/kit";
 import type { BackgroundTheme } from "@/features/change-preferences";
 import { cx } from "@/shared/lib/classes";
 import { getBackgroundDensityLimit, getMatrixRainPosition, isBackgroundMarkVisible } from "./rendering";
+import { isPageHidden, onPageVisibilityChange } from "@/shared/lib/page-visibility";
 import { styles } from "./style.css.ts";
 
 type Props = { theme?: BackgroundTheme; placement?: "titlebar" | "modal" };
@@ -240,6 +241,11 @@ const AsciiBackdrop: Component<Props> = (props) => {
 
 		let disposed = false;
 		let handle: BackgroundHandle | undefined;
+		const stopVisibility = onPageVisibilityChange(hidden => {
+			if (!handle) return;
+			if (hidden) handle.pause();
+			else handle.play();
+		});
 		void import("asciify-engine/kit").then(({ background, mountCanvas }) => {
 			if (disposed || !engineElement) return;
 
@@ -260,11 +266,13 @@ const AsciiBackdrop: Component<Props> = (props) => {
 				mountedHandle.destroy();
 				return;
 			}
+			if (isPageHidden()) mountedHandle.pause();
 		}).catch((error) => {
 			if (!disposed) console.error("Failed to initialize the Asciify Engine background.", error);
 		});
 		onCleanup(() => {
 			disposed = true;
+			stopVisibility();
 			handle?.destroy();
 		});
 	});

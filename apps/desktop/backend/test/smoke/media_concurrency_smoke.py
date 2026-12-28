@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[2]
-BIN = ROOT / "omega-notes-backend"
+BIN = ROOT / "omega-core"
 
 class Server:
     def __init__(self, base: Path):

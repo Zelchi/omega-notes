@@ -7,6 +7,18 @@ const sortDocuments = (documents: PdfDocument[]) => [...documents].sort((left, r
 	left.title.localeCompare(right.title, undefined, { sensitivity: "base" }) || left.id.localeCompare(right.id),
 );
 
+const samePdfDocument = (left: PdfDocument, right: PdfDocument): boolean =>
+	left.id === right.id && left.title === right.title && left.sizeBytes === right.sizeBytes
+	&& left.importedAt === right.importedAt && left.lastPage === right.lastPage && left.pageCount === right.pageCount;
+
+const reconcileDocuments = (previous: PdfDocument[], next: PdfDocument[]): PdfDocument[] => {
+	const previousById = new Map(previous.map(document => [document.id, document]));
+	return sortDocuments(next.map(document => {
+		const existing = previousById.get(document.id);
+		return existing && samePdfDocument(existing, document) ? existing : document;
+	}));
+};
+
 const suggestedPdfTitle = (path: string): string => path.split(/[\\/]/).at(-1)?.replace(/\.pdf$/i, "") ?? "";
 
 const importErrorKey = (error: unknown): string => {
@@ -123,7 +135,7 @@ export const usePdfLibrary = (vaultId: Accessor<string | undefined>, t: (key: Tr
 		setActionError(undefined);
 		try {
 			const next = await renamePdfDocument(id, documentId, normalized);
-			if (revision === loadRevision && vaultId() === id) setDocuments(sortDocuments(next));
+			if (revision === loadRevision && vaultId() === id) setDocuments(current => reconcileDocuments(current, next));
 			return true;
 		} catch {
 			if (revision === loadRevision && vaultId() === id) setActionError("pdfRenameFailed");
@@ -159,7 +171,7 @@ export const usePdfLibrary = (vaultId: Accessor<string | undefined>, t: (key: Tr
 		try {
 			const next = await deletePdfDocument(id, document.id);
 			if (revision === loadRevision && vaultId() === id) {
-				setDocuments(sortDocuments(next));
+				setDocuments(current => reconcileDocuments(current, next));
 				if (openedId() === document.id) setOpenedId(undefined);
 				setDeleteTarget(undefined);
 			}

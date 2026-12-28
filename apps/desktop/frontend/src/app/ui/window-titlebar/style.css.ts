@@ -80,7 +80,8 @@ export const styles = {
 			"&:focus-visible": { outlineOffset: -3 },
 		},
 	}),
-	kanbanButton: style({ marginInlineStart: 11 }),
+	transformButton: style({ marginInlineStart: 11 }),
+	kanbanButton: style({ marginInlineStart: 2 }),
 	pomodoroButton: style({ marginInlineStart: 2 }),
 	closeButton: style({
 		color: "var(--text-control)",

@@ -245,6 +245,14 @@ test('PDF library cards reveal edit and delete actions from the card edge or con
 	assert.match(styles, /marginRight: -7/);
 	assert.match(styles, /cardActionVisible: style\(\{ height: 28/);
 	assert.match(styles, /paddingLeft: 5, paddingRight: 5/);
+	assert.match(panel, /const PDF_CARD_REMOVAL_MS = 200/);
+	assert.match(panel, /leavingDocuments/);
+	assert.match(panel, /setTimeout\(\(\) => \{[\s\S]*?setLeavingDocuments\(current => current\.filter\(item => item\.id !== document\.id\)\)[\s\S]*?\}, PDF_CARD_REMOVAL_MS\)/);
+	assert.match(panel, /classList=\{\{ \[styles\.cardLeaving\]: leavingIds\(\)\.has\(document\.id\) \}\}/);
+	assert.doesNotMatch(panel, /registerExitSnapshot/);
+	assert.match(styles, /cardRemoval = keyframes\(/);
+	assert.match(styles, /cardLeaving: style\(\{[\s\S]*?animation: `\$\{cardRemoval\} 180ms ease-in forwards`/);
+	assert.match(styles, /transition: "grid-template-rows 180ms/);
 });
 
 test('PDF card action visibility toggles by card, ignores editing context menus, and only handles background clicks', () => {

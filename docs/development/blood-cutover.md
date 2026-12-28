@@ -4,7 +4,7 @@ O backend do desktop foi consolidado em **Blood** no pacote `apps/desktop/backen
 
 ## Estado atual
 
-- **Backend:** `apps/desktop/backend/` compila `omega-notes-backend`, comunicando-se por JSON-lines em `stdin`/`stdout`.
+- **Backend:** `apps/desktop/backend/` compila `omega-core`, comunicando-se por JSON-lines em `stdin`/`stdout`.
 - **App desktop:** `apps/desktop/app/electron/` inicia o binário Blood, valida comandos/argumentos na fronteira e mantém o updater.
 - **Frontend:** `apps/desktop/frontend/` usa a API `window.omegaDesktop` exposta pelo preload do Electron.
 - **Build e testes:** `make dev`, `make build-desktop`, `make test-backend` e `make test-app` usam Blood por padrão. O código Rust e os hosts legados não fazem mais parte do repositório.

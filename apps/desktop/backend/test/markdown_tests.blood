@@ -38,7 +38,7 @@ test "markdown conversion preserves title and body" {
     assert long_title.len() == 64u64
 }
 
-test "markdown commands export a vault and import markdown files as notes" {
+test "markdown commands export one note and import one markdown file" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("omega-markdown")?
         defer std.test.TempDir.close_quiet(move tmp)
@@ -61,20 +61,27 @@ test "markdown commands export a vault and import markdown files as notes" {
         )?
 
         let destination: str = std.path.join(base, "export")
-        let canvas: StudyNote = omega_notes.notes.commands.create_note(app, "Canvas ignorado", .Some(.Canvas))?
-        let _ = canvas
-        let exported: MarkdownExportResult = export_vault_markdown(app, vault_id.clone(), destination.clone())?
-        assert exported.exported == 1u64 && exported.failed == 0u64
-        assert !omega_notes.storage.file_exists(std.path.join(destination.clone(), "Canvas ignorado.md"))
+        try { std.sys.Fs.make_dir_all(destination.clone())? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("mkdir") }
         let exported_path: str = std.path.join(destination, "Original.md")
-        assert std.sys.Fs.read_text(exported_path)? == "# Original\n\n# Seção\n\nCorpo original"
+        let exported: MarkdownExportResult = export_note_markdown(app, vault_id.clone(), original.id.clone(), exported_path.clone())?
+        assert exported.exported
+        assert std.sys.Fs.read_text(exported_path.clone())? == "# Original\n\n# Seção\n\nCorpo original"
+
+        let canvas: StudyNote = omega_notes.notes.commands.create_note(app, "Canvas ignorado", .Some(.Canvas))?
+        let canvas_refused: bool = try {
+            let _ = export_note_markdown(app, vault_id.clone(), canvas.id.clone(), std.path.join(destination, "Canvas.md"))?
+            false
+        } catch { omega_notes.app.runtime.RuntimeError { .. } => true }
+        assert canvas_refused
 
         let heading_file: str = std.path.join(base, "Importada.md")
         try { std.sys.Fs.write(heading_file.clone(), std.bytes.of_str("# Importada pelo título\n\nTexto importado"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        let imported: MarkdownImportResult = import_markdown_note(app, vault_id.clone(), heading_file)?
+        assert !imported.note_id.is_empty()
         let simple_file: str = std.path.join(base, "Simples.md")
         try { std.sys.Fs.write(simple_file.clone(), std.bytes.of_str("Corpo simples"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
-        let imported: MarkdownImportResult = import_vault_markdown(app, vault_id.clone(), [heading_file, simple_file])?
-        assert imported.imported == 2u64 && imported.failed == 0u64
+        let imported_simple: MarkdownImportResult = import_markdown_note(app, vault_id.clone(), simple_file)?
+        assert !imported_simple.note_id.is_empty()
         let listed: NoteLibrary = omega_notes.notes.commands.list_notes(app, .Some(vault_id.clone()), false)?
         assert listed.notes.len() == 4u64
         let imported_body: str = ""
@@ -85,5 +92,95 @@ test "markdown commands export a vault and import markdown files as notes" {
         }
         assert imported_body == "Texto importado"
         assert simple_found
+    }
+}
+
+test "markdown export embeds images as data URIs and import restores them as vault images" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-markdown-image")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context_mode(
+            std.path.join(base, "documents"),
+            std.path.join(base, "cache"),
+            false,
+        )
+        omega_notes.app.setup.initialize_app(mut app)?
+        let library: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "Markdown Image")?
+        let vault_id: str = library.vaults[0].id.clone()
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+
+        let png_bytes: Vec<u8> = try {
+            std.enc.base64_decode_vec(std.bytes.of_str("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8r8AAAAASUVORK5CYII="), .Standard)?
+        } catch {
+            std.Malformed { .. } => fail omega_notes.app.runtime.error("base64"),
+        }
+        let png_path: str = std.path.join(base, "pixel.png")
+        try { std.sys.Fs.write(png_path.clone(), png_bytes.clone())? } catch {
+            std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write"),
+        }
+        let image_id: str = omega_notes.images.commands.import_note_image(app, png_path)?
+        let image_element_id: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail omega_notes.app.runtime.error("uuid") }
+        let document: NoteDocument = NoteDocument.Text {
+            version: 1,
+            page: PageSize { width: 794.0, height: 1123.0 },
+            elements: [
+                NoteElement.Text {
+                    id: "00000000-0000-4000-8000-000000000099",
+                    x: 32.0,
+                    y: 32.0,
+                    width: 728.0,
+                    height: 44.0,
+                    text: "# Seção\n\nCorpo com imagem",
+                    alignment: .Left,
+                    paragraph_alignments: [],
+                },
+                NoteElement.Image {
+                    id: image_element_id,
+                    x: 32.0,
+                    y: 240.0,
+                    width: 1.0,
+                    height: 1.0,
+                    image_id: image_id.clone(),
+                },
+            ],
+        }
+        let created: StudyNote = omega_notes.notes.commands.create_note(app, "Com imagem", .None)?
+        let original: StudyNote = omega_notes.notes.commands.get_note(mut app, vault_id.clone(), created.id.clone(), .None)?
+        let _ = omega_notes.notes.commands.save_note(
+            app, vault_id.clone(), original.id.clone(), "Com imagem", document, original.title.clone(), original.document.clone(),
+        )?
+
+        let destination: str = std.path.join(base, "export")
+        try { std.sys.Fs.make_dir_all(destination.clone())? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("mkdir") }
+        let exported_path: str = std.path.join(destination, "Com imagem.md")
+        let _ = export_note_markdown(app, vault_id.clone(), original.id.clone(), exported_path.clone())?
+        let encoded_png: str = std.enc.base64_str(png_bytes.clone(), .Standard)
+        let exported_content: str = std.sys.Fs.read_text(exported_path.clone())?
+        assert exported_content.contains("![Imagem](data:image/png;base64,${encoded_png})")
+
+        let imported: MarkdownImportResult = import_markdown_note(app, vault_id.clone(), exported_path)?
+        let imported_note: StudyNote = omega_notes.notes.commands.get_note(mut app, vault_id.clone(), imported.note_id.clone(), .None)?
+        assert document_text(imported_note.document.clone()) == "# Seção\n\nCorpo com imagem"
+        let imported_image_id: str = ""
+        let image_count: u64 = 0u64
+        match imported_note.document.clone() {
+            .Text { elements, .. } => {
+                for element in elements {
+                    if element is .Image { image_id: stored, .. } {
+                        image_count += 1u64
+                        imported_image_id = stored.clone()
+                    }
+                }
+            },
+            .Canvas { .. } => {},
+        }
+        assert image_count == 1u64
+        assert omega_notes.util.canonical_uuid(imported_image_id.clone())
+        let resolved_path: str = omega_notes.images.commands.resolve_note_image_path(app, vault_id.clone(), imported_image_id)?
+        let stored_bytes: Vec<u8> = try { std.sys.Fs.read(resolved_path.clone())? } catch {
+            std.sys.IoError { .. } => fail omega_notes.app.runtime.error("read"),
+        }
+        assert stored_bytes == png_bytes
     }
 }

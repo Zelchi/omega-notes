@@ -95,7 +95,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: verifier-Linux
-          path: apps/desktop/backend/omega-notes-backend
+          path: apps/desktop/backend/omega-core
           if-no-files-found: error
       - if: runner.os == 'Windows'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -126,7 +126,7 @@ jobs:
           name: verifier-Linux
           path: apps/desktop/backend
       - name: Preparar verificador Blood puro
-        run: chmod +x apps/desktop/backend/omega-notes-backend
+        run: chmod +x apps/desktop/backend/omega-core
       - name: Install minisign 0.12 (SHA-256 verified)
         run: |
           set -euo pipefail
@@ -142,7 +142,7 @@ jobs:
       - name: Assinar, verificar e montar manifesto (deb + rpm + exe)
         run: bun scripts/release.mjs sign release-assets
         env:
-          OMEGA_VERIFY_BACKEND: ${{ github.workspace }}/apps/desktop/backend/omega-notes-backend
+          OMEGA_VERIFY_BACKEND: ${{ github.workspace }}/apps/desktop/backend/omega-core
           UPDATER_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
           UPDATER_PRIVATE_PASSWORD: ${{ secrets.UPDATER_PRIVATE_PASSWORD }}
       - name: Publicar release completa

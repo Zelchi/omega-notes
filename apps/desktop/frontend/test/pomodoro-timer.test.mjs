@@ -192,6 +192,36 @@ for (const [from, to] of [
 	});
 }
 
+test('running Pomodoro keeps polling and detects phase end while the page is hidden', async t => {
+	const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+	Object.defineProperty(globalThis, 'document', {
+		configurable: true,
+		value: { hidden: true, visibilityState: 'hidden', addEventListener() {}, removeEventListener() {} },
+	});
+	t.after(() => {
+		if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+		else delete globalThis.document;
+	});
+	let phaseEnds = 0;
+	let reads = 0;
+	const pomodoro = setup(t, async command => {
+		if (command === 'initialize_pomodoro_timer') return snapshot();
+		if (command === 'start_pomodoro_timer') return snapshot({ running: true, remainingSeconds: 1 });
+		if (command === 'read_pomodoro_timer') {
+			reads += 1;
+			return snapshot({ phase: 'shortBreak', running: false, remainingSeconds: 300, durationSeconds: 300 });
+		}
+		throw Error(`Unexpected timer command: ${command}`);
+	}, () => { phaseEnds += 1; });
+
+	await waitFor(() => pomodoro.timerReady());
+	pomodoro.start();
+	await waitFor(() => phaseEnds === 1);
+	assert.equal(reads, 1);
+	assert.equal(pomodoro.phase(), 'shortBreak');
+	assert.equal(pomodoro.seconds(), 300);
+});
+
 test('manually advancing a phase does not notify the timer phase-end consumer', async t => {
 	let phaseEnds = 0;
 	const pomodoro = setup(t, async command => {

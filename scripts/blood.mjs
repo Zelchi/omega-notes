@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const desktop = join(root, 'apps/desktop');
 export const backend = join(desktop, 'backend');
-export const backendBinary = join(backend, process.platform === 'win32' ? 'omega-notes-backend.exe' : 'omega-notes-backend');
+export const backendBinary = join(backend, process.platform === 'win32' ? 'omega-core.exe' : 'omega-core');
 export const BLOOD_VERSION = '0.0.26';
 
 let cachedBlood;

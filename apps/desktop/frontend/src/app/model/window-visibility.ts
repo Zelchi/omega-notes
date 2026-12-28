@@ -1,4 +1,4 @@
-export type AppWindow = "chat" | "kanban" | "pdfs" | "pomodoro" | "settings" | "vault" | "study" | "note-name" | "delete";
+export type AppWindow = "chat" | "kanban" | "pdfs" | "pomodoro" | "transform" | "settings" | "vault" | "study" | "note-name" | "delete";
 
 type WindowCategory = "left" | "right" | "modal";
 
@@ -7,6 +7,7 @@ const windowCategory: Record<AppWindow, WindowCategory> = {
 	kanban: "left",
 	pdfs: "right",
 	pomodoro: "left",
+	transform: "left",
 	settings: "modal",
 	vault: "modal",
 	study: "modal",

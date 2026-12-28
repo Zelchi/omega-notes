@@ -32,7 +32,7 @@ make install
 make dev
 ```
 
-`make dev` compila o backend Blood, sobe o Vite com HMR e abre o Electron. `make dev-frontend` abre somente o frontend no navegador, com os fallbacks existentes.
+`make dev` compila o backend Blood, sobe o Vite com HMR e abre o Electron. `make dev-frontend` abre somente o frontend no navegador, com os fallbacks existentes. Em desenvolvimento e nos pacotes, o processo do client aparece como `omega-client` e o processo do backend como `omega-core`.
 
 | Comando | Função |
 | --- | --- |
@@ -66,15 +66,15 @@ make dev
 Também é possível compilar o backend manualmente e apontar um binário existente:
 
 ```sh
-cd apps/desktop/backend && blood build -o ./omega-notes-backend && cd ../../..
-OMEGA_BACKEND="$PWD/apps/desktop/backend/omega-notes-backend" make dev
+cd apps/desktop/backend && blood build -o ./omega-core && cd ../../..
+OMEGA_BACKEND="$PWD/apps/desktop/backend/omega-core" make dev
 ```
 
 Os testes automatizados do pacote Blood ficam em `apps/desktop/backend`:
 
 ```sh
 cd apps/desktop/backend
-blood check && blood test && blood build -o ./omega-notes-backend
+blood check && blood test && blood build -o ./omega-core
 python3 test/smoke/ai_codex_smoke.py
 python3 test/smoke/mcp_smoke.py
 python3 test/smoke/cli_smoke.py

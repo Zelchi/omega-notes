@@ -47,9 +47,8 @@ type Props = {
 	pomodoroOpen: boolean;
 	pomodoroEnabled: boolean;
 	onPomodoro: () => void;
-	markdownBusy: boolean;
-	onExportMarkdown: () => void;
-	onImportMarkdown: () => void;
+	transformOpen: boolean;
+	onTransform: () => void;
 	onMinimize: () => void;
 	onToggleMaximize: () => void;
 	onClose: () => void;
@@ -68,6 +67,13 @@ const WindowTitlebar: Component<Props> = (props) => (
 			<div class={styles.brand} data-omega-drag-region>
 				<img class={styles.mark} data-omega-drag-region src={iconUrl} alt="" />
 			</div>
+			<Show when={isDesktopRuntime()}>
+				<Button class={cx(styles.button, styles.transformButton)} type="button" disabled={!props.vaultName} aria-label={props.t("transformOpen")}
+					aria-expanded={props.transformOpen} aria-controls="transform-panel"
+					onClick={() => runAppAction(props.onTransform, "panel", props.vaultDialogOpen, props.vaultDialogCanHide)}>
+					<Icon name="box" size={16} />
+				</Button>
+			</Show>
 			<Show when={props.kanbanEnabled}>
 				<Button class={cx(styles.button, styles.kanbanButton)} type="button" disabled={!props.vaultName} aria-label={props.t("kanbanOpen")}
 					aria-expanded={props.kanbanOpen} aria-controls="kanban-panel" aria-keyshortcuts={props.kanbanShortcut}
@@ -93,16 +99,6 @@ const WindowTitlebar: Component<Props> = (props) => (
 			<div class={styles.right}>
 				<div class={styles.drag} data-omega-drag-region />
 				<div class={styles.controls} onPointerDown={(event) => event.stopPropagation()}>
-					<Button class={styles.button} type="button" disabled={!props.vaultName || props.markdownBusy}
-						aria-label={props.t("importMarkdown")}
-						onClick={() => runAppAction(props.onImportMarkdown, "modal", props.vaultDialogOpen, props.vaultDialogCanHide)}>
-						<Icon name="upload" size={16} />
-					</Button>
-					<Button class={styles.button} type="button" disabled={!props.vaultName || props.markdownBusy}
-						aria-label={props.t("exportMarkdown")}
-						onClick={() => runAppAction(props.onExportMarkdown, "modal", props.vaultDialogOpen, props.vaultDialogCanHide)}>
-						<Icon name="download" size={16} />
-					</Button>
 					<Show when={props.pdfEnabled}>
 						<Button class={styles.button} type="button" disabled={!props.vaultName}
 							onClick={() => runAppAction(props.onPdfs, "panel", props.vaultDialogOpen, props.vaultDialogCanHide)}>
