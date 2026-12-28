@@ -18,9 +18,8 @@ pub fn merr(message: str) -> omega_notes.app.runtime.RuntimeError {
     omega_notes.app.runtime.error(message)
 }
 
-/// Exports a note as Markdown: an H1 title followed by the note's text.
-/// Canvas drawings and binary media elements are not representable in Markdown;
-/// their text elements are exported in document order.
+/// Exports a text note as Markdown: an H1 title followed by the note's text.
+/// Canvas notes are not converted; only `.omega` text notes are Markdown notes.
 pub fn note_to_markdown(note: StudyNote) -> str {
     let title: str = single_line_title(note.title.trim())
     let body: str = document_text(note.document.clone())
@@ -177,6 +176,9 @@ pub fn export_vault_markdown(
     let exported: u64 = 0u64
     let failed: u64 = 0u64
     for note in library.notes {
+        if !(note.document is .Text) {
+            continue
+        }
         let stem: str = safe_file_stem(note.title.clone(), note.id.clone())
         let path: str = unique_markdown_path(destination.clone(), stem)
         let content: str = note_to_markdown(note.clone())

@@ -61,8 +61,11 @@ test "markdown commands export a vault and import markdown files as notes" {
         )?
 
         let destination: str = std.path.join(base, "export")
+        let canvas: StudyNote = omega_notes.notes.commands.create_note(app, "Canvas ignorado", .Some(.Canvas))?
+        let _ = canvas
         let exported: MarkdownExportResult = export_vault_markdown(app, vault_id.clone(), destination.clone())?
         assert exported.exported == 1u64 && exported.failed == 0u64
+        assert !omega_notes.storage.file_exists(std.path.join(destination.clone(), "Canvas ignorado.md"))
         let exported_path: str = std.path.join(destination, "Original.md")
         assert std.sys.Fs.read_text(exported_path)? == "# Original\n\n# Seção\n\nCorpo original"
 
@@ -73,7 +76,7 @@ test "markdown commands export a vault and import markdown files as notes" {
         let imported: MarkdownImportResult = import_vault_markdown(app, vault_id.clone(), [heading_file, simple_file])?
         assert imported.imported == 2u64 && imported.failed == 0u64
         let listed: NoteLibrary = omega_notes.notes.commands.list_notes(app, .Some(vault_id.clone()), false)?
-        assert listed.notes.len() == 3u64
+        assert listed.notes.len() == 4u64
         let imported_body: str = ""
         let simple_found: bool = false
         for note in listed.notes {
