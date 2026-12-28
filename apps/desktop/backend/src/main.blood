@@ -115,7 +115,7 @@ pub fn main() -> u8 needs {
     let media_token: str = token_opt ?? ""
     provide { std.tasks.PoolTasks, std.sys.Host } {
         provide { std.sys.Env.Snapshot } {
-            provide { http.ClientFetch(http.ClientFetchConfig { allow_http: false, allow_private_ips: false }), http.DnsLookup } {
+            provide { http.Client.Live, http.DnsLookup } {
                 let bound = omega_notes.media.stream.bind_loopback_listener()?
                 let (listener, media_port) = bound
                 app.media_stream = omega_notes.media.stream.new_media_stream(media_port, media_token.clone())

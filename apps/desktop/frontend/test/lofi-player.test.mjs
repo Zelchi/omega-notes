@@ -110,6 +110,16 @@ async function waitFor(predicate) {
 	assert.ok(predicate(), 'expected the mocked audio transition to complete');
 }
 
+test('radio streaming uses the streaming HTTP client instead of a buffered provider', async () => {
+	const [main, web] = await Promise.all([
+		readFile(new URL('../../backend/src/main.blood', import.meta.url), 'utf8'),
+		readFile(new URL('../../backend/src/web/web.blood', import.meta.url), 'utf8'),
+	]);
+	assert.match(main, /provide \{ http\.Client\.Live, http\.DnsLookup \}/);
+	assert.doesNotMatch(main, /http\.ClientFetch/);
+	assert.match(web, /pub fn stream_audio_to_fd[\s\S]*?http\.Client\.read_body\(mut body, 16_384u64\)/);
+});
+
 test('player only offers the four fixed SomaFM channels in a stable order', () => {
 	const sources = buildMusicSources();
 	assert.deepEqual(sources.map(({ name, url, provider }) => [name, url, provider]), [
