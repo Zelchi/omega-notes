@@ -19,7 +19,7 @@ test('Electron backend allowlist includes PDF and cross-vault media asset deleti
     ]) assert.ok(commands.includes(command), `Missing Electron backend command: ${command}`);
 });
 
-test('real Blood backend process preserves vaults, notes, streams, images and errors across RPC', async t => {
+test('real Blood backend process preserves vaults, notes, streams, images and errors across RPC', { timeout: 30_000 }, async t => {
     const temp = await mkdtemp(join(tmpdir(), 'omega-electron-test-'));
     const events = [];
     const failures = [];
@@ -92,13 +92,13 @@ test('real Blood backend process preserves vaults, notes, streams, images and er
     assert.deepEqual(failures, []);
 });
 
-test('a crashing backend rejects requests instead of leaving pending promises', async t => {
+test('a crashing backend rejects requests instead of leaving pending promises', { timeout: 30_000 }, async t => {
     const backend = new Backend(process.execPath, ['-e', `process.stdout.write('{"ready":true}\\n');process.stdin.once('data',()=>process.exit(7))`], () => {}, () => {});
     t.after(() => backend.stop());
     await assert.rejects(backend.invoke('example'), /Backend exited/);
 });
 
-test('note summaries remain available after repeated vault round trips', async t => {
+test('note summaries remain available after repeated vault round trips', { timeout: 30_000 }, async t => {
     const temp = await mkdtemp(join(tmpdir(), 'omega-vault-roundtrip-'));
     const events = [];
     const backend = new Backend(executable, ['--documents-dir', temp, '--cache-dir', join(temp, 'cache')], event => events.push(event), () => {});
@@ -130,7 +130,7 @@ test('note summaries remain available after repeated vault round trips', async t
     }
 });
 
-test('saved notes and vault registry survive a backend process restart', async t => {
+test('saved notes and vault registry survive a backend process restart', { timeout: 30_000 }, async t => {
     const temp = await mkdtemp(join(tmpdir(), 'omega-backend-restart-'));
     const cache = join(temp, 'cache');
     const startBackend = () => new Backend(executable, ['--documents-dir', temp, '--cache-dir', cache], () => {}, () => {});
@@ -162,7 +162,7 @@ test('saved notes and vault registry survive a backend process restart', async t
         saved.id === note.id && saved.document.elements[0].text === 'Persists across backend restart'));
 });
 
-test('note summary loading survives entries the external observer cannot index', async t => {
+test('note summary loading survives entries the external observer cannot index', { timeout: 30_000 }, async t => {
     if (process.platform === 'win32') return t.skip('non-UTF-8 filenames are not supported on Windows');
     const temp = await mkdtemp(join(tmpdir(), 'omega-invalid-note-entry-'));
     const events = [];
