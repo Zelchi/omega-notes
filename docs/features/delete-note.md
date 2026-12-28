@@ -8,7 +8,7 @@ O backend move a nota para o armazenamento de excluídas, em vez de apagar imedi
 
 ## Falhas e cobertura
 
-Erro de salvamento ou exclusão mantém a nota e permite nova tentativa. [deletion.test.mjs](../../apps/desktop/frontend/test/deletion.test.mjs) cobre a regressão da exclusão; o histórico é exercitado em [canvas-history.test.mjs](../../apps/desktop/frontend/test/canvas-history.test.mjs).
+Erro de salvamento ou exclusão mantém a nota e permite nova tentativa. [deletion.test.mjs](../../apps/desktop/frontend/test/notes/deletion.test.mjs) cobre a regressão da exclusão; o histórico é exercitado em [canvas-history.test.mjs](../../apps/desktop/frontend/test/canvas/canvas-history.test.mjs).
 
 ## Código
 

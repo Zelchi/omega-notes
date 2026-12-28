@@ -14,7 +14,7 @@ No desktop, cartões e limites WIP ficam em `.kanban.json` dentro do vault; no f
 
 Se uma gravação pendente falhar, `flushSave` retorna `false` e o fluxo que fecharia o app ou alteraria o vault é interrompido. O painel mantém o erro visível; uma nova edição tenta salvar novamente o estado completo.
 
-Os testes de regressão estão em [kanban.test.mjs](../../apps/desktop/frontend/test/kanban.test.mjs).
+Os testes de regressão estão em [kanban.test.mjs](../../apps/desktop/frontend/test/kanban/kanban.test.mjs).
 
 ## Código
 

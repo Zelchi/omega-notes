@@ -22,5 +22,5 @@ Falhas ao buscar diretório ou metadados não impedem o uso das fontes disponív
 - [Controles no Pomodoro](../../apps/desktop/frontend/src/features/lofi-player/ui/lofi-player-panel/index.tsx)
 - [Validação de destino e proxy local](../../apps/desktop/backend/src/web/web.blood), [registro da URL](../../apps/desktop/backend/src/media/commands.blood), [servidor de mídia](../../apps/desktop/backend/src/media/stream.blood)
 - [Coordenação com players das notas](../../apps/desktop/frontend/src/shared/lib/note-media-playback.ts)
-- [Testes das fontes e fallback](../../apps/desktop/frontend/test/lofi-player.test.mjs)
-- [Teste de coordenação de áudio](../../apps/desktop/frontend/test/note-media-playback.test.mjs)
+- [Testes das fontes e fallback](../../apps/desktop/frontend/test/lofi-player/lofi-player.test.mjs)
+- [Teste de coordenação de áudio](../../apps/desktop/frontend/test/media/note-media-playback.test.mjs)

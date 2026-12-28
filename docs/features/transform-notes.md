@@ -11,7 +11,7 @@ Na exportação, o título da nota vira o primeiro título `#` e o texto Markdow
 
 ## Falhas e cobertura
 
-Falhas de leitura/escrita retornam erro de comando e exibem um aviso. Os testes de conversão e ida e volta pelo vault estão em [markdown_tests.blood](../../apps/desktop/backend/test/markdown_tests.blood).
+Falhas de leitura/escrita retornam erro de comando e exibem um aviso. Os testes de conversão e ida e volta pelo vault estão em [markdown_tests.blood](../../apps/desktop/backend/test/notes/markdown_tests.blood).
 
 ## Código
 

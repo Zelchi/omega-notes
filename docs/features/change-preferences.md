@@ -8,7 +8,7 @@ Idioma, tema, cursor, volume, atalhos, layout do Canvas, centralização e contr
 
 ## Limites observados
 
-Apenas os layouts Estático e Dinâmico estão disponíveis. Preferências antigas ou desconhecidas são normalizadas para Dinâmico; o contrato está coberto por [preferences.test.mjs](../../apps/desktop/frontend/test/preferences.test.mjs).
+Apenas os layouts Estático e Dinâmico estão disponíveis. Preferências antigas ou desconhecidas são normalizadas para Dinâmico; o contrato está coberto por [preferences.test.mjs](../../apps/desktop/frontend/test/app/preferences.test.mjs).
 
 Falhas de gravação de preferências são registradas no console, mas a interface continua usando o valor em memória até reiniciar. Não há teste dedicado.
 

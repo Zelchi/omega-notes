@@ -10,7 +10,7 @@ A Rádio lo-fi fica embutida no topo do painel, antes do timer; sua reprodução
 
 ## Disponibilidade e riscos
 
-O botão da barra abre o painel em builds de desenvolvimento e produção. A lista To Do continua vinculada ao vault ativo, enquanto o timer permanece global à instalação. A disponibilidade em produção é coberta por [production-features.test.mjs](../../apps/desktop/frontend/test/production-features.test.mjs).
+O botão da barra abre o painel em builds de desenvolvimento e produção. A lista To Do continua vinculada ao vault ativo, enquanto o timer permanece global à instalação. A disponibilidade em produção é coberta por [production-features.test.mjs](../../apps/desktop/frontend/test/contracts/production-features.test.mjs).
 
 O teste protege o contrato de montagem da interface; a abertura da janela nativa em instaladores ainda requer smoke test manual no Windows e no Linux.
 

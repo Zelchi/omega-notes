@@ -14,7 +14,7 @@ Atalhos e controles de navegação alteram a visualização; criar, mover e excl
 
 ## Falhas e cobertura
 
-Falhas de gravação de posições mantêm o Canvas utilizável em memória, mas o estado pode sumir ao remontar. Testes de grafo, estado e histórico estão em [graph.test.mjs](../../apps/desktop/frontend/test/graph.test.mjs), [canvas-state.test.mjs](../../apps/desktop/frontend/test/canvas-state.test.mjs) e [canvas-history.test.mjs](../../apps/desktop/frontend/test/canvas-history.test.mjs).
+Falhas de gravação de posições mantêm o Canvas utilizável em memória, mas o estado pode sumir ao remontar. Testes de grafo, estado e histórico estão em [graph.test.mjs](../../apps/desktop/frontend/test/canvas/graph.test.mjs), [canvas-state.test.mjs](../../apps/desktop/frontend/test/canvas/canvas-state.test.mjs) e [canvas-history.test.mjs](../../apps/desktop/frontend/test/canvas/canvas-history.test.mjs).
 
 ## Código
 

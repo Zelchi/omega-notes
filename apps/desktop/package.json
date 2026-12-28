@@ -6,8 +6,8 @@
     "scripts": {
         "dev": "vite frontend --config frontend/vite.config.ts --host 127.0.0.1 --port 1420",
         "typecheck": "tsc --project frontend/tsconfig.json --noEmit",
-        "test": "bun test --conditions=browser --preload ./frontend/test/register.mjs frontend/test/",
-        "test:coverage": "bun test --conditions=browser --preload ./frontend/test/register.mjs --coverage frontend/test/",
+        "test": "bun test --conditions=browser --preload ./frontend/test/support/register.mjs frontend/test/",
+        "test:coverage": "bun test --conditions=browser --preload ./frontend/test/support/register.mjs --coverage frontend/test/",
         "build": "tsc --project frontend/tsconfig.json --noEmit && vite build frontend --config frontend/vite.config.ts"
     },
     "dependencies": {

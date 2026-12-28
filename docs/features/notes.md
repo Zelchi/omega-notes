@@ -21,7 +21,7 @@ Excluir arquiva a nota para permitir recuperação/desfazer. Referências e mét
 
 ## Cobertura
 
-Os contratos de autosave, mudanças externas e leituras concorrentes estão em [autosave.test.mjs](../../apps/desktop/frontend/test/autosave.test.mjs), [notes-external.test.mjs](../../apps/desktop/frontend/test/notes-external.test.mjs) e [notes-read-concurrency.test.mjs](../../apps/desktop/frontend/test/notes-read-concurrency.test.mjs). Exclusão e recuperação são exercitadas em [deletion.test.mjs](../../apps/desktop/frontend/test/deletion.test.mjs). Não há teste dedicado para o novo extrator do catálogo de mídias.
+Os contratos de autosave, mudanças externas e leituras concorrentes estão em [autosave.test.mjs](../../apps/desktop/frontend/test/notes/autosave.test.mjs), [notes-external.test.mjs](../../apps/desktop/frontend/test/notes/notes-external.test.mjs) e [notes-read-concurrency.test.mjs](../../apps/desktop/frontend/test/notes/notes-read-concurrency.test.mjs). Exclusão e recuperação são exercitadas em [deletion.test.mjs](../../apps/desktop/frontend/test/notes/deletion.test.mjs). Não há teste dedicado para o novo extrator do catálogo de mídias.
 
 ## Código
 
