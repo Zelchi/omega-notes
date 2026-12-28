@@ -1,0 +1,86 @@
+namespace omega_notes.notes
+
+priv fn markdown_test_document(text: str) -> NoteDocument {
+    NoteDocument.Text {
+        version: 1,
+        page: PageSize { width: 794.0, height: 1123.0 },
+        elements: [NoteElement.Text {
+            id: "00000000-0000-4000-8000-000000000099",
+            x: 32.0,
+            y: 32.0,
+            width: 728.0,
+            height: 44.0,
+            text: text.clone(),
+            alignment: .Left,
+            paragraph_alignments: [],
+        }],
+    }
+}
+
+test "markdown conversion preserves title and body" {
+    let note: StudyNote = StudyNote {
+        id: "00000000-0000-7000-8000-000000000001",
+        title: "Minha nota",
+        document: markdown_test_document("# Tópico\n\nTexto **forte**"),
+        updated_at: 0,
+    }
+    let exported: str = note_to_markdown(note)
+    assert exported == "# Minha nota\n\n# Tópico\n\nTexto **forte**"
+    let (title, body) = parse_markdown_content(exported, "/tmp/ignored.md")
+    assert title == "Minha nota"
+    assert body == "# Tópico\n\nTexto **forte**"
+    let (file_title, raw_body) = parse_markdown_content("Sem título no corpo\n\nlinha 2", "/tmp/nota-simples.md")
+    assert file_title == "nota-simples"
+    assert raw_body == "Sem título no corpo\n\nlinha 2"
+    let (empty_title, empty_body) = parse_markdown_content("# Nota vazia\n\n", "/tmp/x.md")
+    assert empty_title == "Nota vazia" && empty_body == ""
+    let long_title: str = truncate_title("1234567890123456789012345678901234567890123456789012345678901234567890")
+    assert long_title.len() == 64u64
+}
+
+test "markdown commands export a vault and import markdown files as notes" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-markdown")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app: omega_notes.app.runtime.AppContext = omega_notes.app.runtime.new_app_context_mode(
+            std.path.join(base, "documents"),
+            std.path.join(base, "cache"),
+            false,
+        )
+        omega_notes.app.setup.initialize_app(mut app)?
+        let library: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "Markdown")?
+        let vault_id: str = library.vaults[0].id.clone()
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+
+        let created: StudyNote = omega_notes.notes.commands.create_note(app, "Original", .None)?
+        let original: StudyNote = omega_notes.notes.commands.get_note(mut app, vault_id.clone(), created.id.clone(), .None)?
+        let document: NoteDocument = markdown_test_document("# Seção\n\nCorpo original")
+        let _ = omega_notes.notes.commands.save_note(
+            app, vault_id.clone(), original.id.clone(), original.title.clone(), document.clone(), original.title.clone(), original.document.clone(),
+        )?
+
+        let destination: str = std.path.join(base, "export")
+        let exported: MarkdownExportResult = export_vault_markdown(app, vault_id.clone(), destination.clone())?
+        assert exported.exported == 1u64 && exported.failed == 0u64
+        let exported_path: str = std.path.join(destination, "Original.md")
+        assert std.sys.Fs.read_text(exported_path)? == "# Original\n\n# Seção\n\nCorpo original"
+
+        let heading_file: str = std.path.join(base, "Importada.md")
+        try { std.sys.Fs.write(heading_file.clone(), std.bytes.of_str("# Importada pelo título\n\nTexto importado"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        let simple_file: str = std.path.join(base, "Simples.md")
+        try { std.sys.Fs.write(simple_file.clone(), std.bytes.of_str("Corpo simples"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        let imported: MarkdownImportResult = import_vault_markdown(app, vault_id.clone(), [heading_file, simple_file])?
+        assert imported.imported == 2u64 && imported.failed == 0u64
+        let listed: NoteLibrary = omega_notes.notes.commands.list_notes(app, .Some(vault_id.clone()), false)?
+        assert listed.notes.len() == 3u64
+        let imported_body: str = ""
+        let simple_found: bool = false
+        for note in listed.notes {
+            if note.title == "Importada pelo título" { imported_body = document_text(note.document) }
+            if note.title == "Simples" { simple_found = document_text(note.document) == "Corpo simples" }
+        }
+        assert imported_body == "Texto importado"
+        assert simple_found
+    }
+}

@@ -1,5 +1,6 @@
-import { withCancellableReadsPaused } from "@/shared/lib/desktop";
+import { open, withCancellableReadsPaused } from "@/shared/lib/desktop";
 import { useCreateNoteFromLink } from "@/features/create-note-from-link";
+import { exportVaultMarkdown as exportVaultMarkdownCommand, importVaultMarkdown as importVaultMarkdownCommand } from "@/features/transfer-markdown";
 import type { StudiesController } from "@/features/study-notes/model/controller";
 import type { StudyKind } from "@/entities/study";
 import { useNoteDeletion } from "@/features/delete-note/model/controller";
@@ -28,6 +29,10 @@ import { useLofiPlayer } from "@/features/lofi-player/model/player";
 import type { SettingsCategory } from "@/features/change-preferences/model/preferences";
 import { createLazyController } from "./model/lazy-controller";
 import { createSaveCheckpoints } from "./model/save-checkpoints";
+
+type MarkdownTransferOutcome =
+	| { ok: true; exported?: number; imported?: number; failed: number }
+	| { ok: false; cancelled?: boolean; error?: string };
 
 export const useAppController = () => {
 	const lofiPlayer = useLofiPlayer();
@@ -63,6 +68,7 @@ export const useAppController = () => {
 	let saveAiChats: (() => Promise<boolean>) | undefined;
 	let saveStudies: (() => Promise<boolean>) | undefined;
 	const [vaultActionPending, setVaultActionPending] = createSignal(false);
+	const [markdownBusy, setMarkdownBusy] = createSignal(false);
 	const { beforeAiRequest, beforeShutdown } = createSaveCheckpoints({
 		resolvingConflict: () => notes.resolvingConflict(),
 		saveNoteTitle: () => saveNoteTitle?.() ?? Promise.resolve(true),
@@ -526,6 +532,44 @@ export const useAppController = () => {
 			setVaultActionPending(false);
 		}
 	};
+	const markdownTransferAvailable = () => !markdownBusy() && Boolean(vaults.activeVaultId()) && !notes.loading()
+		&& !vaultActionPending() && !updates.installing() && !canvasHistory.pending() && !notes.resolvingConflict();
+	const exportMarkdown = async (): Promise<MarkdownTransferOutcome> => {
+		const vaultId = vaults.activeVaultId();
+		if (!vaultId || !markdownTransferAvailable()) return { ok: false, error: "MARKDOWN_TRANSFER_UNAVAILABLE" };
+		setMarkdownBusy(true);
+		try {
+			const selected = await open({ title: t("exportMarkdownFolder"), directory: true });
+			if (typeof selected !== "string") return { ok: false, cancelled: true };
+			if (!(await beforeShutdown()) || vaultId !== vaults.activeVaultId()) return { ok: false, error: "MARKDOWN_EXPORT_FAILED" };
+			const result = await exportVaultMarkdownCommand(vaultId, selected);
+			return { ok: true, exported: result.exported, failed: result.failed };
+		} catch (error) {
+			console.error(error);
+			return { ok: false, error: "MARKDOWN_EXPORT_FAILED" };
+		} finally {
+			setMarkdownBusy(false);
+		}
+	};
+	const importMarkdown = async (): Promise<MarkdownTransferOutcome> => {
+		const vaultId = vaults.activeVaultId();
+		if (!vaultId || !markdownTransferAvailable()) return { ok: false, error: "MARKDOWN_TRANSFER_UNAVAILABLE" };
+		setMarkdownBusy(true);
+		try {
+			const selected = await open({ title: t("importMarkdownFiles"), multiple: true, filters: [{ name: "Markdown", extensions: ["md", "markdown"] }] });
+			const paths = Array.isArray(selected) ? selected : selected ? [selected] : [];
+			if (!paths.length) return { ok: false, cancelled: true };
+			if (!(await beforeShutdown()) || vaultId !== vaults.activeVaultId()) return { ok: false, error: "MARKDOWN_IMPORT_FAILED" };
+			const result = await importVaultMarkdownCommand(vaultId, paths);
+			if (result.imported > 0) notes.reload();
+			return { ok: true, imported: result.imported, failed: result.failed };
+		} catch (error) {
+			console.error(error);
+			return { ok: false, error: "MARKDOWN_IMPORT_FAILED" };
+		} finally {
+			setMarkdownBusy(false);
+		}
+	};
 	return {
 		studies, canGenerateStudy, studyConnected, studyAiBusy, openStudyNote,
 		noteDeletion, requestDeleteNote,
@@ -548,6 +592,9 @@ export const useAppController = () => {
 		setSettingsCategory,
 		toggleSettings,
 		vaultActionPending,
+		markdownBusy,
+		exportMarkdown,
+		importMarkdown,
 		deleteMediaFromAllVaults,
 		selectVault,
 		createVault,

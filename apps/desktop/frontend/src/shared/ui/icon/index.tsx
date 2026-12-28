@@ -25,6 +25,8 @@ export type IconName =
 	| "pastePlain"
 	| "send"
 	| "stop"
+	| "download"
+	| "upload"
 	| "disconnect"
 	| "back"
 	| "undo"
@@ -112,6 +114,8 @@ const paths: Record<IconName, Component> = {
 	pastePlain: () => <><path d="M9 4H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3" /><rect x="9" y="2.5" width="6" height="4" rx="1.5" /><path d="M12 10v8m-3-8h6" /></>,
 	send: () => <path d="m3 3 19 9-19 9 4-9-4-9Zm4 9h15" />,
 	stop: () => <rect x="6" y="6" width="12" height="12" fill="currentColor" stroke="none" />,
+	download: () => <path d="M12 3v12m-4-4 4 4 4-4M5 20h14" />,
+	upload: () => <path d="M12 15V3m-4 4 4-4 4 4M5 20h14" />,
 	disconnect: () => <path d="m3 3 18 18M9 8l-3 3a4 4 0 0 0 5 6l2-2M11 7l2-2a4 4 0 0 1 6 5l-3 3" />,
 	heading: () => <path d="M6 5v14M18 5v14M6 12h12" />,
 	textFormatting: () => <path d="M4 5h16M12 5v14M8 19h8" />,

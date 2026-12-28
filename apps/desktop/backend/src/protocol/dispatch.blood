@@ -741,6 +741,30 @@ priv fn dispatch_web_updates(
     .None
 }
 
+priv fn dispatch_markdown_commands(
+    mut app: omega_notes.app.runtime.AppContext,
+    command: str,
+    args: std.json.Value,
+) -> Option<std.json.Value>
+    needs {
+        std.sys.Fs,
+        std.sys.Random,
+        std.sys.Clock,
+    }
+    fails { DispatchError }
+{
+    if command == "export_vault_markdown" {
+        let result = try { omega_notes.notes.export_vault_markdown(app, arg_str(args, "vaultId")?, arg_str(args, "directory")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(to_value(result)?)
+    }
+    if command == "import_vault_markdown" {
+        let paths: Vec<str> = arg(args, "paths")?
+        let result = try { omega_notes.notes.import_vault_markdown(app, arg_str(args, "vaultId")?, paths)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(to_value(result)?)
+    }
+    .None
+}
+
 pub fn dispatch(
     mut app: omega_notes.app.runtime.AppContext,
     radio_sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>>,
@@ -833,6 +857,10 @@ pub fn dispatch(
     }
     let outcome_dispatch_study_writes: Option<std.json.Value> = dispatch_study_writes(mut app, command, args)?
     if outcome_dispatch_study_writes is .Some(value) {
+        return value
+    }
+    let outcome_dispatch_markdown_commands: Option<std.json.Value> = dispatch_markdown_commands(mut app, command, args)?
+    if outcome_dispatch_markdown_commands is .Some(value) {
         return value
     }
     let outcome_dispatch_web_updates: Option<std.json.Value> = dispatch_web_updates(mut app, command, args)?

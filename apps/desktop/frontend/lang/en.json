@@ -572,5 +572,15 @@
   "canvasContextMoveUp": "Move up",
   "canvasContextMoveDown": "Move down",
   "canvasToolbar": "Canvas tools",
-  "canvasViewToolbar": "Canvas view and history"
+  "canvasViewToolbar": "Canvas view and history",
+  "importMarkdown": "Import Markdown",
+  "exportMarkdown": "Export to Markdown",
+  "importMarkdownFiles": "Select Markdown files",
+  "exportMarkdownFolder": "Select destination folder",
+  "markdownImportDone": "Notes imported from Markdown: {count}",
+  "markdownImportPartial": "Notes imported: {imported}. Failed files: {failed}.",
+  "markdownImportFailed": "Could not import the Markdown files.",
+  "markdownExportDone": "Notes exported to Markdown: {count}",
+  "markdownExportPartial": "Notes exported: {exported}. Failed: {failed}.",
+  "markdownExportFailed": "Could not export notes to Markdown."
 }

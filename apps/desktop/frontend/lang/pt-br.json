@@ -572,5 +572,15 @@
   "canvasContextMoveUp": "Mover para cima",
   "canvasContextMoveDown": "Mover para baixo",
   "canvasToolbar": "Ferramentas do canvas",
-  "canvasViewToolbar": "Visualização e histórico do canvas"
+  "canvasViewToolbar": "Visualização e histórico do canvas",
+  "importMarkdown": "Importar Markdown",
+  "exportMarkdown": "Exportar para Markdown",
+  "importMarkdownFiles": "Selecionar arquivos Markdown",
+  "exportMarkdownFolder": "Selecionar pasta de destino",
+  "markdownImportDone": "Notas importadas do Markdown: {count}",
+  "markdownImportPartial": "Notas importadas: {imported}. Arquivos com falha: {failed}.",
+  "markdownImportFailed": "Não foi possível importar os arquivos Markdown.",
+  "markdownExportDone": "Notas exportadas para Markdown: {count}",
+  "markdownExportPartial": "Notas exportadas: {exported}. Falhas: {failed}.",
+  "markdownExportFailed": "Não foi possível exportar as notas para Markdown."
 }

@@ -47,6 +47,9 @@ type Props = {
 	pomodoroOpen: boolean;
 	pomodoroEnabled: boolean;
 	onPomodoro: () => void;
+	markdownBusy: boolean;
+	onExportMarkdown: () => void;
+	onImportMarkdown: () => void;
 	onMinimize: () => void;
 	onToggleMaximize: () => void;
 	onClose: () => void;
@@ -90,6 +93,16 @@ const WindowTitlebar: Component<Props> = (props) => (
 			<div class={styles.right}>
 				<div class={styles.drag} data-omega-drag-region />
 				<div class={styles.controls} onPointerDown={(event) => event.stopPropagation()}>
+					<Button class={styles.button} type="button" disabled={!props.vaultName || props.markdownBusy}
+						aria-label={props.t("importMarkdown")}
+						onClick={() => runAppAction(props.onImportMarkdown, "modal", props.vaultDialogOpen, props.vaultDialogCanHide)}>
+						<Icon name="upload" size={16} />
+					</Button>
+					<Button class={styles.button} type="button" disabled={!props.vaultName || props.markdownBusy}
+						aria-label={props.t("exportMarkdown")}
+						onClick={() => runAppAction(props.onExportMarkdown, "modal", props.vaultDialogOpen, props.vaultDialogCanHide)}>
+						<Icon name="download" size={16} />
+					</Button>
 					<Show when={props.pdfEnabled}>
 						<Button class={styles.button} type="button" disabled={!props.vaultName}
 							onClick={() => runAppAction(props.onPdfs, "panel", props.vaultDialogOpen, props.vaultDialogCanHide)}>

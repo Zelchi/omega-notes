@@ -5,7 +5,7 @@
 
 ## Contexto atual
 
-- O desktop tem 21 pastas em `apps/desktop/frontend/src/features`, cada uma com seu memo em `docs/features/`.
+- O desktop tem 22 pastas em `apps/desktop/frontend/src/features`, cada uma com seu memo em `docs/features/`.
 - `.github/workflows/quality.yml` executa typecheck desktop/web, validação Astro, testes desktop, testes do app Electron e verificações Blood em pull requests e pushes para `main`/`blood`; release e publicação do site permanecem em workflows próprios.
 - A documentação está separada entre features, arquitetura e desenvolvimento. Cada feature tem um arquivo Markdown plano `docs/features/<slug>.md`, usando o slug de `apps/desktop/frontend/src/features/`; não criar `README.md` nem subpastas por feature.
 

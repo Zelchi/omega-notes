@@ -1,0 +1,248 @@
+namespace omega_notes.notes
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "camelCase")
+pub struct MarkdownExportResult {
+    pub exported: u64
+    pub failed: u64
+}
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "camelCase")
+pub struct MarkdownImportResult {
+    pub imported: u64
+    pub failed: u64
+}
+
+pub fn merr(message: str) -> omega_notes.app.runtime.RuntimeError {
+    omega_notes.app.runtime.error(message)
+}
+
+/// Exports a note as Markdown: an H1 title followed by the note's text.
+/// Canvas drawings and binary media elements are not representable in Markdown;
+/// their text elements are exported in document order.
+pub fn note_to_markdown(note: StudyNote) -> str {
+    let title: str = single_line_title(note.title.trim())
+    let body: str = document_text(note.document.clone())
+    "# ${title}\n\n${body}"
+}
+
+priv fn single_line_title(title: str) -> str {
+    let out: str = ""
+    for ch in title.chars() {
+        if ch == '\n' || ch == '\r' || ch == '\t' { out = "${out} " }
+        else { out.push_char(ch) }
+    }
+    out.trim().clone()
+}
+
+/// Parses a Markdown file into `(title, body)`. A leading `# Title` heading is
+/// used as the note title; otherwise the file name becomes the title.
+pub fn parse_markdown_content(content: str, file_path: str) -> (str, str) {
+    let normalized: str = content.replace("\r\n", "\n").replace("\r", "\n")
+    let text: str = if normalized.starts_with("\u{FEFF}") { normalized[3..].clone() } else { normalized.clone() }
+    let nl_opt: Option<u64> = try { .Some(text.find_from("\n", 0u64)?) } catch { NotFound { .. } => .None }
+    let first_line: str = match nl_opt {
+        .Some(index) => text[0..index].clone(),
+        .None => text.clone(),
+    }
+    let rest: str = match nl_opt {
+        .Some(index) => text[index + 1u64..].clone(),
+        .None => "",
+    }
+    if first_line.starts_with("# ") {
+        let heading: str = truncate_title(first_line[2..].trim().clone())
+        if !heading.is_empty() {
+            let body: str = if rest.starts_with("\n") { rest[1..].clone() } else { rest.clone() }
+            return (heading, body)
+        }
+    }
+    (file_title_from_path(file_path), text)
+}
+
+pub fn truncate_title(value: str) -> str {
+    let trimmed: str = value.trim()
+    let units: u64 = 0u64
+    let index: u64 = 0u64
+    let cut: u64 = 0u64
+    while index < trimmed.len() {
+        let b: u8 = trimmed.byte(index)
+        let step: u64 = if b < 0x80u8 { 1u64 }
+            else if b >= 0xC0u8 && b < 0xE0u8 { 2u64 }
+            else if b >= 0xE0u8 && b < 0xF0u8 { 3u64 }
+            else if b >= 0xF0u8 { 4u64 }
+            else { 1u64 }
+        let added_units: u64 = if step == 4u64 { 2u64 } else { 1u64 }
+        if units + added_units > 64u64 { break }
+        let next: u64 = index + step
+        if next > trimmed.len() { break }
+        units += added_units
+        index = next
+        cut = next
+    }
+    trimmed[0..cut].clone().trim().clone()
+}
+
+pub fn file_title_from_path(path: str) -> str {
+    let name: str = try { std.path.file_name(path)? } catch { NotFound { .. } => "" }
+    let lower: str = std.text.ascii_lower_str(name.clone())
+    let stem: str = if lower.ends_with(".markdown") && name.len() >= 9u64 {
+        name[0..name.len() - 9u64].clone()
+    } else if lower.ends_with(".md") && name.len() >= 3u64 {
+        name[0..name.len() - 3u64].clone()
+    } else {
+        name.clone()
+    }
+    truncate_title(stem)
+}
+
+priv fn markdown_extension(path: str) -> bool {
+    try {
+        let extension: str = std.path.extension(path)?
+        let lower: str = std.text.ascii_lower_str(extension)
+        lower == "md" || lower == "markdown"
+    } catch {
+        NotFound { .. } => false,
+    }
+}
+
+priv fn safe_file_stem(title: str, fallback_id: str) -> str {
+    let out: str = ""
+    let count: u64 = 0u64
+    for ch in single_line_title(title).chars() {
+        if count >= 60u64 { break }
+        let unsafe: bool = ch < ' ' || ch == '\u{007F}' || ch == '/' || ch == '\\' || ch == ':' || ch == '*'
+            || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|'
+        if unsafe { out = "${out}_" } else { out.push_char(ch) }
+        count += 1u64
+    }
+    let trimmed: str = out.trim()
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        fallback_id.clone()
+    } else {
+        trimmed.clone()
+    }
+}
+
+priv fn unique_markdown_path(directory: str, stem: str) -> str needs { std.sys.Fs } {
+    let candidate: str = std.path.join(directory, "${stem}.md")
+    let index: u64 = 2u64
+    while omega_notes.storage.file_exists(candidate.clone()) && index <= 9999u64 {
+        candidate = std.path.join(directory, "${stem}-${index}.md")
+        index += 1u64
+    }
+    candidate
+}
+
+priv fn text_document(body: str) -> NoteDocument needs { std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    let element_id: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail merr("MARKDOWN_IMPORT_FAILED") }
+    NoteDocument.Text {
+        version: 1,
+        page: PageSize { width: 794.0, height: 1123.0 },
+        elements: [
+            NoteElement.Text {
+                id: element_id,
+                x: 32.0,
+                y: 32.0,
+                width: 728.0,
+                height: 44.0,
+                text: body.clone(),
+                alignment: .Left,
+                paragraph_alignments: [],
+            },
+        ],
+    }
+}
+
+pub fn export_vault_markdown(
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    directory: str,
+) -> MarkdownExportResult
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
+{
+    omega_notes.notes.commands.require_vault_active(app.clone(), vault_id, "NOTE_LOAD_VAULT_CHANGED")?
+    let destination: str = directory.trim().clone()
+    if destination.is_empty() { fail merr("MARKDOWN_EXPORT_FAILED") }
+    if !omega_notes.storage.file_exists(destination.clone()) {
+        try { std.sys.Fs.make_dir_all(destination.clone())? } catch { std.sys.IoError { .. } => fail merr("MARKDOWN_EXPORT_FAILED") }
+    }
+    if !omega_notes.storage.is_safe_directory(destination.clone()) { fail merr("MARKDOWN_EXPORT_FAILED") }
+    let (notes_directory, backups_directory) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+    let library: NoteLibrary = try {
+        omega_notes.app.library.list_notes(notes_directory, backups_directory)?
+    } catch {
+        NoteError { .. } => fail merr("MARKDOWN_EXPORT_FAILED"),
+    }
+    let exported: u64 = 0u64
+    let failed: u64 = 0u64
+    for note in library.notes {
+        let stem: str = safe_file_stem(note.title.clone(), note.id.clone())
+        let path: str = unique_markdown_path(destination.clone(), stem)
+        let content: str = note_to_markdown(note.clone())
+        let wrote: bool = try {
+            omega_notes.storage.atomic_write(path, std.bytes.of_str(content))?
+            true
+        } catch {
+            omega_notes.storage.StorageError { .. } => false,
+        }
+        if wrote { exported += 1u64 } else { failed += 1u64 }
+    }
+    MarkdownExportResult { exported, failed }
+}
+
+priv fn import_markdown_file(
+    notes_directory: str,
+    backups_directory: str,
+    source_path: str,
+) -> () needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
+    if !markdown_extension(source_path.clone()) { fail merr("MARKDOWN_IMPORT_UNSUPPORTED") }
+    let st: std.sys.Stat = try { std.sys.Fs.stat(source_path.clone())? } catch {
+        std.sys.IoError { .. } => fail merr("MARKDOWN_IMPORT_READ_FAILED"),
+    }
+    if !(st.kind is .File) || st.len > 8_388_608u64 { fail merr("MARKDOWN_IMPORT_READ_FAILED") }
+    let content: str = try { std.sys.Fs.read_text(source_path.clone())? } catch {
+        std.sys.IoError { .. } => fail merr("MARKDOWN_IMPORT_READ_FAILED"),
+        std.Malformed { .. } => fail merr("MARKDOWN_IMPORT_READ_FAILED"),
+    }
+    let (raw_title, body) = parse_markdown_content(content, source_path)
+    let parsed_title: str = truncate_title(raw_title)
+    let title: str = if parsed_title.is_empty() { "Nota importada" } else { parsed_title }
+    try {
+        validate_note_title(title.clone())?
+        validate_note_title_length(title.clone())?
+    } catch {
+        NoteError { .. } => fail merr("MARKDOWN_IMPORT_FAILED"),
+    }
+    let note_id: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail merr("MARKDOWN_IMPORT_FAILED") }
+    let document: NoteDocument = text_document(body)?
+    let note: StudyNote = try {
+        write_note(notes_directory, backups_directory, note_id, title.clone(), document)?
+    } catch {
+        NoteError { .. } => fail merr("MARKDOWN_IMPORT_FAILED"),
+    }
+    omega_notes.app.library.update_cached_note_summaries(notes_directory, [note.clone()])
+}
+
+pub fn import_vault_markdown(
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    paths: Vec<str>,
+) -> MarkdownImportResult
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
+{
+    omega_notes.notes.commands.require_vault_active(app.clone(), vault_id, "NOTE_LOAD_VAULT_CHANGED")?
+    let (notes_directory, backups_directory) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+    let imported: u64 = 0u64
+    let failed: u64 = 0u64
+    for source in paths {
+        let ok: bool = try {
+            import_markdown_file(notes_directory.clone(), backups_directory.clone(), source)?
+            true
+        } catch {
+            omega_notes.app.runtime.RuntimeError { .. } => false,
+        }
+        if ok { imported += 1u64 } else { failed += 1u64 }
+    }
+    MarkdownImportResult { imported, failed }
+}

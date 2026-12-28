@@ -82,6 +82,36 @@ const AppView: Component = () => {
 			message: () => app.t("saveFailed"),
 		});
 	});
+	const handleExportMarkdown = async () => {
+		const result = await app.exportMarkdown();
+		if (!result.ok) {
+			if (!result.cancelled) notify({ source: "markdown", kind: "error", message: () => app.t("markdownExportFailed") });
+			return;
+		}
+		const exported = result.exported ?? 0;
+		const failed = result.failed;
+		notify({
+			source: "markdown",
+			kind: failed > 0 ? "error" : "info",
+			message: () => (failed > 0 ? app.t("markdownExportPartial") : app.t("markdownExportDone"))
+				.replace("{exported}", String(exported)).replace("{count}", String(exported)).replace("{failed}", String(failed)),
+		});
+	};
+	const handleImportMarkdown = async () => {
+		const result = await app.importMarkdown();
+		if (!result.ok) {
+			if (!result.cancelled) notify({ source: "markdown", kind: "error", message: () => app.t("markdownImportFailed") });
+			return;
+		}
+		const imported = result.imported ?? 0;
+		const failed = result.failed;
+		notify({
+			source: "markdown",
+			kind: failed > 0 ? "error" : "info",
+			message: () => (failed > 0 ? app.t("markdownImportPartial") : app.t("markdownImportDone"))
+				.replace("{imported}", String(imported)).replace("{count}", String(imported)).replace("{failed}", String(failed)),
+		});
+	};
 	const studyToolbarVisible = () => Boolean(app.vaults.activeVaultId()) && !app.notes.loading() && app.navigation.mode() === "view" && !app.navigation.navigating();
 	const studyToolbarMounted = mountOnFirstOpen(studyToolbarVisible);
 	const settingsMounted = createPresence(app.settingsOpen, 210).present;
@@ -124,6 +154,9 @@ const AppView: Component = () => {
 						pomodoroOpen={app.pomodoro.open()}
 						pomodoroEnabled={app.preferences.pomodoroEnabled()}
 						onPomodoro={app.togglePomodoro}
+						markdownBusy={app.markdownBusy()}
+						onExportMarkdown={() => { void handleExportMarkdown(); }}
+						onImportMarkdown={() => { void handleImportMarkdown(); }}
 						onMinimize={app.windowControls.minimize}
 						onToggleMaximize={() => void app.windowControls.toggleMaximize()}
 						onClose={app.windowControls.close}
