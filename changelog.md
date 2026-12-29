@@ -1,5 +1,24 @@
 # Histórico de atualizações
 
+## v0.9.4
+
+### Conversor de notas Markdown
+
+- Nova aba **Conversor** na barra de título para exportar a nota de texto aberta como um único arquivo `.md` e importar um arquivo `.md`/`.markdown` como nova nota `.omega`, com suporte a arrastar e soltar.
+- Exportação converte o título em cabeçalho `#`, preserva o corpo Markdown e embute imagens anexadas como data URIs; a importação restaura essas imagens no vault e remove o data URI do texto.
+- Notas de canvas, áudio e vídeo não participam da conversão; arquivos acima de 64 MiB são rejeitados.
+
+### Interface e desempenho
+
+- O botão de stop agora ocupa o lugar do botão de enviar durante a geração, com ícone de quadrado preenchido.
+- Otimizações de inicialização do app desktop, comportamento de janelas ocultas/em segundo plano e animação ao remover PDFs.
+- Processos renomeados para `omega-client` e `omega-core` no empacotamento desktop.
+
+### Manutenção e qualidade
+
+- Blood atualizado para `0.0.26`, com dependências e manifests sincronizados e workflows atualizados com hashes oficiais.
+- Suítes de testes de frontend, backend Blood e Electron reorganizadas por domínio; timeout dos testes de integração Electron ampliado e bandage sem achados.
+
 ## v0.9.3
 
 ### Qualidade interna do backend
