@@ -15,13 +15,13 @@ scripts/                     Desenvolvimento, build, empacotamento e releases
 docs/                        Documentação do produto e desenvolvimento
 ```
 
-O projeto usa **Bun 1.4.5** como runtime, gerenciador de pacotes e executor de testes, mais o **Blood 0.0.27** para o backend. O frontend fica em SolidJS; o host desktop usa **Electron no Linux e no Windows**, compartilhando o mesmo backend **Blood** (`apps/desktop/backend`).
+O projeto usa **Bun 1.4.5** como runtime, gerenciador de pacotes e executor de testes, mais o **Blood 0.0.28** para o backend. O frontend fica em SolidJS; o host desktop usa **Electron no Linux e no Windows**, compartilhando o mesmo backend **Blood** (`apps/desktop/backend`).
 
-Para compilar o backend, deixe o Blood 0.0.27 ativo (o `make dev` também procura essa versão em `~/.blood/toolchains/v0.0.27`):
+Para compilar o backend, deixe o Blood 0.0.28 ativo (o `make dev` também procura essa versão em `~/.blood/toolchains/v0.0.28`):
 
 ```sh
-blood toolchain install 0.0.27
-blood toolchain default 0.0.27
+blood toolchain install 0.0.28
+blood toolchain default 0.0.28
 blood --version
 ```
 
