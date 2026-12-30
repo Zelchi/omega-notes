@@ -97,8 +97,8 @@ pub fn main() -> u8 needs {
     if cli.len() >= 1 && cli[0] == "--verify-update" {
         return verify_update_command(cli)
     }
-    let documents: Option<str> = find_arg(cli.clone(), "--documents-dir")
-    let cache: Option<str> = find_arg(cli.clone(), "--cache-dir")
+    let documents: Option<str> = find_arg(cli, "--documents-dir")
+    let cache: Option<str> = find_arg(cli, "--cache-dir")
     if documents is .None || cache is .None {
         std.sys.Stdio.eprintln("Missing --documents-dir or --cache-dir")
         return 1
@@ -113,12 +113,13 @@ pub fn main() -> u8 needs {
         return 1
     }
     let media_token: str = token_opt ?? ""
+    provide { tls.Unaudited } {
     provide { std.tasks.PoolTasks, std.sys.Host } {
         provide { std.sys.Env.Snapshot } {
             provide { http.Client.Live, http.DnsLookup } {
                 let bound = omega_notes.media.stream.bind_loopback_listener()?
                 let (listener, media_port) = bound
-                app.media_stream = omega_notes.media.stream.new_media_stream(media_port, media_token.clone())
+                app.media_stream = omega_notes.media.stream.new_media_stream(media_port, media_token)
                 let stop = std.sync.Shared.new_mutex<u64>(0)
                 let radio_sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new_mutex<Map<str, str>>(Map.new<str, str>())
                 let documents_dir: str = app.documents.clone()
@@ -229,6 +230,7 @@ pub fn main() -> u8 needs {
                 }
             }
         }
+    }
     }
     0
 }

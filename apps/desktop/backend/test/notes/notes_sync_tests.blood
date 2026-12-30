@@ -7,24 +7,24 @@ test "rename journal persists snapshots, recovers interrupted renames and rolls 
         let base: str = std.test.TempDir.path(tmp)
         let notes_dir: str = std.path.join(base, "notes")
         let backups: str = std.path.join(base, "backups")
-        try { std.sys.Fs.make_dir_all(notes_dir.clone())? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("mkdir") }
-        try { std.sys.Fs.make_dir_all(backups.clone())? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("mkdir") }
+        try { std.sys.Fs.make_dir_all(notes_dir)? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("mkdir") }
+        try { std.sys.Fs.make_dir_all(backups)? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("mkdir") }
         let id: str = std.Uuid.v7()?.text()
         let doc: omega_notes.notes.NoteDocument = omega_notes.notes.empty_document()?
-        let _ = omega_notes.notes.write_note(notes_dir.clone(), backups.clone(), id.clone(), "Original", doc)?
-        let path: str = omega_notes.notes.note_path(notes_dir.clone(), id.clone())
-        let original: Vec<u8> = try { std.sys.Fs.read(path.clone())? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("read") }
-        let journal = omega_notes.notes.begin_note_rename_journal(notes_dir.clone(), backups.clone(), [id.clone()])?
-        assert omega_notes.storage.file_exists(std.path.join(backups.clone(), ".rename-in-progress/manifest.json"))
-        try { std.sys.Fs.write_atomic(path.clone(), std.bytes.of_str("changed"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
-        omega_notes.notes.recover_note_rename_journal(notes_dir.clone(), backups.clone())?
-        assert try { std.sys.Fs.read(path.clone())? } catch { std.sys.IoError { .. } => [] } == original
-        assert !omega_notes.storage.file_exists(std.path.join(backups.clone(), ".rename-in-progress"))
-        let journal2 = omega_notes.notes.begin_note_rename_journal(notes_dir.clone(), backups.clone(), [id.clone()])?
-        try { std.sys.Fs.write_atomic(path.clone(), std.bytes.of_str("other"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        let _ = omega_notes.notes.write_note(notes_dir, backups, id, "Original", doc)?
+        let path: str = omega_notes.notes.note_path(notes_dir, id)
+        let original: Vec<u8> = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("read") }
+        let journal = omega_notes.notes.begin_note_rename_journal(notes_dir, backups, [id.clone()])?
+        assert omega_notes.storage.file_exists(std.path.join(backups, ".rename-in-progress/manifest.json"))
+        try { std.sys.Fs.write_atomic(path, std.bytes.of_str("changed"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        omega_notes.notes.recover_note_rename_journal(notes_dir, backups)?
+        assert try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => [] } == original
+        assert !omega_notes.storage.file_exists(std.path.join(backups, ".rename-in-progress"))
+        let journal2 = omega_notes.notes.begin_note_rename_journal(notes_dir, backups, [id.clone()])?
+        try { std.sys.Fs.write_atomic(path, std.bytes.of_str("other"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
         omega_notes.notes.rollback_note_rename_journal(journal2)?
-        assert try { std.sys.Fs.read(path.clone())? } catch { std.sys.IoError { .. } => [] } == original
-        let _ = omega_notes.notes.begin_note_rename_journal(notes_dir.clone(), backups.clone(), [id.clone()])?
+        assert try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => [] } == original
+        let _ = omega_notes.notes.begin_note_rename_journal(notes_dir, backups, [id.clone()])?
         let journal3 = omega_notes.notes.begin_note_rename_journal(notes_dir, backups, [id])?
         omega_notes.notes.commit_note_rename_journal(journal3)?
         let _ = journal
@@ -37,27 +37,27 @@ test "external snapshot diffs stay pending until latest token is acknowledged" {
         defer std.test.TempDir.close_quiet(move tmp)
         let dir: str = std.test.TempDir.path(tmp)
         let notes_dir: str = std.path.join(dir, "notes")
-        try { std.sys.Fs.make_dir_all(notes_dir.clone())? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("mkdir") }
-        try { std.sys.Fs.write(std.path.join(notes_dir.clone(), "a.omega"), std.bytes.of_str("1"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
-        try { std.sys.Fs.write(std.path.join(notes_dir.clone(), "b.omega"), std.bytes.of_str("1"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        try { std.sys.Fs.make_dir_all(notes_dir)? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("mkdir") }
+        try { std.sys.Fs.write(std.path.join(notes_dir, "a.omega"), std.bytes.of_str("1"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        try { std.sys.Fs.write(std.path.join(notes_dir, "b.omega"), std.bytes.of_str("1"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
         let state = omega_notes.notes.new_external_observer_state()
         let observer: str = std.Uuid.v7()?.text()
-        let baseline = omega_notes.notes.scan_external_snapshot(notes_dir.clone())?
-        omega_notes.notes.store_external_snapshot(mut state, observer.clone(), notes_dir.clone(), baseline)
-        try { std.sys.Fs.write(std.path.join(notes_dir.clone(), "a.omega"), std.bytes.of_str("modified and longer"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
-        try { std.sys.Fs.write(std.path.join(notes_dir.clone(), "c.omega"), std.bytes.of_str("new"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
-        try { std.sys.Fs.remove(std.path.join(notes_dir.clone(), "b.omega"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("remove") }
-        let current = omega_notes.notes.scan_external_snapshot(notes_dir.clone())?
-        let diff1 = omega_notes.notes.external_snapshot_diff(mut state, observer.clone(), notes_dir.clone(), current.clone())
+        let baseline = omega_notes.notes.scan_external_snapshot(notes_dir)?
+        omega_notes.notes.store_external_snapshot(mut state, observer, notes_dir, baseline)
+        try { std.sys.Fs.write(std.path.join(notes_dir, "a.omega"), std.bytes.of_str("modified and longer"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        try { std.sys.Fs.write(std.path.join(notes_dir, "c.omega"), std.bytes.of_str("new"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        try { std.sys.Fs.remove(std.path.join(notes_dir, "b.omega"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("remove") }
+        let current = omega_notes.notes.scan_external_snapshot(notes_dir)?
+        let diff1 = omega_notes.notes.external_snapshot_diff(mut state, observer, notes_dir, current)
         assert diff1 is .Some(found) && found.0.len() == 2 && found.1.len() == 1 && !found.2
-        let stale = omega_notes.notes.stage_external_snapshot(mut state, observer.clone(), notes_dir.clone(), current.clone(), false)?
-        let latest = omega_notes.notes.stage_external_snapshot(mut state, observer.clone(), notes_dir.clone(), current.clone(), false)?
+        let stale = omega_notes.notes.stage_external_snapshot(mut state, observer, notes_dir, current, false)?
+        let latest = omega_notes.notes.stage_external_snapshot(mut state, observer, notes_dir, current, false)?
         assert stale != latest
-        omega_notes.notes.acknowledge_external_snapshot(mut state, observer.clone(), stale)
-        let diff2 = omega_notes.notes.external_snapshot_diff(mut state, observer.clone(), notes_dir.clone(), current.clone())
+        omega_notes.notes.acknowledge_external_snapshot(mut state, observer, stale)
+        let diff2 = omega_notes.notes.external_snapshot_diff(mut state, observer, notes_dir, current)
         assert diff2 is .Some(found) && found.0.len() == 2
-        omega_notes.notes.acknowledge_external_snapshot(mut state, observer.clone(), latest.clone())
-        let diff3 = omega_notes.notes.external_snapshot_diff(mut state, observer.clone(), notes_dir.clone(), current.clone())
+        omega_notes.notes.acknowledge_external_snapshot(mut state, observer, latest)
+        let diff3 = omega_notes.notes.external_snapshot_diff(mut state, observer, notes_dir, current)
         assert diff3 is .Some(found) && found.0.len() == 0 && found.1.len() == 0
         omega_notes.notes.acknowledge_external_snapshot(mut state, observer, latest)
     }
@@ -72,15 +72,15 @@ test "notes_changes reports incremental changes and full resync baseline" {
         omega_notes.app.setup.initialize_app(mut app)?
         let lib: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "V")?
         let vault_id: str = lib.vaults[0].id.clone()
-        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id)?
         let observer: str = std.Uuid.v7()?.text()
-        let first = omega_notes.notes.commands.notes_changes(mut app, vault_id.clone(), observer.clone(), .None)?
+        let first = omega_notes.notes.commands.notes_changes(mut app, vault_id, observer, .None)?
         assert first.full_resync && first.change_token is .Some(_)
-        omega_notes.notes.commands.acknowledge_note_changes(mut app, observer.clone(), first.change_token ?? "")?
+        omega_notes.notes.commands.acknowledge_note_changes(mut app, observer, first.change_token ?? "")?
         let note: omega_notes.notes.StudyNote = omega_notes.notes.commands.create_note(app, "Nota", .None)?
-        let second = omega_notes.notes.commands.notes_changes(mut app, vault_id.clone(), observer.clone(), .None)?
+        let second = omega_notes.notes.commands.notes_changes(mut app, vault_id, observer, .None)?
         assert !second.full_resync && second.notes.len() == 1 && second.notes[0].id == note.id
-        omega_notes.notes.commands.acknowledge_note_changes(mut app, observer.clone(), second.change_token ?? "")?
+        omega_notes.notes.commands.acknowledge_note_changes(mut app, observer, second.change_token ?? "")?
         let third = omega_notes.notes.commands.notes_changes(mut app, vault_id, observer, .None)?
         assert !third.full_resync && third.notes.len() == 0 && third.change_token is .None
     }

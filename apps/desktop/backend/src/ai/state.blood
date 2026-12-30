@@ -41,8 +41,8 @@ priv fn codex_program_and_cache(app: omega_notes.app.runtime.AppContext) -> (str
     if program is .None {
         fail aerr("AI_NOT_FOUND")
     }
-    let cache_dir: str = std.path.join(app.cache.clone(), "codex")
-    try { std.sys.Fs.make_dir_all(cache_dir.clone())? } catch { std.sys.IoError { .. } => fail aerr("AI_START_FAILED") }
+    let cache_dir: str = std.path.join(app.cache, "codex")
+    try { std.sys.Fs.make_dir_all(cache_dir)? } catch { std.sys.IoError { .. } => fail aerr("AI_START_FAILED") }
     (program ?? "", cache_dir)
 }
 
@@ -79,9 +79,9 @@ priv fn codex_call_receive(mut proc: std.sys.PipeChild, mut pending: std.bytes.B
         attempts += 1
         let message_opt: Option<std.json.Value> = codex_read_message(mut proc, mut pending)
         if message_opt is .Some(message) {
-            let id_val: std.json.Value = field_value(message.clone(), "id")
+            let id_val: std.json.Value = field_value(message, "id")
             if id_val.as_u64() is .Some(2) {
-                let err_val: std.json.Value = field_value(message.clone(), "error")
+                let err_val: std.json.Value = field_value(message, "error")
                 if !err_val.is_null() {
                     let detail: str = field_str(err_val, "message")
                     failure_opt = .Some(if detail.is_empty() { "AI_REQUEST_FAILED" } else { detail })
@@ -131,8 +131,8 @@ pub fn codex_status(app: omega_notes.app.runtime.AppContext) -> std.json.Value n
     }
     let result: std.json.Value = codex_call(app, "account/read", std.json.Value.parse("{\"refreshToken\":false}") catch { std.json.Bad { .. } => std.json.Value.Null })?
     let account: std.json.Value = field_value(result, "account")
-    let account_type: str = field_str(account.clone(), "type")
-    let email: str = field_str(account.clone(), "email")
+    let account_type: str = field_str(account, "type")
+    let email: str = field_str(account, "email")
     let plan: str = field_str(account, "planType")
     let authenticated: bool = account_type == "chatgpt"
     let email_json: str = std.json.encode<str>(email)
@@ -212,7 +212,7 @@ priv fn ai_send_turn_params(thread_id: str, model_json: str, effort_json: str, t
 }
 
 priv fn ai_send_thread_reply(message: std.json.Value) -> (Option<str>, Option<str>) {
-    let err_val: std.json.Value = field_value(message.clone(), "error")
+    let err_val: std.json.Value = field_value(message, "error")
     if !err_val.is_null() {
         let detail: str = field_str(err_val, "message")
         return (.None, .Some(if detail.is_empty() { "AI_REQUEST_FAILED" } else { detail }))
@@ -236,7 +236,7 @@ priv fn ai_send_start_thread(
         attempts += 1
         match codex_read_message(mut proc, mut pending) {
             .Some(message) => {
-                let id_val: std.json.Value = field_value(message.clone(), "id")
+                let id_val: std.json.Value = field_value(message, "id")
                 if id_val.as_u64() is .Some(2) {
                     let (tid_opt, fail_opt) = ai_send_thread_reply(message)
                     if tid_opt is .Some(tid) {
@@ -260,22 +260,22 @@ priv fn ai_send_start_thread(
 }
 
 priv fn ai_send_emit_delta(connection_id: str, vault_id: str, request_id: str, params: std.json.Value) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
-    let payload: str = "{\"kind\":\"delta\",\"connectionId\":${std.json.encode<str>(connection_id)},\"vaultId\":${std.json.encode<str>(vault_id)},\"requestId\":${std.json.encode<str>(request_id)},\"itemId\":${std.json.encode<str>(field_str(params.clone(), "itemId"))},\"text\":${std.json.encode<str>(field_str(params, "delta"))}}"
+    let payload: str = "{\"kind\":\"delta\",\"connectionId\":${std.json.encode<str>(connection_id)},\"vaultId\":${std.json.encode<str>(vault_id)},\"requestId\":${std.json.encode<str>(request_id)},\"itemId\":${std.json.encode<str>(field_str(params, "itemId"))},\"text\":${std.json.encode<str>(field_str(params, "delta"))}}"
     emit_ai_event(payload)
 }
 
 priv fn ai_send_emit_message(connection_id: str, vault_id: str, request_id: str, params: std.json.Value) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     let item: std.json.Value = field_value(params, "item")
-    if field_str(item.clone(), "type") != "agentMessage" {
+    if field_str(item, "type") != "agentMessage" {
         return
     }
-    let payload: str = "{\"kind\":\"message\",\"connectionId\":${std.json.encode<str>(connection_id)},\"vaultId\":${std.json.encode<str>(vault_id)},\"requestId\":${std.json.encode<str>(request_id)},\"itemId\":${std.json.encode<str>(field_str(item.clone(), "id"))},\"text\":${std.json.encode<str>(field_str(item, "text"))}}"
+    let payload: str = "{\"kind\":\"message\",\"connectionId\":${std.json.encode<str>(connection_id)},\"vaultId\":${std.json.encode<str>(vault_id)},\"requestId\":${std.json.encode<str>(request_id)},\"itemId\":${std.json.encode<str>(field_str(item, "id"))},\"text\":${std.json.encode<str>(field_str(item, "text"))}}"
     emit_ai_event(payload)
 }
 
 priv fn ai_send_emit_turn_completed(connection_id: str, vault_id: str, request_id: str, params: std.json.Value) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     let turn: std.json.Value = field_value(params, "turn")
-    let status: str = field_str(turn.clone(), "status")
+    let status: str = field_str(turn, "status")
     let err_val: std.json.Value = field_value(turn, "error")
     let failed: bool = !err_val.is_null()
     let payload: str = "{\"kind\":\"completed\",\"connectionId\":${std.json.encode<str>(connection_id)},\"vaultId\":${std.json.encode<str>(vault_id)},\"requestId\":${std.json.encode<str>(request_id)},\"status\":${std.json.encode<str>(status)},\"failed\":${failed},\"errorDetail\":${if failed { std.json.encode<str>(field_str(err_val, "message")) } else { "null" }}}"
@@ -283,7 +283,7 @@ priv fn ai_send_emit_turn_completed(connection_id: str, vault_id: str, request_i
 }
 
 priv fn ai_send_emit_turn_error(connection_id: str, vault_id: str, request_id: str, params: std.json.Value) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
-    let err_val: std.json.Value = field_value(params.clone(), "error")
+    let err_val: std.json.Value = field_value(params, "error")
     let payload: str = "{\"kind\":\"error\",\"connectionId\":${std.json.encode<str>(connection_id)},\"vaultId\":${std.json.encode<str>(vault_id)},\"requestId\":${std.json.encode<str>(request_id)},\"retrying\":${field_value(params, "willRetry").is_bool()},\"errorDetail\":${std.json.encode<str>(field_str(err_val, "message"))}}"
     emit_ai_event(payload)
 }
@@ -314,7 +314,7 @@ priv fn ai_send_tool_call_reply(
     id_text: str,
     params: std.json.Value,
 ) -> str needs { std.sys.Fs } {
-    let tool_name: str = field_str(params.clone(), "tool")
+    let tool_name: str = field_str(params, "tool")
     let tool_args: std.json.Value = field_value(params, "arguments")
     let called = run_note_tool(app, vault_id, tool_name, tool_args)
     match called {
@@ -362,9 +362,9 @@ priv fn ai_send_handle_message(
     connection_id: str,
     message: std.json.Value,
 ) -> (bool, Option<str>) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.sys.Env } {
-    let method: str = field_str(message.clone(), "method")
-    let params_val: std.json.Value = field_value(message.clone(), "params")
-    let id_val: std.json.Value = field_value(message.clone(), "id")
+    let method: str = field_str(message, "method")
+    let params_val: std.json.Value = field_value(message, "params")
+    let id_val: std.json.Value = field_value(message, "id")
     if method.is_empty() {
         let err_opt: Option<str> = ai_send_turn_reply_error(message, id_val)
         return (false, err_opt)
@@ -394,7 +394,7 @@ priv fn ai_send_run_turn(
         let message_opt: Option<std.json.Value> = codex_read_message(mut proc, mut pending)
         match message_opt {
             .Some(message) => {
-                let outcome = ai_send_handle_message(mut proc, app.clone(), vault_id.clone(), request_id.clone(), connection_id.clone(), message)
+                let outcome = ai_send_handle_message(mut proc, app, vault_id, request_id, connection_id, message)
                 let (done, err_opt) = outcome
                 if done { completed = true }
                 if err_opt is .Some(err) {
@@ -423,20 +423,20 @@ pub fn ai_send(
     fast: bool,
     _purpose: Option<str>,
 ) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { omega_notes.app.runtime.RuntimeError } {
-    if text.trim().is_empty() || text.len() > 32_000 || !canonical_uuid(request_id.clone()) {
+    if text.trim().is_empty() || text.len() > 32_000 || !canonical_uuid(request_id) {
         fail aerr("AI_INVALID_MESSAGE")
     }
     let connection_id: str = match app.ai.codex_connection_id {
         .Some(id) => id,
         .None => fail aerr("AI_DISCONNECTED"),
     }
-    let vault_root: str = ai_send_vault_root(app.clone(), vault_id.clone())?
+    let vault_root: str = ai_send_vault_root(app, vault_id)?
     let proc: std.sys.PipeChild = codex_spawn(app)?
     let init_line: str = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"omega_notes\",\"title\":\"Ômega Notes\",\"version\":\"${omega_notes.updater_config.CURRENT_VERSION}\"},\"capabilities\":{\"experimentalApi\":true}}}\n"
     let ready_line: str = "{\"method\":\"initialized\",\"params\":{}}\n"
     let model_json: str = omega_notes.ai.sessions.option_str_json(model)
     let effort_json: str = omega_notes.ai.sessions.option_str_json(effort)
-    let thread_params: str = ai_send_thread_params(vault_root, model_json.clone())
+    let thread_params: str = ai_send_thread_params(vault_root, model_json)
     let thread_line: str = "{\"id\":2,\"method\":\"thread/start\",\"params\":${thread_params}}\n"
     if !codex_write_lines(mut proc, init_line, ready_line, thread_line) {
         proc.abort()
@@ -451,13 +451,13 @@ pub fn ai_send(
             fail aerr(message)
         },
     }
-    let turn_params: str = ai_send_turn_params(thread_id.clone(), model_json, effort_json, text, fast)
+    let turn_params: str = ai_send_turn_params(thread_id, model_json, effort_json, text, fast)
     let turn_line: str = "{\"id\":3,\"method\":\"turn/start\",\"params\":${turn_params}}\n"
     if !omega_notes.ai.sessions.write_proc_line(mut proc, turn_line) {
         proc.abort()
         fail aerr("AI_DISCONNECTED")
     }
-    let outcome: Result<(), str> = ai_send_run_turn(mut proc, mut pending, app.clone(), vault_id, request_id, connection_id)
+    let outcome: Result<(), str> = ai_send_run_turn(mut proc, mut pending, app, vault_id, request_id, connection_id)
     proc.abort()
     match outcome {
         .Ok(_) => {},

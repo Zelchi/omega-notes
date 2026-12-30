@@ -59,7 +59,7 @@ pub fn parse_media_path(path: str, token: str) -> Option<(str, str, str)> {
         if !canonical_uuid(parts[0].clone()) || !canonical_uuid(parts[1].clone()) {
             return .None
         }
-    } else if !canonical_uuid(media_id.clone()) {
+    } else if !canonical_uuid(media_id) {
         return .None
     }
     .Some((media_type, media_id, extension))
@@ -76,7 +76,7 @@ pub fn parse_music_path(path: str, token: str) -> Option<str> {
         return .None
     }
     let source_id: str = segments[1].clone()
-    if !canonical_uuid(source_id.clone()) {
+    if !canonical_uuid(source_id) {
         return .None
     }
     .Some(source_id)
@@ -213,7 +213,7 @@ pub fn respond_empty(status: str, headers: Vec<str>) -> Vec<u8> {
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     out.push_str(head)
     for header in headers {
-        out.push_str(header.clone())
+        out.push_str(header)
         out.push_str("\r\n")
     }
     out.push_str("\r\n")
@@ -267,7 +267,7 @@ pub fn prepare_media_response(
     }
     let head_end: u64 = sep_opt ?? 0
     let head: str = request[0..head_end].clone()
-    let request_line_opt: Option<(str, str)> = parse_request_line(head.clone())
+    let request_line_opt: Option<(str, str)> = parse_request_line(head)
     if request_line_opt is .None {
         return media_error_response("400 Bad Request", [])
     }
@@ -280,10 +280,10 @@ pub fn prepare_media_response(
         return media_error_response("400 Bad Request", [])
     }
     let range_header: Option<str> = headers_opt ?? .None
-    if parse_music_path(path.clone(), token.clone()) is .Some(_) {
+    if parse_music_path(path, token) is .Some(_) {
         return media_error_response("502 Bad Gateway", [])
     }
-    let parsed_opt = parse_media_path(path.clone(), token)
+    let parsed_opt = parse_media_path(path, token)
     if parsed_opt is .None {
         return media_error_response("404 Not Found", [])
     }
@@ -300,9 +300,9 @@ pub fn prepare_media_response(
         ])), .None)
     }
     let media_opt: Option<(str, u64)> = open_media_metadata(
-        media_id.clone(),
-        media_type.clone(),
-        extension.clone(),
+        media_id,
+        media_type,
+        extension,
         resolve_media_path,
     )
     if media_opt is .None {
@@ -313,13 +313,13 @@ pub fn prepare_media_response(
     if range is .Invalid {
         return media_error_response("416 Range Not Satisfiable", ["Content-Range: bytes */${size}"])
     }
-    let mime_opt = media_content_type(media_type.clone(), extension.clone())
+    let mime_opt = media_content_type(media_type, extension)
     if mime_opt is .None {
         return media_error_response("415 Unsupported Media Type", [])
     }
     let mime: str = mime_opt ?? "application/octet-stream"
     let (status, rstart, rend, length) = response_range_plan(range, size)
-    let cors: str = media_cors_header(media_type.clone())
+    let cors: str = media_cors_header(media_type)
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     out.push_str("HTTP/1.1 ${status}\r\nContent-Type: ${mime}\r\nContent-Length: ${length}\r\nAccept-Ranges: bytes\r\nX-Content-Type-Options: nosniff\r\n${cors}Connection: close\r\n")
     if range is .Range {
@@ -375,14 +375,14 @@ priv fn parse_request_headers(head: str) -> Option<Option<str>> {
         if line.starts_with(" ") || line.starts_with("\t") {
             return .None
         }
-        let colon_opt: Option<u64> = find_byte(line.clone(), ':')
+        let colon_opt: Option<u64> = find_byte(line, ':')
         if colon_opt is .None {
             return .None
         }
         let colon: u64 = colon_opt ?? 0
         let name: str = line[0..colon].clone()
         let value: str = line[colon + 1..].trim().clone()
-        if !valid_header_name(name.clone()) {
+        if !valid_header_name(name) {
             return .None
         }
         if std.text.ascii_lower_str(name) == "range" {
@@ -406,11 +406,11 @@ priv fn open_media_metadata(
         return .None
     }
     let media_path: str = media_path_opt ?? ""
-    let actual_ext: str = omega_notes.notes.note_file_extension(media_path.clone()) ?? ""
+    let actual_ext: str = omega_notes.notes.note_file_extension(media_path) ?? ""
     if std.text.ascii_lower_str(actual_ext) != std.text.ascii_lower_str(extension) {
         return .None
     }
-    let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(media_path.clone())?) } catch { std.sys.IoError { .. } => .None }
+    let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(media_path)?) } catch { std.sys.IoError { .. } => .None }
     if st_opt is .None {
         return .None
     }

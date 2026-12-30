@@ -97,7 +97,7 @@ priv fn advance(mut state: TimerState) {
         }
         .ShortBreak | .LongBreak => .Focus,
     }
-    state.remaining_seconds = duration(state.clone())
+    state.remaining_seconds = duration(state)
     state.deadline_ns = .None
     state.deadline_unix_ms = .None
 }
@@ -124,7 +124,7 @@ pub fn snapshot(state: TimerState) -> TimerSnapshot {
     TimerSnapshot {
         phase: state.phase,
         remaining_seconds: state.remaining_seconds,
-        duration_seconds: duration(state.clone()),
+        duration_seconds: duration(state),
         running: state.deadline_ns is .Some(_),
         focus_minutes: (state.focus_seconds / 60).to_u32(),
         short_break_minutes: (state.short_break_seconds / 60).to_u32(),
@@ -196,7 +196,7 @@ pub fn from_persisted(saved: PersistedTimer) -> Option<(TimerState, bool)> needs
             state.deadline_ns = .Some(std.sys.Clock.now() + remaining_ms * 1_000_000)
             state.deadline_unix_ms = .Some(deadline_ms)
         }
-    } else if state.remaining_seconds == 0 || state.remaining_seconds > duration(state.clone()) {
+    } else if state.remaining_seconds == 0 || state.remaining_seconds > duration(state) {
         return .None
     }
     .Some((state, advanced))
@@ -256,7 +256,7 @@ pub fn initialize_pomodoro_timer(
         timer.state.short_break_seconds = short_break_minutes.to_u64() * 60
         timer.state.long_break_seconds = long_break_minutes.to_u64() * 60
         timer.state.cycles_before_long_break = cycles_before_long_break
-        timer.state.remaining_seconds = duration(timer.state.clone())
+        timer.state.remaining_seconds = duration(timer.state)
     }
     persist_timer(mut app, timer)?
 }
@@ -300,7 +300,7 @@ priv fn load_timer_for_update(app: omega_notes.app.runtime.AppContext) -> (omega
 }
 
 priv fn persist_timer(mut app: omega_notes.app.runtime.AppContext, timer: omega_notes.pomodoro.PomodoroTimer) -> TimerSnapshot needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
-    if !save_state(app, timer.state.clone()) {
+    if !save_state(app, timer.state) {
         fail fail_result("POMODORO_STORAGE_FAILED")
     }
     app.pomodoro = timer.clone()
@@ -327,7 +327,7 @@ pub fn set_pomodoro_settings(
     timer.state.long_break_seconds = long_break_minutes.to_u64() * 60
     timer.state.cycles_before_long_break = cycles_before_long_break
     timer.state.completed_focus_cycles = timer.state.completed_focus_cycles % cycles_before_long_break
-    timer.state.remaining_seconds = duration(timer.state.clone())
+    timer.state.remaining_seconds = duration(timer.state)
     persist_timer(mut app, timer)?
 }
 
@@ -337,7 +337,7 @@ pub fn read_pomodoro_timer(
     let (timer, advanced_on_load) = load_timer_for_update(app)?
     let advanced_now: bool = update_clock(mut timer.state)
     if advanced_on_load || advanced_now {
-        if !save_state(app, timer.state.clone()) {
+        if !save_state(app, timer.state) {
             fail fail_result("POMODORO_STORAGE_FAILED")
         }
     }
@@ -352,7 +352,7 @@ pub fn start_pomodoro_timer(
     let _ = update_clock(mut timer.state)
     if timer.state.deadline_ns is .None {
         if timer.state.remaining_seconds == 0 {
-            timer.state.remaining_seconds = duration(timer.state.clone())
+            timer.state.remaining_seconds = duration(timer.state)
         }
         let remaining_ms: u64 = timer.state.remaining_seconds * 1_000
         timer.state.deadline_unix_ms = .Some(unix_time_ms() + remaining_ms)
@@ -379,7 +379,7 @@ pub fn reset_pomodoro_timer(
     let _ = update_clock(mut timer.state)
     timer.state.deadline_ns = .None
     timer.state.deadline_unix_ms = .None
-    timer.state.remaining_seconds = duration(timer.state.clone())
+    timer.state.remaining_seconds = duration(timer.state)
     persist_timer(mut app, timer)?
 }
 
@@ -393,7 +393,7 @@ pub fn next_pomodoro_phase(
             .ShortBreak => .LongBreak,
             .LongBreak => .Focus,
         }
-        timer.state.remaining_seconds = duration(timer.state.clone())
+        timer.state.remaining_seconds = duration(timer.state)
         timer.state.deadline_ns = .None
         timer.state.deadline_unix_ms = .None
     }

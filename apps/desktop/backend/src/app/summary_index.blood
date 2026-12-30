@@ -69,7 +69,7 @@ pub fn read_summary_index(directory: str) -> Option<SummaryIndex> needs { std.sy
             return .None
         }
         let id: str = entry.file_name[0..entry.file_name.len() - 6].clone()
-        if !canonical_note_id(id.clone()) || entry.stamp.path != entry.file_name || filenames.contains(entry.file_name.clone()) {
+        if !canonical_note_id(id) || entry.stamp.path != entry.file_name || filenames.contains(entry.file_name) {
             return .None
         }
         if entry.summary is .Some(summary) {
@@ -116,9 +116,9 @@ pub fn file_stamp(path: str) -> Option<FileStamp> needs { std.sys.Fs } {
 }
 
 pub fn indexed_content_stats(note: omega_notes.notes.StudyNote) -> IndexedContentStats {
-    let images: Set<str> = omega_notes.notes.image_ids_in_document(note.document.clone())
-    let audio: Set<str> = omega_notes.notes.audio_ids_in_document(note.document.clone())
-    let video: Set<str> = omega_notes.notes.video_ids_in_document(note.document.clone())
+    let images: Set<str> = omega_notes.notes.image_ids_in_document(note.document)
+    let audio: Set<str> = omega_notes.notes.audio_ids_in_document(note.document)
+    let video: Set<str> = omega_notes.notes.video_ids_in_document(note.document)
     let image_ids: Vec<str> = images.items()
     image_ids.sort()
     let audio_ids: Vec<str> = audio.items()
@@ -126,7 +126,7 @@ pub fn indexed_content_stats(note: omega_notes.notes.StudyNote) -> IndexedConten
     let video_ids: Vec<str> = video.items()
     video_ids.sort()
     let characters: u64 = 0
-    for _c in omega_notes.notes.document_text(note.document.clone()).chars() {
+    for _c in omega_notes.notes.document_text(note.document).chars() {
         characters += 1
     }
     IndexedContentStats { character_count: characters, image_ids, audio_ids, video_ids }
@@ -153,7 +153,7 @@ pub fn update_cached(directory: str, notes: Vec<omega_notes.notes.StudyNote>) ->
         by_name.insert(file_name.clone(), SummaryEntry {
             file_name,
             stamp,
-            summary: .Some(omega_notes.app.library.summary_from_note(note.clone())),
+            summary: .Some(omega_notes.app.library.summary_from_note(note)),
             content_stats: .Some(indexed_content_stats(note)),
         })
     }

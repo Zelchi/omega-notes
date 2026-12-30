@@ -39,7 +39,7 @@ pub fn ensure_key_directory(app_directory: str) -> () needs { std.sys.Fs } fails
     let path: str = std.path.join(app_directory, ".key")
     if std.os.target() is .Windows {
         let created: bool = try {
-            std.sys.Fs.create_dir(path.clone())?
+            std.sys.Fs.create_dir(path)?
             true
         } catch {
             std.sys.IoError { kind, .. } => kind is .Exists,

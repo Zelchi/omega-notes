@@ -51,36 +51,36 @@ test "markdown commands export one note and import one markdown file" {
         omega_notes.app.setup.initialize_app(mut app)?
         let library: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "Markdown")?
         let vault_id: str = library.vaults[0].id.clone()
-        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id)?
 
         let created: StudyNote = omega_notes.notes.commands.create_note(app, "Original", .None)?
-        let original: StudyNote = omega_notes.notes.commands.get_note(mut app, vault_id.clone(), created.id.clone(), .None)?
+        let original: StudyNote = omega_notes.notes.commands.get_note(mut app, vault_id, created.id, .None)?
         let document: NoteDocument = markdown_test_document("# Seção\n\nCorpo original")
         let _ = omega_notes.notes.commands.save_note(
-            app, vault_id.clone(), original.id.clone(), original.title.clone(), document.clone(), original.title.clone(), original.document.clone(),
+            app, vault_id, original.id, original.title, document, original.title, original.document,
         )?
 
         let destination: str = std.path.join(base, "export")
-        try { std.sys.Fs.make_dir_all(destination.clone())? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("mkdir") }
+        try { std.sys.Fs.make_dir_all(destination)? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("mkdir") }
         let exported_path: str = std.path.join(destination, "Original.md")
-        let exported: MarkdownExportResult = export_note_markdown(app, vault_id.clone(), original.id.clone(), exported_path.clone())?
+        let exported: MarkdownExportResult = export_note_markdown(app, vault_id, original.id, exported_path)?
         assert exported.exported
-        assert std.sys.Fs.read_text(exported_path.clone())? == "# Original\n\n# Seção\n\nCorpo original"
+        assert std.sys.Fs.read_text(exported_path)? == "# Original\n\n# Seção\n\nCorpo original"
 
         let canvas: StudyNote = omega_notes.notes.commands.create_note(app, "Canvas ignorado", .Some(.Canvas))?
         let canvas_refused: bool = try {
-            let _ = export_note_markdown(app, vault_id.clone(), canvas.id.clone(), std.path.join(destination, "Canvas.md"))?
+            let _ = export_note_markdown(app, vault_id, canvas.id, std.path.join(destination, "Canvas.md"))?
             false
         } catch { omega_notes.app.runtime.RuntimeError { .. } => true }
         assert canvas_refused
 
         let heading_file: str = std.path.join(base, "Importada.md")
-        try { std.sys.Fs.write(heading_file.clone(), std.bytes.of_str("# Importada pelo título\n\nTexto importado"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
-        let imported: MarkdownImportResult = import_markdown_note(app, vault_id.clone(), heading_file)?
+        try { std.sys.Fs.write(heading_file, std.bytes.of_str("# Importada pelo título\n\nTexto importado"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        let imported: MarkdownImportResult = import_markdown_note(app, vault_id, heading_file)?
         assert !imported.note_id.is_empty()
         let simple_file: str = std.path.join(base, "Simples.md")
-        try { std.sys.Fs.write(simple_file.clone(), std.bytes.of_str("Corpo simples"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
-        let imported_simple: MarkdownImportResult = import_markdown_note(app, vault_id.clone(), simple_file)?
+        try { std.sys.Fs.write(simple_file, std.bytes.of_str("Corpo simples"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        let imported_simple: MarkdownImportResult = import_markdown_note(app, vault_id, simple_file)?
         assert !imported_simple.note_id.is_empty()
         let listed: NoteLibrary = omega_notes.notes.commands.list_notes(app, .Some(vault_id.clone()), false)?
         assert listed.notes.len() == 4u64
@@ -108,7 +108,7 @@ test "markdown export embeds images as data URIs and import restores them as vau
         omega_notes.app.setup.initialize_app(mut app)?
         let library: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "Markdown Image")?
         let vault_id: str = library.vaults[0].id.clone()
-        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id)?
 
         let png_bytes: Vec<u8> = try {
             std.enc.base64_decode_vec(std.bytes.of_str("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8r8AAAAASUVORK5CYII="), .Standard)?
@@ -116,7 +116,7 @@ test "markdown export embeds images as data URIs and import restores them as vau
             std.Malformed { .. } => fail omega_notes.app.runtime.error("base64"),
         }
         let png_path: str = std.path.join(base, "pixel.png")
-        try { std.sys.Fs.write(png_path.clone(), png_bytes.clone())? } catch {
+        try { std.sys.Fs.write(png_path, png_bytes)? } catch {
             std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write"),
         }
         let image_id: str = omega_notes.images.commands.import_note_image(app, png_path)?
@@ -146,22 +146,22 @@ test "markdown export embeds images as data URIs and import restores them as vau
             ],
         }
         let created: StudyNote = omega_notes.notes.commands.create_note(app, "Com imagem", .None)?
-        let original: StudyNote = omega_notes.notes.commands.get_note(mut app, vault_id.clone(), created.id.clone(), .None)?
+        let original: StudyNote = omega_notes.notes.commands.get_note(mut app, vault_id, created.id, .None)?
         let _ = omega_notes.notes.commands.save_note(
-            app, vault_id.clone(), original.id.clone(), "Com imagem", document, original.title.clone(), original.document.clone(),
+            app, vault_id, original.id, "Com imagem", document, original.title, original.document,
         )?
 
         let destination: str = std.path.join(base, "export")
-        try { std.sys.Fs.make_dir_all(destination.clone())? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("mkdir") }
+        try { std.sys.Fs.make_dir_all(destination)? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("mkdir") }
         let exported_path: str = std.path.join(destination, "Com imagem.md")
-        let _ = export_note_markdown(app, vault_id.clone(), original.id.clone(), exported_path.clone())?
+        let _ = export_note_markdown(app, vault_id, original.id, exported_path)?
         let encoded_png: str = std.enc.base64_str(png_bytes.clone(), .Standard)
-        let exported_content: str = std.sys.Fs.read_text(exported_path.clone())?
+        let exported_content: str = std.sys.Fs.read_text(exported_path)?
         assert exported_content.contains("![Imagem](data:image/png;base64,${encoded_png})")
 
-        let imported: MarkdownImportResult = import_markdown_note(app, vault_id.clone(), exported_path)?
-        let imported_note: StudyNote = omega_notes.notes.commands.get_note(mut app, vault_id.clone(), imported.note_id.clone(), .None)?
-        assert document_text(imported_note.document.clone()) == "# Seção\n\nCorpo com imagem"
+        let imported: MarkdownImportResult = import_markdown_note(app, vault_id, exported_path)?
+        let imported_note: StudyNote = omega_notes.notes.commands.get_note(mut app, vault_id, imported.note_id, .None)?
+        assert document_text(imported_note.document) == "# Seção\n\nCorpo com imagem"
         let imported_image_id: str = ""
         let image_count: u64 = 0u64
         match imported_note.document.clone() {
@@ -176,9 +176,9 @@ test "markdown export embeds images as data URIs and import restores them as vau
             .Canvas { .. } => {},
         }
         assert image_count == 1u64
-        assert omega_notes.util.canonical_uuid(imported_image_id.clone())
-        let resolved_path: str = omega_notes.images.commands.resolve_note_image_path(app, vault_id.clone(), imported_image_id)?
-        let stored_bytes: Vec<u8> = try { std.sys.Fs.read(resolved_path.clone())? } catch {
+        assert omega_notes.util.canonical_uuid(imported_image_id)
+        let resolved_path: str = omega_notes.images.commands.resolve_note_image_path(app, vault_id, imported_image_id)?
+        let stored_bytes: Vec<u8> = try { std.sys.Fs.read(resolved_path)? } catch {
             std.sys.IoError { .. } => fail omega_notes.app.runtime.error("read"),
         }
         assert stored_bytes == png_bytes

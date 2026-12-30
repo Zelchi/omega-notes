@@ -9,12 +9,12 @@ priv fn serve_request(
     resolve_media_path: (str, str) -> Option<str>,
 ) -> Vec<u8> needs { std.sys.Fs } {
     let _ = remote_source
-    let prepared = omega_notes.media.stream.prepare_media_response(request.clone(), token, resolve_media_path)
+    let prepared = omega_notes.media.stream.prepare_media_response(request, token, resolve_media_path)
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     out.push_bytes(prepared.0.view_of())
     match prepared.1 {
         .Some(plan) => if plan.3 && plan.2 > 0u64 {
-            let bytes: Vec<u8> = try { std.sys.Fs.read(plan.0.clone())? } catch { std.sys.IoError { .. } => [] }
+            let bytes: Vec<u8> = try { std.sys.Fs.read(plan.0)? } catch { std.sys.IoError { .. } => [] }
             if plan.1 + plan.2 <= bytes.len() {
                 out.push_bytes(bytes[plan.1..plan.1 + plan.2])
             }
@@ -64,7 +64,7 @@ test "media stream serves authorized PDF ranges with CORS and rejects bad routes
         defer std.test.TempDir.close_quiet(move tmp)
         let base: str = std.test.TempDir.path(tmp)
         let pdf_path: str = std.path.join(base, "book.pdf")
-        try { std.sys.Fs.write(pdf_path.clone(), std.bytes.of_str("%PDF-1.7abcdefghij"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        try { std.sys.Fs.write(pdf_path, std.bytes.of_str("%PDF-1.7abcdefghij"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
         let request: str = "GET /media/${TOKEN}/pdf/${VAULT}~${DOC}.pdf HTTP/1.1\r\nHost: localhost\r\nRange: bytes=5-9\r\n\r\n"
         let response: Vec<u8> = serve_request(request, TOKEN, .None, { requested_id: str, media_type: str =>
             if requested_id == "${VAULT}~${DOC}" && media_type == "pdf" { .Some(pdf_path.clone()) } else { .None }
@@ -78,7 +78,7 @@ test "media stream serves authorized PDF ranges with CORS and rejects bad routes
         assert text.ends_with("\r\n\r\n1.7ab")
 
         let video_path: str = std.path.join(base, "sample.mp4")
-        try { std.sys.Fs.write(video_path.clone(), std.bytes.of_str("0123456789"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        try { std.sys.Fs.write(video_path, std.bytes.of_str("0123456789"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
         let video_request: str = "GET /media/${TOKEN}/video/${MEDIA}.mp4 HTTP/1.1\r\nHost: localhost\r\nUser-Agent: \u{FFFD}megaNotes/0.5.1\r\nRange: bytes=2-5\r\n\r\n"
         let video_response: str = std.text.from_utf8_lossy(serve_request(video_request, TOKEN, .None, { requested_id: str, media_type: str =>
             if requested_id == MEDIA && media_type == "video" { .Some(video_path.clone()) } else { .None }
@@ -127,12 +127,12 @@ priv fn loopback_pair(move listener: std.os.Fd, port: u16) -> Option<(std.os.Fd,
 }
 
 test "media stream listener binds loopback and serves a real loopback exchange" {
-    provide { std.sys.Host, http.ClientFetch(http.ClientFetchConfig.default().with_allow_http(true)), http.DnsLookup } {
+    provide { std.sys.Host, tls.Unaudited, http.ClientFetch(http.ClientFetchConfig.default().with_allow_http(true)), http.DnsLookup } {
         let tmp = std.test.TempDir.with_prefix("omega-stream-live")?
         defer std.test.TempDir.close_quiet(move tmp)
         let base: str = std.test.TempDir.path(tmp)
         let media_path: str = std.path.join(base, "sample.mp4")
-        try { std.sys.Fs.write(media_path.clone(), std.bytes.of_str("0123456789"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        try { std.sys.Fs.write(media_path, std.bytes.of_str("0123456789"))? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
         let listener_pair = omega_notes.media.stream.bind_loopback_listener() catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("bind") }
         let (listener, port) = listener_pair
         assert port > 0
@@ -172,7 +172,7 @@ test "media stream remote radio validation and source registration" {
         assert url_opt is .Some(url) && url.starts_with("http://127.0.0.1:1234/music/tok/")
         assert omega_notes.media.stream.remote_url(mut stream, "http://radio.example/live.mp3")? is .None
         assert omega_notes.media.stream.remote_url(mut stream, "https://127.0.0.1/live.mp3")? is .None
-        let local = omega_notes.media.stream.media_stream_url(stream.clone(), "audio", "018f4f1a-7b2c-7abc-8def-0123456789ab", "mp3")
+        let local = omega_notes.media.stream.media_stream_url(stream, "audio", "018f4f1a-7b2c-7abc-8def-0123456789ab", "mp3")
         assert local == "http://127.0.0.1:1234/media/tok/audio/018f4f1a-7b2c-7abc-8def-0123456789ab.mp3"
     }
 }
@@ -182,13 +182,13 @@ test "remote radio sources stay in shared memory and resolve for the media worke
         let sources: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new_mutex<Map<str, str>>(Map.new<str, str>())
         defer std.sync.Shared.release_mutex(move sources)
         let id: str = std.Uuid.v7()?.text()
-        omega_notes.media.stream.register_radio_source(sources, id.clone(), "https://radio.example/live.mp3")
-        assert omega_notes.media.stream.resolve_radio_source(sources, id.clone()) == .Some((id.clone(), "https://radio.example/live.mp3"))
+        omega_notes.media.stream.register_radio_source(sources, id, "https://radio.example/live.mp3")
+        assert omega_notes.media.stream.resolve_radio_source(sources, id) == .Some((id.clone(), "https://radio.example/live.mp3"))
         assert omega_notes.media.stream.resolve_radio_source(sources, "00000000-0000-7000-8000-000000000000") is .None
         for i in 0..32u64 {
             omega_notes.media.stream.register_radio_source(sources, "id-${i}", "https://radio.example/${i}.mp3")
         }
-        assert omega_notes.media.stream.resolve_radio_source(sources, id.clone()) is .None
+        assert omega_notes.media.stream.resolve_radio_source(sources, id) is .None
         assert omega_notes.media.stream.resolve_radio_source(sources, "id-31") == .Some(("id-31", "https://radio.example/31.mp3"))
     }
 }

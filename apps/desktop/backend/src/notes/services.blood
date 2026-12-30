@@ -23,13 +23,13 @@ pub fn scan_content_stats(notes_directory: str) -> NoteContentStats needs { std.
         }
         note_count += 1
         let note: StudyNote = try { note_from_path(path)? } catch { NoteError { .. } => continue }
-        let text: str = document_text(note.document.clone())
+        let text: str = document_text(note.document)
         for _c in text.chars() {
             character_count += 1
         }
-        merge_ids(mut images, image_ids_in_document(note.document.clone()))
-        merge_ids(mut audio, audio_ids_in_document(note.document.clone()))
-        merge_ids(mut video, video_ids_in_document(note.document.clone()))
+        merge_ids(mut images, image_ids_in_document(note.document))
+        merge_ids(mut audio, audio_ids_in_document(note.document))
+        merge_ids(mut video, video_ids_in_document(note.document))
     }
     NoteContentStats {
         note_count,
@@ -114,9 +114,9 @@ priv fn visit_note_versions(
         } else {
             continue
         }
-        merge_ids(mut images, image_ids_in_document(note.document.clone()))
-        merge_ids(mut audio, audio_ids_in_document(note.document.clone()))
-        merge_ids(mut video, video_ids_in_document(note.document.clone()))
+        merge_ids(mut images, image_ids_in_document(note.document))
+        merge_ids(mut audio, audio_ids_in_document(note.document))
+        merge_ids(mut video, video_ids_in_document(note.document))
     }
     visit_rename_journal(backups_directory, mut images, mut audio, mut video)?
 }
@@ -149,9 +149,9 @@ priv fn visit_rename_journal(
         let note_id: str = note_file_stem(path) ?? ""
         validate_note_id(note_id)?
         let note: StudyNote = note_from_path_with_id(path, note_id)?
-        merge_ids(mut images, image_ids_in_document(note.document.clone()))
-        merge_ids(mut audio, audio_ids_in_document(note.document.clone()))
-        merge_ids(mut video, video_ids_in_document(note.document.clone()))
+        merge_ids(mut images, image_ids_in_document(note.document))
+        merge_ids(mut audio, audio_ids_in_document(note.document))
+        merge_ids(mut video, video_ids_in_document(note.document))
     }
 }
 
@@ -214,14 +214,14 @@ priv fn collect_recovery_file(
                     continue
                 }
                 let media_type: str = kind ?? ""
-                let field_opt: Option<str> = recovery_media_field(media_type.clone())
+                let field_opt: Option<str> = recovery_media_field(media_type)
                 if field_opt is .None {
                     continue
                 }
                 let field: str = field_opt ?? ""
                 let raw: Option<view str> = if element.get_view(field) is .Some(v) { v.as_str_view() } else { .None }
                 if raw is .Some(id_text) {
-                    insert_recovered_id(id_text.clone(), media_type, mut images, mut audio, mut video)
+                    insert_recovered_id(id_text, media_type, mut images, mut audio, mut video)
                 }
             }
         }
@@ -236,10 +236,10 @@ priv fn collect_recovery_ids(
     mut video: Set<str>,
 ) -> () needs { std.sys.Fs } fails { NoteError } {
     let directory: str = std.path.join(backups_directory, "Recuperação")
-    if !file_exists(directory.clone()) {
+    if !file_exists(directory) {
         return
     }
-    let st: std.sys.Stat = try { std.sys.Fs.lstat(directory.clone())? } catch {
+    let st: std.sys.Stat = try { std.sys.Fs.lstat(directory)? } catch {
         std.sys.IoError { .. } => fail NoteError { message: "Não foi possível verificar a recuperação." },
     }
     if !(st.kind is .Dir) {
@@ -247,10 +247,10 @@ priv fn collect_recovery_ids(
     }
     let (paths, _) = note_paths(directory)?
     for path in paths {
-        if note_file_extension(path.clone()) != .Some("recovery") {
+        if note_file_extension(path) != .Some("recovery") {
             continue
         }
-        if !stat_is_regular_file(path.clone()) || lstat_is_symlink(path.clone()) {
+        if !stat_is_regular_file(path) || lstat_is_symlink(path) {
             continue
         }
         collect_recovery_file(path, mut images, mut audio, mut video)?

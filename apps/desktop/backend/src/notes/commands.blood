@@ -28,7 +28,7 @@ pub fn cancel_note_read(
     mut app: omega_notes.app.runtime.AppContext,
     operation_id: str,
 ) -> () needs { std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
-    if !valid_operation_id(operation_id.clone()) {
+    if !valid_operation_id(operation_id) {
         fail cerr("NOTE_READ_FAILED")
     }
     let now_ns: u64 = std.sys.Clock.now()
@@ -62,7 +62,7 @@ pub fn begin_note_read(
 ) -> () needs { std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
     match operation_id {
         .Some(id) => {
-            if !valid_operation_id(id.clone()) {
+            if !valid_operation_id(id) {
                 fail cerr("NOTE_READ_FAILED")
             }
             let now_ns: u64 = std.sys.Clock.now()
@@ -138,9 +138,9 @@ pub fn list_notes(
 ) -> omega_notes.notes.NoteLibrary
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
 {
-    let (directory, backups) = omega_notes.app.runtime.notes_and_backups_dirs(app.clone())?
+    let (directory, backups) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
     match vault_id {
-        .Some(id) => require_vault_active(app.clone(), id, "NOTE_LOAD_VAULT_CHANGED")?,
+        .Some(id) => require_vault_active(app, id, "NOTE_LOAD_VAULT_CHANGED")?,
         .None => {},
     }
     if external {
@@ -149,7 +149,7 @@ pub fn list_notes(
             std.sys.IoError { .. } => fail cerr("NOTE_READ_FAILED"),
         }
         for entry in entries {
-            let path: str = std.path.join(directory, entry.name.clone())
+            let path: str = std.path.join(directory, entry.name)
             if omega_notes.notes.note_file_extension(path) != .Some("omega") {
                 continue
             }
@@ -173,8 +173,8 @@ priv fn begin_note_read_confirmed(
     mut app: omega_notes.app.runtime.AppContext,
     operation_id: Option<str>,
 ) -> () needs { std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
-    begin_note_read(mut app, operation_id.clone())?
-    let cancelled: bool = note_read_cancelled(app.clone(), operation_id.clone())
+    begin_note_read(mut app, operation_id)?
+    let cancelled: bool = note_read_cancelled(app, operation_id)
     finish_note_read(mut app, operation_id)
     if cancelled {
         fail cerr("NOTE_READ_CANCELLED")
@@ -187,7 +187,7 @@ priv fn begin_note_read_checked(
     operation_id: Option<str>,
 ) -> () needs { std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
     begin_note_read_confirmed(mut app, operation_id)?
-    require_vault_active(app.clone(), vault_id, "NOTE_LOAD_VAULT_CHANGED")?
+    require_vault_active(app, vault_id, "NOTE_LOAD_VAULT_CHANGED")?
 }
 
 pub fn get_note(
@@ -239,7 +239,7 @@ pub fn list_deleted_note_ids(
     }
     let ids: Vec<str> = Vec.new()
     for entry in entries {
-        let path: str = std.path.join(archive, entry.name.clone())
+        let path: str = std.path.join(archive, entry.name)
         if omega_notes.notes.note_file_extension(path) != .Some("omega") {
             continue
         }
@@ -498,14 +498,14 @@ priv fn partial_note_changes(
     let notes: Vec<omega_notes.notes.NoteSummary> = Vec.new()
     let emitted: Set<str> = Set.new<str>()
     for summary in summaries {
-        if changed_set.contains(summary.id.clone()) {
+        if changed_set.contains(summary.id) {
             emitted.insert(summary.id.clone())
             notes.push(summary.clone())
         }
     }
     let removed_work: Set<str> = removed_ids_in.clone()
     for id in changed_ids.clone() {
-        if !emitted.contains(id.clone()) {
+        if !emitted.contains(id) {
             removed_work.insert(id.clone())
         }
     }
@@ -528,16 +528,16 @@ pub fn notes_changes(
     if observer_id.is_empty() || observer_id.len() > 128 {
         fail cerr("NOTE_READ_FAILED")
     }
-    require_vault_active(app.clone(), vault_id, "NOTE_LOAD_VAULT_CHANGED")?
-    let (directory, backups) = omega_notes.app.runtime.notes_and_backups_dirs(app.clone())?
+    require_vault_active(app, vault_id, "NOTE_LOAD_VAULT_CHANGED")?
+    let (directory, backups) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
     let current: std.SecureMap<str, omega_notes.notes.ExternalFileStamp> = try {
-        omega_notes.notes.scan_external_snapshot(directory.clone())?
+        omega_notes.notes.scan_external_snapshot(directory)?
     } catch { omega_notes.notes.NoteError { .. } => fail cerr("NOTE_READ_FAILED") }
     let diff: Option<(Vec<str>, Vec<str>, bool)> = omega_notes.notes.external_snapshot_diff(
         mut app.observers,
-        observer_id.clone(),
-        directory.clone(),
-        current.clone(),
+        observer_id,
+        directory,
+        current,
     )
     if diff is .None {
         let token: str = stage_snapshot_or_fail(mut app, observer_id, directory, current, true)?
@@ -547,20 +547,20 @@ pub fn notes_changes(
     let file_count: u64 = changed_files.len() + removed_files.len()
     if reconcile_due || file_count > 256 {
         let changed_ids: Vec<str> = changed_ids_from_files(changed_files)
-        let result: omega_notes.notes.NoteChangeSet = finish_full_resync(mut app, observer_id.clone(), directory.clone(), current.clone(), changed_ids, [])?
+        let result: omega_notes.notes.NoteChangeSet = finish_full_resync(mut app, observer_id, directory, current, changed_ids, [])?
         return result
     }
     let (changed_ids, removed_set, full_resync) = collect_external_id_changes(changed_files, removed_files)
     if full_resync {
         let removed_ids: Vec<str> = removed_set.items()
-        let result: omega_notes.notes.NoteChangeSet = finish_full_resync(mut app, observer_id.clone(), directory.clone(), current.clone(), changed_ids, removed_ids)?
+        let result: omega_notes.notes.NoteChangeSet = finish_full_resync(mut app, observer_id, directory, current, changed_ids, removed_ids)?
         return result
     }
     if changed_ids.is_empty() && removed_set.len() == 0 {
         return empty_note_changes(false, .None, [], [])
     }
     let (changed_out, removed_out, notes, issues, reference_titles) =
-        partial_note_changes(directory.clone(), backups, changed_ids, removed_set)?
+        partial_note_changes(directory, backups, changed_ids, removed_set)?
     let token: str = stage_snapshot_or_fail(mut app, observer_id, directory, current, false)?
     note_change_set(false, .Some(token), changed_out, removed_out, notes, issues, reference_titles)
 }

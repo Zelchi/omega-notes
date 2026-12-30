@@ -6,7 +6,7 @@ pub fn stdout_lock_path(pid: u32) -> str needs { std.sys.Env } {
 }
 
 pub fn write_line(line: str) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
-    let payload: Vec<u8> = std.bytes.of_str(line.clone())
+    let payload: Vec<u8> = std.bytes.of_str(line)
     let pid: u32 = std.os.current_pid()
     let lock_path: str = stdout_lock_path(pid)
     let ok: bool = try {

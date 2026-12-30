@@ -38,7 +38,7 @@ pub fn switch_vault(mut app: omega_notes.app.runtime.AppContext, vault_id: str) 
 {
     let directory: str = omega_notes.app.runtime.app_directory(app)?
     let result: (omega_notes.vaults.VaultLibrary, str, str) = try {
-        omega_notes.vaults.switch_vault(directory, vault_id.clone())?
+        omega_notes.vaults.switch_vault(directory, vault_id)?
     } catch {
         omega_notes.vaults.VaultError { message } => fail rerr(message),
     }
@@ -61,7 +61,7 @@ pub fn delete_vault(mut app: omega_notes.app.runtime.AppContext, vault_id: str) 
 {
     let directory: str = omega_notes.app.runtime.app_directory(app)?
     let outcome: (omega_notes.vaults.VaultDeleteResult, bool) = try {
-        omega_notes.vaults.delete_vault(directory, vault_id.clone())?
+        omega_notes.vaults.delete_vault(directory, vault_id)?
     } catch {
         omega_notes.vaults.VaultError { message } => fail rerr(message),
     }

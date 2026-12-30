@@ -41,24 +41,24 @@ priv fn json_string_array(list_val: std.json.Value, key: str) -> str {
 }
 
 priv fn models_entry(model: std.json.Value) -> Option<str> {
-    let id: str = omega_notes.ai.field_str(model.clone(), "model")
-    let name: str = omega_notes.ai.field_str(model.clone(), "displayName")
-    let is_default: bool = match omega_notes.ai.field_value(model.clone(), "isDefault").as_bool() {
+    let id: str = omega_notes.ai.field_str(model, "model")
+    let name: str = omega_notes.ai.field_str(model, "displayName")
+    let is_default: bool = match omega_notes.ai.field_value(model, "isDefault").as_bool() {
         .Some(value) => value,
         .None => false,
     }
     if id.is_empty() {
         return .None
     }
-    let default_effort: str = omega_notes.ai.field_str(model.clone(), "defaultReasoningEffort")
-    let efforts_json: str = json_string_array(omega_notes.ai.field_value(model.clone(), "supportedReasoningEfforts"), "reasoningEffort")
+    let default_effort: str = omega_notes.ai.field_str(model, "defaultReasoningEffort")
+    let efforts_json: str = json_string_array(omega_notes.ai.field_value(model, "supportedReasoningEfforts"), "reasoningEffort")
     let tiers_json: str = json_string_array(omega_notes.ai.field_value(model, "serviceTiers"), "id")
     .Some("{\"id\":${std.json.encode<str>(id)},\"name\":${std.json.encode<str>(name)},\"isDefault\":${is_default},\"defaultEffort\":${std.json.encode<str>(default_effort)},\"efforts\":${efforts_json},\"serviceTiers\":${tiers_json}}")
 }
 
 priv fn account_status_json(connection_id: str, account: std.json.Value) -> str {
-    let account_type: str = omega_notes.ai.field_str(account.clone(), "type")
-    let email: str = omega_notes.ai.field_str(account.clone(), "email")
+    let account_type: str = omega_notes.ai.field_str(account, "type")
+    let email: str = omega_notes.ai.field_str(account, "email")
     let plan: str = omega_notes.ai.field_str(account, "planType")
     let authenticated: bool = account_type == "chatgpt"
     "{\"connected\":true,\"connectionId\":${std.json.encode<str>(connection_id)},\"authenticated\":${authenticated},\"email\":${std.json.encode<str>(email)},\"plan\":${std.json.encode<str>(plan)}}"
@@ -147,7 +147,7 @@ pub fn codex_error_code(error: std.json.Value) -> str {
 }
 
 pub fn codex_error_payload(error: std.json.Value) -> str {
-    let code: str = codex_error_code(error.clone())
+    let code: str = codex_error_code(error)
     let detail: str = omega_notes.ai.field_str(error, "message")
     let detail_json: str = if detail.is_empty() { "null" } else { std.json.encode<str>(detail) }
     "{\"code\":${std.json.encode<str>(code)},\"detail\":${detail_json}}"
@@ -186,6 +186,7 @@ priv fn send_rpc(mut proc: std.sys.PipeChild, id: u64, method: str, params_json:
     write_proc_line(mut proc, line)
 }
 
+@derive(Copy)
 priv enum CodexRead {
     Data { len: u64 },
     Timeout,
@@ -197,7 +198,7 @@ priv fn thread_start_params(model: Option<str>, cwd: str, config_json: str, purp
         .Some(m) => std.json.encode<str>(m),
         .None => "null",
     }
-    let instructions: str = omega_notes.ai.ai_instructions_for_purpose(purpose.clone())
+    let instructions: str = omega_notes.ai.ai_instructions_for_purpose(purpose)
     let developer: str = omega_notes.ai.CODEX_DEVELOPER_INSTRUCTIONS.clone()
     "{\"model\":${model_json},\"ephemeral\":true,\"environments\":[],\"selectedCapabilityRoots\":[],\"approvalPolicy\":\"never\",\"sandbox\":\"read-only\",\"config\":${config_json},\"cwd\":${std.json.encode<str>(cwd)},\"developerInstructions\":${std.json.encode<str>(developer)},\"baseInstructions\":${std.json.encode<str>(instructions)},\"dynamicTools\":${omega_notes.ai.ai_tool_definitions_for_purpose(purpose)}}"
 }
@@ -214,7 +215,7 @@ priv fn build_codex_config(effective: std.json.Value) -> Result<str, str> {
             while idx < count {
                 let name: str = keys.get(idx)
                 let server: std.json.Value = values.get(idx)
-                let command: str = omega_notes.ai.field_str(server.clone(), "command")
+                let command: str = omega_notes.ai.field_str(server, "command")
                 let url: str = omega_notes.ai.field_str(server, "url")
                 let transport_field: str = if !command.trim().is_empty() { "command" } else if !url.trim().is_empty() { "url" } else { return .Err("AI_PROTOCOL_ERROR") }
                 let transport_value: str = if transport_field == "command" { std.json.encode<str>(command) } else { std.json.encode<str>(url) }
@@ -267,9 +268,9 @@ priv fn parse_link_answer(raw: str, ticket: str) -> Option<(bool, str)> {
         .None => .None,
         .Some(message) => {
             let args_val: std.json.Value = omega_notes.ai.field_value(message, "args")
-            let ticket_val: str = omega_notes.ai.field_str(args_val.clone(), "ticket")
+            let ticket_val: str = omega_notes.ai.field_str(args_val, "ticket")
             if ticket_val != ticket { return .None }
-            let approved: bool = match omega_notes.ai.field_value(args_val.clone(), "approved").as_bool() {
+            let approved: bool = match omega_notes.ai.field_value(args_val, "approved").as_bool() {
                 .Some(v) => v,
                 .None => false,
             }
@@ -291,7 +292,7 @@ priv fn wait_link_answer(link_answers: std.sync.Channel<str>, ticket: str) -> Op
         match link_answers.recv_timeout(remaining) {
             .Err(_) => break,
             .Ok(raw) => {
-                let parsed_opt: Option<(bool, str)> = parse_link_answer(raw, ticket.clone())
+                let parsed_opt: Option<(bool, str)> = parse_link_answer(raw, ticket)
                 if parsed_opt is .Some(answer) {
                     answer_opt = .Some(answer)
                 }
@@ -302,7 +303,7 @@ priv fn wait_link_answer(link_answers: std.sync.Channel<str>, ticket: str) -> Op
 }
 
 priv fn build_link_result(patch: std.json.Value) -> Result<std.json.Value, str> {
-    let note_id: str = omega_notes.ai.field_str(patch.clone(), "noteId")
+    let note_id: str = omega_notes.ai.field_str(patch, "noteId")
     let links_val: std.json.Value = omega_notes.ai.field_value(patch, "links")
     let applied: u64 = match links_val.clone() {
         std.json.Value.List { items } => items.len(),
@@ -324,16 +325,16 @@ pub fn link_tool_approval(
     link_answers: std.sync.Channel<str>,
 ) -> Result<std.json.Value, str> needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
     if !gate.active || gate.cancelled { return .Err("AI_CANCELLED") }
-    let patch_res = omega_notes.ai.run_note_tool(app, vault_id.clone(), "link_note_mentions", tool_args)
+    let patch_res = omega_notes.ai.run_note_tool(app, vault_id, "link_note_mentions", tool_args)
     let patch: std.json.Value = match patch_res { .Ok(v) => v, .Err(code) => return .Err(code) }
     let ticket_opt: Option<str> = try { .Some(std.Uuid.v7()?.text()) } catch { std.os.Errno { .. } => .None }
     if ticket_opt is .None { return .Err("AI_REQUEST_FAILED") }
     let ticket: str = ticket_opt ?? ""
-    let patch_json: str = std.json.Value.encode(patch.clone())
-    if !emit_link_request(vault_id.clone(), request_id.clone(), connection_id.clone(), ticket.clone(), patch_json) {
+    let patch_json: str = std.json.Value.encode(patch)
+    if !emit_link_request(vault_id, request_id, connection_id, ticket, patch_json) {
         return .Err("AI_REQUEST_FAILED")
     }
-    let answer_opt: Option<(bool, str)> = wait_link_answer(link_answers, ticket.clone())
+    let answer_opt: Option<(bool, str)> = wait_link_answer(link_answers, ticket)
     if answer_opt is .None { return .Err("AI_LINK_APPLY_TIMEOUT") }
     let (approved, error_text) = answer_opt ?? (false, "")
     if !error_text.is_empty() { return .Err(error_text) }
@@ -487,11 +488,11 @@ priv fn start_reused_turn(
     state.pending_kind = "turn_start"
     state.pending_cmd_id = cmd_id
     let turn_params: str = turn_start_params(
-        state.active_thread.clone(),
-        state.pending_model.clone(),
-        state.pending_effort.clone(),
+        state.active_thread,
+        state.pending_model,
+        state.pending_effort,
         state.pending_fast,
-        state.pending_text.clone(),
+        state.pending_text,
     )
     let sent: bool = send_rpc(mut proc, state.next_rpc, "turn/start", turn_params)
     if !sent {
@@ -527,18 +528,18 @@ priv fn handle_send_command(
     responses: std.sync.Sink<str>,
 ) -> () needs { std.sys.Fs, std.sys.Process } {
     let args_val: std.json.Value = request.args.clone()
-    let vault_id: str = omega_notes.ai.field_str(args_val.clone(), "vaultId")
-    let request_id: str = omega_notes.ai.field_str(args_val.clone(), "requestId")
-    let text: str = omega_notes.ai.field_str(args_val.clone(), "text")
-    let model: Option<str> = optional_str_arg(args_val.clone(), "model")
-    let effort: Option<str> = optional_str_arg(args_val.clone(), "effort")
-    let fast: bool = bool_arg(args_val.clone(), "fast")
-    let purpose: str = match optional_str_arg(args_val.clone(), "purpose") {
+    let vault_id: str = omega_notes.ai.field_str(args_val, "vaultId")
+    let request_id: str = omega_notes.ai.field_str(args_val, "requestId")
+    let text: str = omega_notes.ai.field_str(args_val, "text")
+    let model: Option<str> = optional_str_arg(args_val, "model")
+    let effort: Option<str> = optional_str_arg(args_val, "effort")
+    let fast: bool = bool_arg(args_val, "fast")
+    let purpose: str = match optional_str_arg(args_val, "purpose") {
         .Some(value) => value,
         .None => "chat",
     }
     let is_study: bool = !purpose.is_empty() && purpose != "chat"
-    if text.trim().is_empty() || text.len() > 32_000 || !omega_notes.ai.canonical_uuid(request_id.clone()) {
+    if text.trim().is_empty() || text.len() > 32_000 || !omega_notes.ai.canonical_uuid(request_id) {
         omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_INVALID_MESSAGE"))
         return
     }
@@ -550,7 +551,7 @@ priv fn handle_send_command(
         omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_BUSY"))
         return
     }
-    let dir_opt: Option<str> = omega_notes.ai.resolve_vault_dir_for_ai(app.clone(), vault_id.clone())
+    let dir_opt: Option<str> = omega_notes.ai.resolve_vault_dir_for_ai(app, vault_id)
     if dir_opt is .None {
         omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_INVALID_VAULT"))
         return
@@ -559,7 +560,7 @@ priv fn handle_send_command(
     let vault_root: str = try { std.path.parent(notes_dir)? } catch { NotFound { .. } => "" }
     let reuse_thread: bool = !is_study && !state.last_thread_id.is_empty() && state.last_thread_vault == vault_id && state.last_thread_purpose == purpose
     let trimmed_text: str = text.trim().clone()
-    let effective_text: str = send_effective_text(app, vault_id.clone(), request_id.clone(), is_study, reuse_thread, trimmed_text)
+    let effective_text: str = send_effective_text(app, vault_id, request_id, is_study, reuse_thread, trimmed_text)
     state.pending_vault = vault_id.clone()
     state.pending_request = request_id.clone()
     state.pending_purpose = purpose.clone()
@@ -583,10 +584,10 @@ priv fn handle_steer_command(
     responses: std.sync.Sink<str>,
 ) -> () needs { std.sys.Process } {
     let args_val: std.json.Value = request.args.clone()
-    let vault_id: str = omega_notes.ai.field_str(args_val.clone(), "vaultId")
-    let request_id: str = omega_notes.ai.field_str(args_val.clone(), "requestId")
+    let vault_id: str = omega_notes.ai.field_str(args_val, "vaultId")
+    let request_id: str = omega_notes.ai.field_str(args_val, "requestId")
     let text: str = omega_notes.ai.field_str(args_val, "text")
-    if text.trim().is_empty() || text.len() > 32_000 || !omega_notes.ai.canonical_uuid(request_id.clone()) {
+    if text.trim().is_empty() || text.len() > 32_000 || !omega_notes.ai.canonical_uuid(request_id) {
         omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request.id, "AI_INVALID_MESSAGE"))
         return
     }
@@ -626,7 +627,7 @@ priv fn request_filter_matches(filter_opt: Option<str>, value: str) -> bool {
 
 priv fn clear_last_thread_if_match(mut state: CodexLoopState, vault_id: str, clear: bool, filter_opt: Option<str>) {
     if !clear || state.last_thread_vault != vault_id { return }
-    if request_filter_matches(filter_opt, state.last_thread_request.clone()) {
+    if request_filter_matches(filter_opt, state.last_thread_request) {
         state.last_thread_id = ""
         state.last_thread_vault = ""
         state.last_thread_purpose = ""
@@ -662,11 +663,11 @@ priv fn handle_cancel_command(
     responses: std.sync.Sink<str>,
 ) -> () needs { std.sys.Process } {
     let args_val: std.json.Value = request.args.clone()
-    let vault_id: str = omega_notes.ai.field_str(args_val.clone(), "vaultId")
-    let clear: bool = bool_arg(args_val.clone(), "clear")
+    let vault_id: str = omega_notes.ai.field_str(args_val, "vaultId")
+    let clear: bool = bool_arg(args_val, "clear")
     let request_filter_opt: Option<str> = optional_str_arg(args_val, "requestId")
-    clear_last_thread_if_match(mut state, vault_id.clone(), clear, request_filter_opt.clone())
-    let matches: bool = state.active_busy && state.active_vault == vault_id && request_filter_matches(request_filter_opt.clone(), state.active_request.clone())
+    clear_last_thread_if_match(mut state, vault_id, clear, request_filter_opt)
+    let matches: bool = state.active_busy && state.active_vault == vault_id && request_filter_matches(request_filter_opt, state.active_request)
     if !matches {
         omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.request_line(request.id, "null"))
         return
@@ -734,9 +735,9 @@ priv fn link_tool_call_result(
     }
     let link_res = link_tool_approval(
         app,
-        state.active_vault.clone(),
-        state.active_request.clone(),
-        connection_id.clone(),
+        state.active_vault,
+        state.active_request,
+        connection_id,
         ApprovalGate { active: state.active_busy, cancelled: state.active_cancelled },
         tool_args,
         link_answers,
@@ -756,7 +757,7 @@ priv fn study_tool_call_result(
     if !state.active_busy || state.active_cancelled {
         return "{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":\"AI_CANCELLED\"}]}"
     }
-    let study_res = omega_notes.ai.read_study_context_tool(app, state.active_vault.clone(), state.active_request.clone(), tool_args)
+    let study_res = omega_notes.ai.read_study_context_tool(app, state.active_vault, state.active_request, tool_args)
     tool_result_json(study_res)
 }
 
@@ -778,7 +779,7 @@ priv fn tool_call_result(
     if is_study_turn {
         return "{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":\"AI_UNKNOWN_TOOL\"}]}"
     }
-    tool_call_response(app, state.active_busy, state.active_cancelled, state.active_vault.clone(), tool_name, tool_args)
+    tool_call_response(app, state.active_busy, state.active_cancelled, state.active_vault, tool_name, tool_args)
 }
 
 priv fn handle_server_request(
@@ -792,7 +793,7 @@ priv fn handle_server_request(
     connection_id: str,
 ) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
     if method == "item/tool/call" {
-        let tool_name: str = omega_notes.ai.field_str(params_val.clone(), "tool")
+        let tool_name: str = omega_notes.ai.field_str(params_val, "tool")
         let tool_args: std.json.Value = omega_notes.ai.field_value(params_val, "arguments")
         let tool_result: str = tool_call_result(mut state, app, tool_name, tool_args, link_answers, connection_id)
         let id_text: str = model_value(id_val)
@@ -814,22 +815,22 @@ priv fn handle_turn_started(mut state: CodexLoopState, params_val: std.json.Valu
 }
 
 priv fn handle_agent_message_delta(mut state: CodexLoopState, params_val: std.json.Value, connection_id: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
-    let item_id: str = omega_notes.ai.field_str(params_val.clone(), "itemId")
+    let item_id: str = omega_notes.ai.field_str(params_val, "itemId")
     let delta: str = omega_notes.ai.field_str(params_val, "delta")
     if !delta.is_empty() { state.active_answered = true }
     let extra: str = "\"itemId\":${std.json.encode<str>(item_id)},\"text\":${std.json.encode<str>(delta)}"
-    emit_codex_event(connection_id, state.active_vault.clone(), state.active_request.clone(), "delta", extra)
+    emit_codex_event(connection_id, state.active_vault, state.active_request, "delta", extra)
 }
 
 priv fn handle_item_completed(mut state: CodexLoopState, params_val: std.json.Value, connection_id: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     let item: std.json.Value = omega_notes.ai.field_value(params_val, "item")
-    let item_type: str = omega_notes.ai.field_str(item.clone(), "type")
+    let item_type: str = omega_notes.ai.field_str(item, "type")
     if item_type == "agentMessage" {
-        let item_id: str = omega_notes.ai.field_str(item.clone(), "id")
+        let item_id: str = omega_notes.ai.field_str(item, "id")
         let text: str = omega_notes.ai.field_str(item, "text")
         if !text.is_empty() { state.active_answered = true }
         let extra: str = "\"itemId\":${std.json.encode<str>(item_id)},\"text\":${std.json.encode<str>(text)}"
-        emit_codex_event(connection_id, state.active_vault.clone(), state.active_request.clone(), "message", extra)
+        emit_codex_event(connection_id, state.active_vault, state.active_request, "message", extra)
     }
 }
 
@@ -837,7 +838,7 @@ priv fn turn_completed_extra(status: str, err_val: std.json.Value, answered: boo
     let has_error: bool = !err_val.is_null()
     let failed: bool = has_error || status == "failed"
     let code: str = if has_error {
-        codex_error_code(err_val.clone())
+        codex_error_code(err_val)
     } else if status == "failed" {
         "AI_REQUEST_FAILED"
     } else if status == "completed" && !answered {
@@ -858,10 +859,10 @@ priv fn turn_completed_extra(status: str, err_val: std.json.Value, answered: boo
 
 priv fn handle_turn_completed(mut state: CodexLoopState, params_val: std.json.Value, connection_id: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     let turn: std.json.Value = omega_notes.ai.field_value(params_val, "turn")
-    let status: str = omega_notes.ai.field_str(turn.clone(), "status")
+    let status: str = omega_notes.ai.field_str(turn, "status")
     let err_val: std.json.Value = omega_notes.ai.field_value(turn, "error")
     let extra: str = turn_completed_extra(status, err_val, state.active_answered)
-    emit_codex_event(connection_id, state.active_vault.clone(), state.active_request.clone(), "completed", extra)
+    emit_codex_event(connection_id, state.active_vault, state.active_request, "completed", extra)
     state.active_busy = false
     state.active_turn = ""
     state.active_thread = ""
@@ -872,13 +873,13 @@ priv fn handle_turn_completed(mut state: CodexLoopState, params_val: std.json.Va
 }
 
 priv fn handle_error_event(mut state: CodexLoopState, params_val: std.json.Value, connection_id: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
-    let retry_val: std.json.Value = omega_notes.ai.field_value(params_val.clone(), "willRetry")
+    let retry_val: std.json.Value = omega_notes.ai.field_value(params_val, "willRetry")
     let retrying: bool = match retry_val.as_bool() {
         .Some(v) => v,
         .None => false,
     }
     let err_val: std.json.Value = omega_notes.ai.field_value(params_val, "error")
-    let code: str = codex_error_code(err_val.clone())
+    let code: str = codex_error_code(err_val)
     let detail_opt: Option<str> = turn_error_detail(err_val)
     let detail_json: str = match detail_opt {
         .Some(text) => std.json.encode<str>(text),
@@ -886,7 +887,7 @@ priv fn handle_error_event(mut state: CodexLoopState, params_val: std.json.Value
     }
     let code_json: str = std.json.encode<str>(code)
     let extra: str = "\"retrying\":${retrying},\"errorCode\":${code_json},\"errorDetail\":${detail_json}"
-    emit_codex_event(connection_id, state.active_vault.clone(), state.active_request.clone(), "error", extra)
+    emit_codex_event(connection_id, state.active_vault, state.active_request, "error", extra)
 }
 
 priv fn handle_active_notification(
@@ -918,7 +919,7 @@ priv fn handle_notification(
         emit_account_event(connection_id, params_val)
         return
     }
-    let thread_id: str = omega_notes.ai.field_str(params_val.clone(), "threadId")
+    let thread_id: str = omega_notes.ai.field_str(params_val, "threadId")
     if state.active_busy && (thread_id.is_empty() || thread_id == state.active_thread) {
         handle_active_notification(mut state, method, params_val, connection_id)
     }
@@ -936,7 +937,7 @@ priv fn handle_status_response(
         omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(state.pending_cmd_id, error_message))
     } else {
         let account: std.json.Value = omega_notes.ai.field_value(result, "account")
-        let account_type: str = omega_notes.ai.field_str(account.clone(), "type")
+        let account_type: str = omega_notes.ai.field_str(account, "type")
         state.authenticated = account_type == "chatgpt"
         omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.request_line(state.pending_cmd_id, account_status_json(connection_id, account)))
     }
@@ -973,7 +974,7 @@ priv fn collect_models_page(mut models_json: Vec<str>, data: std.json.Value) {
             while idx < count {
                 let item: std.json.Value = items.get(idx)
                 idx += 1u64
-                let hidden: bool = match omega_notes.ai.field_value(item.clone(), "hidden").as_bool() {
+                let hidden: bool = match omega_notes.ai.field_value(item, "hidden").as_bool() {
                     .Some(v) => v,
                     .None => false,
                 }
@@ -1004,7 +1005,7 @@ priv fn handle_models_response(
         state.pending_kind = ""
         return
     }
-    collect_models_page(mut state.models_json, omega_notes.ai.field_value(result.clone(), "data"))
+    collect_models_page(mut state.models_json, omega_notes.ai.field_value(result, "data"))
     let cursor_val: std.json.Value = omega_notes.ai.field_value(result, "nextCursor")
     let cursor_text: str = match cursor_val.as_str() {
         .Some(c) => c,
@@ -1022,7 +1023,7 @@ priv fn handle_models_response(
             state.pending_kind = ""
         }
     } else {
-        let joined: str = std.text.join(state.models_json.clone(), ",")
+        let joined: str = std.text.join(state.models_json, ",")
         omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.request_line(state.pending_cmd_id, "[${joined}]"))
         state.pending_rpc_id = 0u64
         state.pending_kind = ""
@@ -1049,7 +1050,7 @@ priv fn handle_config_read_response(
             state.next_rpc += 1u64
             state.pending_rpc_id = state.next_rpc
             state.pending_kind = "thread_start"
-            let params: str = thread_start_params(state.pending_model.clone(), state.pending_cwd.clone(), config_json, state.pending_purpose.clone())
+            let params: str = thread_start_params(state.pending_model, state.pending_cwd, config_json, state.pending_purpose)
             let sent: bool = send_rpc(mut proc, state.next_rpc, "thread/start", params)
             if !sent {
                 omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(state.pending_cmd_id, "AI_DISCONNECTED"))
@@ -1089,10 +1090,10 @@ priv fn accept_started_thread(
     state.pending_kind = "turn_start"
     let params: str = turn_start_params(
         tid,
-        state.pending_model.clone(),
-        state.pending_effort.clone(),
+        state.pending_model,
+        state.pending_effort,
         state.pending_fast,
-        state.pending_text.clone(),
+        state.pending_text,
     )
     let sent: bool = send_rpc(mut proc, state.next_rpc, "turn/start", params)
     if !sent {
@@ -1172,7 +1173,7 @@ priv fn handle_steer_response(
     if had_error {
         omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(state.pending_cmd_id, error_message))
     } else {
-        let returned_turn: str = omega_notes.ai.field_str(result.clone(), "turnId")
+        let returned_turn: str = omega_notes.ai.field_str(result, "turnId")
         if returned_turn == state.pending_expected_turn {
             omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.request_line(state.pending_cmd_id, model_value(result)))
         } else {
@@ -1230,10 +1231,10 @@ priv fn handle_rpc_response(
         .None => false,
     }
     if !matches_pending { return }
-    let err_val: std.json.Value = omega_notes.ai.field_value(message.clone(), "error")
+    let err_val: std.json.Value = omega_notes.ai.field_value(message, "error")
     let result: std.json.Value = omega_notes.ai.field_value(message, "result")
     let had_error: bool = !err_val.is_null()
-    let error_message: str = if had_error { codex_error_payload(err_val.clone()) } else { "" }
+    let error_message: str = if had_error { codex_error_payload(err_val) } else { "" }
     if state.pending_kind == "status" {
         handle_status_response(mut state, responses, connection_id, had_error, error_message, result)
     } else if state.pending_kind == "login" {
@@ -1266,9 +1267,9 @@ priv fn handle_codex_line(
     match parsed_opt {
         .None => {},
         .Some(message) => {
-            let method: str = omega_notes.ai.field_str(message.clone(), "method")
-            let id_val: std.json.Value = omega_notes.ai.field_value(message.clone(), "id")
-            let params_val: std.json.Value = omega_notes.ai.field_value(message.clone(), "params")
+            let method: str = omega_notes.ai.field_str(message, "method")
+            let id_val: std.json.Value = omega_notes.ai.field_value(message, "id")
+            let params_val: std.json.Value = omega_notes.ai.field_value(message, "params")
             let has_id: bool = !id_val.is_null()
             if !method.is_empty() {
                 if has_id {
@@ -1289,7 +1290,7 @@ priv fn handle_stream_closed(
     connection_id: str,
 ) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     if state.active_busy && !state.active_request.is_empty() {
-        emit_codex_event(connection_id.clone(), state.active_vault.clone(), state.active_request.clone(), "completed", "\"status\":\"failed\",\"failed\":true,\"errorCode\":\"AI_DISCONNECTED\"")
+        emit_codex_event(connection_id, state.active_vault, state.active_request, "completed", "\"status\":\"failed\",\"failed\":true,\"errorCode\":\"AI_DISCONNECTED\"")
     }
     if state.pending_rpc_id != 0u64 {
         omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(state.pending_cmd_id, "AI_DISCONNECTED"))
@@ -1319,7 +1320,7 @@ pub fn codex_event_loop(
         if cmd_opt is .Some(raw_cmd) {
             let line: str = raw_cmd.clone()
             match parse_session_request(line) {
-                .Some(request) => handle_loop_request(mut state, mut proc, request, app.clone(), responses),
+                .Some(request) => handle_loop_request(mut state, mut proc, request, app, responses),
                 .None => {},
             }
             if !state.connected { break }
@@ -1340,7 +1341,7 @@ pub fn codex_event_loop(
                 pending = split.1
                 match split.0 {
                     .None => lines_done = true,
-                    .Some(line_text) => handle_codex_line(mut state, mut proc, line_text, app.clone(), responses, link_answers, connection_id),
+                    .Some(line_text) => handle_codex_line(mut state, mut proc, line_text, app, responses, link_answers, connection_id),
                 }
             }
         }
@@ -1362,13 +1363,13 @@ priv fn parse_account_line(line_text: str) -> AccountHandshake {
     match omega_notes.util.parse_json_value(line_text) {
         .None => AccountHandshake.Pending,
         .Some(message) => {
-            let id_val: std.json.Value = omega_notes.ai.field_value(message.clone(), "id")
+            let id_val: std.json.Value = omega_notes.ai.field_value(message, "id")
             let is_acct: bool = match id_val.as_u64() {
                 .Some(v) => v == 2u64,
                 .None => false,
             }
             if !is_acct { return AccountHandshake.Pending }
-            let err_val: std.json.Value = omega_notes.ai.field_value(message.clone(), "error")
+            let err_val: std.json.Value = omega_notes.ai.field_value(message, "error")
             if !err_val.is_null() {
                 return AccountHandshake.Failed { message: codex_error_payload(err_val) }
             }
@@ -1457,8 +1458,8 @@ priv fn start_worker_event_loop(
         return
     }
     let connection_id: str = connection_opt ?? ""
-    let authenticated: bool = omega_notes.ai.field_str(account.clone(), "type") == "chatgpt"
-    omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.request_line(request_id, account_status_json(connection_id.clone(), account)))
+    let authenticated: bool = omega_notes.ai.field_str(account, "type") == "chatgpt"
+    omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.request_line(request_id, account_status_json(connection_id, account)))
     codex_event_loop(move proc, app, requests, responses, link_answers, stop, connection_id, .None, authenticated)
 }
 
@@ -1500,9 +1501,9 @@ priv fn codex_worker_connect(
         omega_notes.ai.sessions.queue_push(responses, omega_notes.ai.sessions.error_line(request_id, "AI_NOT_FOUND"))
         return
     }
-    let cache_dir: str = std.path.join(app.cache.clone(), "codex")
+    let cache_dir: str = std.path.join(app.cache, "codex")
     let made: bool = try {
-        std.sys.Fs.make_dir_all(cache_dir.clone())?
+        std.sys.Fs.make_dir_all(cache_dir)?
         true
     } catch {
         std.sys.IoError { .. } => false,
@@ -1568,7 +1569,7 @@ pub fn codex_worker(
         if cmd_opt is .Some(raw_cmd) {
             let line: str = raw_cmd.clone()
             match parse_session_request(line) {
-                .Some(request) => handle_worker_request(app.clone(), codex_program.clone(), request, requests, responses, link_answers, stop),
+                .Some(request) => handle_worker_request(app, codex_program, request, requests, responses, link_answers, stop),
                 .None => {},
             }
         }

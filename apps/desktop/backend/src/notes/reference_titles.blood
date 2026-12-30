@@ -32,7 +32,7 @@ pub fn read_reference_titles(directory: str) -> Map<str, str> needs { std.sys.Fs
         std.json.Bad { .. } => fail NoteError { message: "Títulos de referências inválidos." },
     }
     for id in titles.keys_view() {
-        validate_note_id(id.clone())?
+        validate_note_id(id)?
         let title: str = titles.get_cloned(id.clone()) ?? ""
         if title.trim().is_empty() {
             fail NoteError { message: "Título de referência vazio." }

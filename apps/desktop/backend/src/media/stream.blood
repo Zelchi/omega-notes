@@ -15,7 +15,7 @@ pub fn media_stream_url(stream: MediaStream, media_type: str, media_id: str, ext
 }
 
 pub fn remote_url(mut stream: MediaStream, source: str) -> Option<str> needs { std.sys.Random, std.sys.Clock } fails { std.os.Errno } {
-    if !omega_notes.web.is_safe_target_url(source.clone(), true) {
+    if !omega_notes.web.is_safe_target_url(source, true) {
         return .None
     }
     let id: str = std.Uuid.v7()?.text()
@@ -221,12 +221,12 @@ priv fn stream_file_chunks(
 }
 
 pub fn resolve_media_for_documents(documents: str, media_id: str, media_type: str, dev_mode: bool) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
-    let app = omega_notes.app.runtime.new_app_context_mode(documents.clone(), "", dev_mode)
+    let app = omega_notes.app.runtime.new_app_context_mode(documents, "", dev_mode)
     let directory: Option<str> = try { .Some(omega_notes.app.runtime.app_directory(app)?) } catch {
         omega_notes.app.runtime.RuntimeError { .. } => return .None,
     }
     let dir: str = directory ?? ""
-    let registry: omega_notes.vaults.VaultRegistry = try { omega_notes.vaults.read_vault_registry(dir.clone())? } catch {
+    let registry: omega_notes.vaults.VaultRegistry = try { omega_notes.vaults.read_vault_registry(dir)? } catch {
         omega_notes.vaults.VaultError { .. } => return .None,
     }
     if media_type == "pdf" {
@@ -338,7 +338,7 @@ pub fn media_worker(
                     std.sys.Net.close_quiet(move fd)
                     running = false
                 } else {
-                    serve_connection_media(fd, token.clone(), documents.clone(), dev_mode, radio_sources)
+                    serve_connection_media(fd, token, documents, dev_mode, radio_sources)
                     std.sys.Net.close_quiet(move fd)
                 }
             },
@@ -356,7 +356,7 @@ pub fn serve_connection_media(
     serve_connection(
         fd,
         token,
-        { id: str, kind: str => resolve_media_for_documents(documents.clone(), id, kind, dev_mode) },
+        { id: str, kind: str => resolve_media_for_documents(documents, id, kind, dev_mode) },
         { source_id: str => match resolve_radio_source(radio_sources, source_id) { .Some(pair) => .Some(pair.1), .None => .None } },
     )
 }

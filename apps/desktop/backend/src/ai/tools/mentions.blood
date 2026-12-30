@@ -222,7 +222,7 @@ priv fn ai_mask_inline_line(
     while i < line_len {
         let pos: u64 = line_start + i
         let b: u8 = line.byte(i)
-        let span_opt: Option<u64> = ai_inline_span(text, line.clone(), pos, i, line_len, line_end, mut wiki)
+        let span_opt: Option<u64> = ai_inline_span(text, line, pos, i, line_len, line_end, mut wiki)
         match span_opt {
             .Some(end_pos) => {
                 ai_mask_range(mut mask, pos, end_pos)
@@ -248,8 +248,8 @@ pub fn ai_protected(text: str) -> (Vec<u8>, Vec<(u64, u64)>) {
         let nl_opt: Option<u64> = try { .Some(text.find_from("\n", line_start)?) } catch { NotFound { .. } => .None }
         let line_end: u64 = match nl_opt { .Some(v) => v + 1u64, .None => len }
         let line: str = text[line_start..line_end].clone()
-        let trimmed: str = ai_trim_leading_ws(line.clone())
-        let (marker, run) = ai_fence_run(trimmed.clone())
+        let trimmed: str = ai_trim_leading_ws(line)
+        let (marker, run) = ai_fence_run(trimmed)
         let is_fence: bool = (marker == '`' || marker == '~') && run >= 3u64
         let state: (bool, u8, u64) = ai_fence_update(marker, run, is_fence, trimmed, fence_marker, fence_len)
         let fenced: bool = state.0
@@ -309,13 +309,13 @@ pub fn ai_last_char(text: str) -> Option<std.text.Char> {
 }
 
 priv fn ai_mention_bounds_valid(count: u64, mention: AiMention, base: u64, unlink: bool) -> bool {
-    let mention_len: u64 = ai_char_count(mention.text.clone())
+    let mention_len: u64 = ai_char_count(mention.text)
     if mention.end <= mention.start || mention.start < base || mention.start >= base + count || mention.end > base + count {
         return false
     }
     if mention.text.trim().is_empty() { return false }
     if !unlink && mention_len > 300u64 { return false }
-    if !unlink && ai_mention_has_forbidden(mention.text.clone()) { return false }
+    if !unlink && ai_mention_has_forbidden(mention.text) { return false }
     true
 }
 
@@ -336,9 +336,9 @@ priv fn ai_mask_overlaps(mask: Vec<u8>, start: u64, end: u64) -> bool {
 }
 
 priv fn ai_mention_partial_word(text: str, mention: AiMention, start: u64, end: u64) -> bool {
-    let first_alnum: bool = match ai_first_char(mention.text.clone()) { .Some(ch) => std.text.is_alphanumeric(ch), .None => false }
-    let last_alnum: bool = match ai_last_char(mention.text.clone()) { .Some(ch) => std.text.is_alphanumeric(ch), .None => false }
-    (first_alnum && ai_prev_is_alnum(text.clone(), start)) || (last_alnum && ai_next_is_alnum(text.clone(), end))
+    let first_alnum: bool = match ai_first_char(mention.text) { .Some(ch) => std.text.is_alphanumeric(ch), .None => false }
+    let last_alnum: bool = match ai_last_char(mention.text) { .Some(ch) => std.text.is_alphanumeric(ch), .None => false }
+    (first_alnum && ai_prev_is_alnum(text, start)) || (last_alnum && ai_next_is_alnum(text, end))
 }
 
 pub fn ai_mention_range(
@@ -351,7 +351,7 @@ pub fn ai_mention_range(
     wiki_links: Vec<(u64, u64)>,
 ) -> Result<(u64, u64), str> {
     let count: u64 = boundaries.len() - 1u64
-    if !ai_mention_bounds_valid(count, mention.clone(), base, unlink) {
+    if !ai_mention_bounds_valid(count, mention, base, unlink) {
         return .Err("AI_INVALID_MENTION_RANGE")
     }
     let start: u64 = boundaries[mention.start - base]
@@ -375,10 +375,10 @@ pub fn ai_mention_range(
 }
 
 priv fn ai_parse_mention(item: std.json.Value) -> Option<AiMention> {
-    let start_opt: Option<u64> = field_value(item.clone(), "start").as_u64()
-    let end_opt: Option<u64> = field_value(item.clone(), "end").as_u64()
-    let text_val: std.json.Value = field_value(item.clone(), "text")
-    let target_val: std.json.Value = field_value(item.clone(), "targetId")
+    let start_opt: Option<u64> = field_value(item, "start").as_u64()
+    let end_opt: Option<u64> = field_value(item, "end").as_u64()
+    let text_val: std.json.Value = field_value(item, "text")
+    let target_val: std.json.Value = field_value(item, "targetId")
     let text_opt: Option<str> = text_val.as_str()
     let target_opt: Option<str> = target_val.as_str()
     if start_opt is .None || end_opt is .None || text_opt is .None || target_opt is .None {
@@ -447,16 +447,16 @@ priv fn ai_apply_one_mention(
     mask: Vec<u8>,
     wiki: Vec<(u64, u64)>,
 ) -> Result<(u64, u64, str, str), str> needs { std.sys.Fs } {
-    let range_res: Result<(u64, u64), str> = ai_mention_range(text, boundaries, mention.clone(), base, unlink, mask, wiki)
+    let range_res: Result<(u64, u64), str> = ai_mention_range(text, boundaries, mention, base, unlink, mask, wiki)
     let (start, end) = match range_res {
         .Ok(v) => v,
         .Err(code) => return .Err(code),
     }
-    let target_opt: Option<omega_notes.notes.StudyNote> = omega_notes.notes.load_vault_note(directory, mention.target_id.clone())
+    let target_opt: Option<omega_notes.notes.StudyNote> = omega_notes.notes.load_vault_note(directory, mention.target_id)
     if target_opt is .None { return .Err("AI_NOTE_NOT_FOUND") }
     let target: omega_notes.notes.StudyNote = target_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
     let replacement: str = if unlink {
-        let rep_res: Result<str, str> = ai_unlink_replacement(mention.text.clone(), target.clone())
+        let rep_res: Result<str, str> = ai_unlink_replacement(mention.text, target)
         match rep_res {
             .Ok(v) => v,
             .Err(code) => return .Err(code),
@@ -493,12 +493,12 @@ priv fn ai_apply_mentions_to_text(
         let apply_res: Result<(u64, u64, str, str), str> = ai_apply_one_mention(
             directory,
             mention,
-            text.clone(),
-            boundaries.clone(),
+            text,
+            boundaries,
             base,
             unlink,
-            mask.clone(),
-            wiki.clone(),
+            mask,
+            wiki,
         )
         match apply_res {
             .Ok(applied) => {
@@ -539,7 +539,7 @@ priv fn ai_mentions_response(
     out_elements: Vec<omega_notes.notes.NoteElement>,
     links_json: Vec<str>,
 ) -> Result<std.json.Value, str> {
-    let updated_document: omega_notes.notes.NoteDocument = ai_updated_document(note.document.clone(), out_elements)
+    let updated_document: omega_notes.notes.NoteDocument = ai_updated_document(note.document, out_elements)
     let expected_json: str = std.json.encode<omega_notes.notes.NoteDocument>(note.document.clone())
     let updated_json: str = std.json.encode<omega_notes.notes.NoteDocument>(updated_document)
     let links_joined: str = std.text.join(links_json, ",")
@@ -548,15 +548,15 @@ priv fn ai_mentions_response(
 }
 
 pub fn ai_prepare_link_mentions(directory: str, args: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Fs } {
-    let note_id: str = field_str(args.clone(), "noteId")
-    let revision: str = field_str(args.clone(), "revision")
-    let operation_raw: str = field_str(args.clone(), "operation")
+    let note_id: str = field_str(args, "noteId")
+    let revision: str = field_str(args, "revision")
+    let operation_raw: str = field_str(args, "operation")
     let operation: str = if operation_raw.is_empty() { "link" } else { operation_raw }
     if note_id.is_empty() || revision.is_empty() || (operation != "link" && operation != "unlink") {
         return .Err("AI_INVALID_ARGUMENTS")
     }
     let unlink: bool = operation == "unlink"
-    let mentions_val: std.json.Value = field_value(args.clone(), "mentions")
+    let mentions_val: std.json.Value = field_value(args, "mentions")
     let mentions_res: Result<Vec<AiMention>, str> = ai_parse_mentions(mentions_val)
     let mentions: Vec<AiMention> = match mentions_res {
         .Ok(v) => v,
@@ -565,15 +565,15 @@ pub fn ai_prepare_link_mentions(directory: str, args: std.json.Value) -> Result<
     let note_opt: Option<omega_notes.notes.StudyNote> = omega_notes.notes.load_vault_note(directory, note_id)
     if note_opt is .None { return .Err("AI_NOTE_NOT_FOUND") }
     let note: omega_notes.notes.StudyNote = note_opt ?? omega_notes.notes.StudyNote { id: "", title: "", document: omega_notes.notes.empty_canvas_document(), updated_at: 0 }
-    if ai_note_revision(note.clone()) != revision {
+    if ai_note_revision(note) != revision {
         return .Err("AI_NOTE_REVISION_MISMATCH: The note revision differs from the one read. Read the current note and recompute all mention text and offsets.")
     }
     mentions.sort_by { a, b => a.start.cmp(b.start) }
     let mention_count: u64 = mentions.len()
-    if !ai_mentions_valid_ranges(mentions.clone()) {
+    if !ai_mentions_valid_ranges(mentions) {
         return .Err("AI_INVALID_MENTIONS")
     }
-    let elements_opt: Option<Vec<omega_notes.notes.NoteElement>> = ai_document_text_elements(note.document.clone())
+    let elements_opt: Option<Vec<omega_notes.notes.NoteElement>> = ai_document_text_elements(note.document)
     if elements_opt is .None { return .Err("AI_NOTE_HAS_NO_TEXT") }
     let elements: Vec<omega_notes.notes.NoteElement> = elements_opt ?? Vec.new()
     let out_elements: Vec<omega_notes.notes.NoteElement> = Vec.new()
@@ -583,13 +583,13 @@ pub fn ai_prepare_link_mentions(directory: str, args: std.json.Value) -> Result<
     for element in elements {
         match element.clone() {
             omega_notes.notes.NoteElement.Text { id, x, y, width, height, text, alignment, paragraph_alignments } => {
-                let boundaries: Vec<u64> = ai_boundaries(text.clone())
+                let boundaries: Vec<u64> = ai_boundaries(text)
                 let count: u64 = boundaries.len() - 1u64
-                let (mask, wiki) = ai_protected(text.clone())
+                let (mask, wiki) = ai_protected(text)
                 let apply_res: Result<(Vec<(u64, u64, str)>, Vec<str>), str> = ai_apply_mentions_to_text(
                     directory,
-                    mentions.clone(),
-                    text.clone(),
+                    mentions,
+                    text,
                     boundaries,
                     base,
                     unlink,
@@ -603,7 +603,7 @@ pub fn ai_prepare_link_mentions(directory: str, args: std.json.Value) -> Result<
                 base += count + 1u64
                 applied += edits.len()
                 for link in element_links { links_json.push(link.clone()) }
-                let mutated: str = ai_apply_edits(text.clone(), edits)
+                let mutated: str = ai_apply_edits(text, edits)
                 out_elements.push(omega_notes.notes.NoteElement.Text { id, x, y, width, height, text: mutated, alignment, paragraph_alignments })
             },
             other => out_elements.push(other.clone()),

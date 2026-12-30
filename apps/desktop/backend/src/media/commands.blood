@@ -32,7 +32,7 @@ pub fn note_media_stream_url(
     media_type: str,
 ) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
     let directory: str = omega_notes.app.runtime.notes_dir(app)?
-    let path: str = omega_notes.media.media_file_path(directory, media_id.clone(), media_type.clone())?
+    let path: str = omega_notes.media.media_file_path(directory, media_id, media_type)?
     let extension: str = match omega_notes.notes.note_file_extension(path) {
         .Some(ext) => ext,
         .None => fail omega_notes.app.runtime.error("Extensão de mídia inválida."),
@@ -46,7 +46,7 @@ pub fn pdf_document_stream_url(
     vault_id: str,
     document_id: str,
 ) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
-    let path: str = omega_notes.vaults.pdfs.pdf_document_path(app, vault_id.clone(), document_id.clone())?
+    let path: str = omega_notes.vaults.pdfs.pdf_document_path(app, vault_id, document_id)?
     let extension: str = match omega_notes.notes.note_file_extension(path) {
         .Some(ext) => ext,
         .None => fail omega_notes.app.runtime.error("Extensão de PDF inválida."),
@@ -74,7 +74,7 @@ pub fn music_stream_url(
             }
             if last_slash is .Some(cut) {
                 let source_id: str = url[cut + 1..].clone()
-                omega_notes.media.stream.register_radio_source(radio_sources, source_id, source.clone())
+                omega_notes.media.stream.register_radio_source(radio_sources, source_id, source)
             }
             url
         }

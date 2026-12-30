@@ -24,7 +24,7 @@ pub fn get_vault_details(
         .Some(v) => v,
         .None => fail omega_notes.vaults.VaultError { message: "VAULT_NOT_FOUND" },
     }
-    let notes_opt: Option<str> = omega_notes.vaults.existing_vault_notes_dir(directory, found_vault.clone())?
+    let notes_opt: Option<str> = omega_notes.vaults.existing_vault_notes_dir(directory, found_vault)?
     if notes_opt is .None {
         return omega_notes.vaults.VaultDetails {
             note_count: 0,
@@ -39,13 +39,13 @@ pub fn get_vault_details(
     }
     let notes_directory: str = notes_opt ?? ""
     let backups_directory: str = omega_notes.vaults.vault_backups_directory(directory, found_vault.id)
-    let _ = try { omega_notes.app.library.list_notes(notes_directory.clone(), backups_directory.clone())? } catch {
+    let _ = try { omega_notes.app.library.list_notes(notes_directory, backups_directory)? } catch {
         omega_notes.notes.NoteError { message } => fail omega_notes.vaults.VaultError { message },
     }
     let content: omega_notes.notes.NoteContentStats = try { omega_notes.notes.content_stats(notes_directory)? } catch {
         omega_notes.notes.NoteError { message } => fail omega_notes.vaults.VaultError { message },
     }
-    let vault_directory: str = omega_notes.vaults.vault_directory(directory, found_vault.clone())?
+    let vault_directory: str = omega_notes.vaults.vault_directory(directory, found_vault)?
     let (vault_bytes, vault_modified) = omega_notes.vaults.vault_storage_stats(vault_directory)?
     let backup_bytes: u64 = 0
     let backup_modified: u64 = 0

@@ -35,7 +35,7 @@ pub fn journal_err(message: str) -> NoteError {
 pub fn journal_snapshot_files(directory: str, backups_directory: str, note_ids: Vec<str>) -> Vec<RenameSnapshot> needs { std.sys.Fs } fails { NoteError } {
     let snapshots: Vec<RenameSnapshot> = Vec.new()
     for note_id in note_ids {
-        let paths: [str; 2] = [note_path(directory, note_id.clone()), note_backup_path(backups_directory, note_id)]
+        let paths: [str; 2] = [note_path(directory, note_id), note_backup_path(backups_directory, note_id)]
         for path in paths {
             let contents: Option<Vec<u8>> = if omega_notes.storage.file_exists(path) {
                 if !omega_notes.storage.is_safe_regular_file(path) {
@@ -113,12 +113,12 @@ pub fn recover_note_rename_journal(directory: str, backups_directory: str) -> ()
     while idx >= 0 {
         let entry: RenameJournalEntry = manifest.notes[idx.to_u64()].clone()
         validate_note_id(entry.id)?
-        if restored_ids.contains(entry.id.clone()) {
+        if restored_ids.contains(entry.id) {
             fail journal_err("Journal de renomeação contém notas duplicadas.")
         }
         restored_ids.insert(entry.id.clone())
-        restore_journal_file(journal_directory, note_path(directory, entry.id.clone()), entry.id.clone(), "note", entry.note_exists)?
-        restore_journal_file(journal_directory, note_backup_path(backups_directory, entry.id.clone()), entry.id.clone(), "backup", entry.backup_exists)?
+        restore_journal_file(journal_directory, note_path(directory, entry.id), entry.id, "note", entry.note_exists)?
+        restore_journal_file(journal_directory, note_backup_path(backups_directory, entry.id), entry.id, "backup", entry.backup_exists)?
         idx -= 1
     }
     try { std.sys.Fs.remove_tree(journal_directory)? } catch { std.sys.IoError { .. } => fail journal_err("Não foi possível finalizar a recuperação da renomeação.") }
@@ -147,7 +147,7 @@ pub fn cleanup_committed_rename_journals(backups_directory: str) -> () needs { s
     }
     for entry in entries {
         if entry.name.starts_with(".rename-committed-") {
-            let path: str = std.path.join(backups_directory, entry.name.clone())
+            let path: str = std.path.join(backups_directory, entry.name)
             if omega_notes.storage.is_safe_directory(path) {
                 try { std.sys.Fs.remove_tree(path)? } catch { std.sys.IoError { .. } => fail journal_err("Não foi possível limpar um journal concluído.") }
             }
@@ -158,15 +158,15 @@ pub fn cleanup_committed_rename_journals(backups_directory: str) -> () needs { s
 pub fn begin_note_rename_journal(directory: str, backups_directory: str, note_ids: Vec<str>) -> NoteRenameJournal needs { std.sys.Fs } fails { NoteError } {
     recover_note_rename_journal(directory, backups_directory)?
     try { std.sys.Fs.make_dir_all(backups_directory)? } catch { std.sys.IoError { .. } => fail journal_err("Não foi possível preparar a renomeação.") }
-    let snapshots: Vec<RenameSnapshot> = journal_snapshot_files(directory, backups_directory, note_ids.clone())?
+    let snapshots: Vec<RenameSnapshot> = journal_snapshot_files(directory, backups_directory, note_ids)?
     let journal_directory: str = std.path.join(backups_directory, RENAME_JOURNAL_DIRECTORY)
-    try { std.sys.Fs.create_dir(journal_directory.clone())? } catch { std.sys.IoError { .. } => fail journal_err("Não foi possível preparar a renomeação.") }
+    try { std.sys.Fs.create_dir(journal_directory)? } catch { std.sys.IoError { .. } => fail journal_err("Não foi possível preparar a renomeação.") }
     let entries: Vec<RenameJournalEntry> = Vec.new()
     let _failed: bool = try {
         let _false_try: bool = false
         for i in 0..note_ids.len() {
             let note_id: str = note_ids[i].clone()
-            validate_note_id(note_id.clone())?
+            validate_note_id(note_id)?
             let note_snapshot: RenameSnapshot = snapshots[i * 2].clone()
             let backup_snapshot: RenameSnapshot = snapshots[i * 2 + 1].clone()
             let note_exists: bool = note_snapshot.contents is .Some(_)
@@ -188,7 +188,7 @@ pub fn begin_note_rename_journal(directory: str, backups_directory: str, note_id
         true
     } catch {
         NoteError { message } => {
-            try { std.sys.Fs.remove_tree(journal_directory.clone())? } catch { std.sys.IoError { .. } => {} }
+            try { std.sys.Fs.remove_tree(journal_directory)? } catch { std.sys.IoError { .. } => {} }
             fail journal_err(message)
         },
     }
@@ -207,6 +207,6 @@ pub fn commit_note_rename_journal(journal: NoteRenameJournal) -> () needs { std.
     }
     let suffix: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail journal_err("Não foi possível confirmar a renomeação.") }
     let committed: str = std.path.join(parent ?? "", ".rename-committed-${suffix}")
-    try { std.sys.Fs.rename(journal.directory, committed.clone())? } catch { std.sys.IoError { .. } => fail journal_err("Não foi possível confirmar a renomeação.") }
+    try { std.sys.Fs.rename(journal.directory, committed)? } catch { std.sys.IoError { .. } => fail journal_err("Não foi possível confirmar a renomeação.") }
     try { std.sys.Fs.remove_tree(committed)? } catch { std.sys.IoError { .. } => {} }
 }

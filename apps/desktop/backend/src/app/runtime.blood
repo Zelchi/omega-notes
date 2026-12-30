@@ -64,7 +64,7 @@ pub const DATA_DIRECTORY_NAME_DEV: str = "Ômega Notes Dev"
 
 pub fn app_directory(app: AppContext) -> str needs { std.sys.Fs } fails { RuntimeError } {
     let dir_name: str = if app.dev_mode { DATA_DIRECTORY_NAME_DEV.clone() } else { DATA_DIRECTORY_NAME.clone() }
-    let base: str = std.path.join(app.documents.clone(), dir_name)
+    let base: str = std.path.join(app.documents, dir_name)
     try { omega_notes.vaults.ensure_app_directory(base)? } catch {
         omega_notes.vaults.VaultError { message } => fail rerr(message),
     }

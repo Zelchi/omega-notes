@@ -54,7 +54,7 @@ pub fn note_title_indexes(notes: Vec<NoteSummary>) -> (Map<str, str>, Map<str, s
         by_id.insert(normalize_name(note.id), note.id.clone())
     }
     let stable_notes: Vec<NoteSummary> = notes.clone()
-    stable_notes.sort_by { first, second => compare_note_creation(first.clone(), second.clone()) }
+    stable_notes.sort_by { first, second => compare_note_creation(first, second) }
     let by_title: Map<str, str> = Map.new<str, str>()
     for note in stable_notes {
         let key: str = normalize_name(note.title)
@@ -108,7 +108,7 @@ pub fn note_reference_targets(document: NoteDocument) -> Set<str> {
         .Text { elements, .. } => {
             for element in elements {
                 if element is .Text { text, .. } {
-                    collect_reference_targets_from_text(text.clone(), mut targets)
+                    collect_reference_targets_from_text(text, mut targets)
                 }
             }
         }
@@ -116,7 +116,7 @@ pub fn note_reference_targets(document: NoteDocument) -> Set<str> {
             for element in elements {
                 if element.element_type == CanvasElementType.Text {
                     if element.text is .Some(text) {
-                        collect_reference_targets_from_text(text.clone(), mut targets)
+                        collect_reference_targets_from_text(text, mut targets)
                     }
                 }
             }
@@ -132,7 +132,7 @@ priv fn collect_reference_targets_from_text(text: str, mut targets: Set<str>) {
         let nl: Option<u64> = try { .Some(text.find_from("\n", pos)?) } catch { NotFound { .. } => .None }
         let next: u64 = if nl is .Some(n) { n + 1 } else { text.len() }
         let line: str = text[pos..next].clone()
-        let (ticks, rest_after_ticks, fence) = line_fence_info(line.clone())
+        let (ticks, rest_after_ticks, fence) = line_fence_info(line)
         if fence_length > 0 {
             if fence && ticks >= fence_length && rest_after_ticks.trim().is_empty() {
                 fence_length = 0
@@ -158,7 +158,7 @@ priv fn collect_reference_targets_from_text(text: str, mut targets: Set<str>) {
             let search: u64 = start_at + length
             let end: Option<u64> = .None
             let scan: u64 = search
-            end = inline_code_end(line.clone(), scan, length)
+            end = inline_code_end(line, scan, length)
             if end is .Some(end_at) {
                 cursor = end_at
             } else {
@@ -239,18 +239,18 @@ priv fn rewrite_text_outside_code(
         let nl: Option<u64> = try { .Some(content.find_from("\n", pos)?) } catch { NotFound { .. } => .None }
         let next: u64 = if nl is .Some(n) { n + 1 } else { content.len() }
         let line: str = content[pos..next].clone()
-        let (ticks, rest_after_ticks, fence) = line_fence_info(line.clone())
+        let (ticks, rest_after_ticks, fence) = line_fence_info(line)
         if fence_length > 0 {
             if fence && ticks >= fence_length && rest_after_ticks.trim().is_empty() {
                 fence_length = 0
             }
-            rewritten.push(line.clone())
+            rewritten.push(line)
             pos = next
             continue
         }
         if fence {
             fence_length = ticks
-            rewritten.push(line.clone())
+            rewritten.push(line)
             pos = next
             continue
         }
@@ -266,7 +266,7 @@ priv fn rewrite_text_outside_code(
             rewritten.push(rewrite_prose_links(line[cursor..start_at], previous_title, next_title, renamed_id, notes_by_id, notes_by_title))
             let length: u64 = count_ticks(line, start_at)
             let scan: u64 = start_at + length
-            let end: Option<u64> = inline_code_end(line.clone(), scan, length)
+            let end: Option<u64> = inline_code_end(line, scan, length)
             if end is .Some(end_at) {
                 rewritten.push(line[start_at..end_at].clone())
                 cursor = end_at
@@ -303,7 +303,7 @@ pub fn rename_resolved_note_links(
             let out: Vec<NoteElement> = Vec.new()
             for element in elements {
                 if element is .Text { id, x, y, width, height, text, alignment, paragraph_alignments } {
-                    let rewritten: str = rewrite_text_outside_code(text.clone(), previous_title, next_title, renamed_id, notes_by_id, notes_by_title)
+                    let rewritten: str = rewrite_text_outside_code(text, previous_title, next_title, renamed_id, notes_by_id, notes_by_title)
                     if rewritten != text {
                         changed = true
                     }
@@ -327,7 +327,7 @@ pub fn rename_resolved_note_links(
             let out: Vec<CanvasElement> = Vec.new()
             for element in elements {
                 if element.element_type == CanvasElementType.Text && element.text is .Some(text) {
-                    let rewritten: str = rewrite_text_outside_code(text.clone(), previous_title, next_title, renamed_id, notes_by_id, notes_by_title)
+                    let rewritten: str = rewrite_text_outside_code(text, previous_title, next_title, renamed_id, notes_by_id, notes_by_title)
                     if rewritten != text {
                         changed = true
                     }

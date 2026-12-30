@@ -65,7 +65,7 @@ test "write_note round-trips text and canvas notes in the Rust on-disk format" {
         assert canvas_stored.contains("\"kind\": \"canvas\"")
         let loaded: StudyNote = note_from_path(note_path(notes, canvas_id))?
         assert loaded.id == canvas_id && loaded.title == "Canvas"
-        assert document_text(loaded.document.clone()) == ""
+        assert document_text(loaded.document) == ""
 
         let catalog: Vec<NoteMediaCatalogItem> = list_note_media(notes)?
         assert catalog.len() == 1
@@ -158,7 +158,7 @@ test "reference titles persist and merge titles from the undo archive" {
 
 test "links collect references outside code and rename resolved title links" {
     let document: NoteDocument = text_note_document("Ver [[Outra nota]] e `[[ignorado]]` e\n```\n[[codigo]]\n```\nFim [[Outra nota|Apelido]]")
-    let targets: Set<str> = note_reference_targets(document.clone())
+    let targets: Set<str> = note_reference_targets(document)
     assert targets.len() == 1 && targets.contains("Outra nota")
 
     let notes: Vec<NoteSummary> = [
@@ -179,7 +179,7 @@ test "links collect references outside code and rename resolved title links" {
     assert by_id.get_cloned(NOTE_A) == .Some(NOTE_A.clone())
     let (renamed, changed) = rename_resolved_note_links(document, "Outra nota", "Novo nome", NOTE_A, by_id, by_title)
     assert changed
-    assert document_text(renamed.clone()) == "Ver [[Novo nome]] e `[[ignorado]]` e\n```\n[[codigo]]\n```\nFim [[Novo nome|Apelido]]"
+    assert document_text(renamed) == "Ver [[Novo nome]] e `[[ignorado]]` e\n```\n[[codigo]]\n```\nFim [[Novo nome|Apelido]]"
 }
 
 test "content stats and referenced media scan the vault" {

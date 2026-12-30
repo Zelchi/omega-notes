@@ -8,7 +8,7 @@ export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const desktop = join(root, 'apps/desktop');
 export const backend = join(desktop, 'backend');
 export const backendBinary = join(backend, process.platform === 'win32' ? 'omega-core.exe' : 'omega-core');
-export const BLOOD_VERSION = '0.0.26';
+export const BLOOD_VERSION = '0.0.27';
 
 let cachedBlood;
 let fetchedPackages = false;

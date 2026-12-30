@@ -62,8 +62,8 @@ priv fn compare_prerelease(left: str, right: str) -> i32 {
         }
         let a: str = lp[mut_i].clone()
         let b: str = rp[mut_i].clone()
-        let an: Option<u64> = numeric_identifier(a.clone())
-        let bn: Option<u64> = numeric_identifier(b.clone())
+        let an: Option<u64> = numeric_identifier(a)
+        let bn: Option<u64> = numeric_identifier(b)
         match (an, bn) {
             (.Some(av), .Some(bv)) => if av != bv { return if av < bv { -1i32 } else { 1i32 } },
             (.Some(_), .None) => return -1i32,

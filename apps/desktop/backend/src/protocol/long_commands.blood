@@ -58,7 +58,7 @@ priv fn long_ai_cli_connect(
         .None => return .Err("AI_START_FAILED"),
         .Some(pair) => {
             if !pair.0 { return .Err("AI_START_FAILED") }
-            match omega_notes.ai.cli_version_error(provider.clone(), pair.1) {
+            match omega_notes.ai.cli_version_error(provider, pair.1) {
                 .Some(code) => return .Err(code),
                 .None => {},
             }
@@ -102,13 +102,13 @@ priv fn long_ai_cli_login(
     let binary: str = binary_opt ?? ""
     if std.os.target() is .Windows {
         match tools.powershell {
-            .Some(ps) => if omega_notes.ai.launch_windows_login(ps, binary, provider.clone()) { return .Ok(()) },
+            .Some(ps) => if omega_notes.ai.launch_windows_login(ps, binary, provider) { return .Ok(()) },
             .None => {},
         }
         return .Err("AI_LOGIN_TERMINAL_UNAVAILABLE")
     }
     for pair in tools.terminals {
-        if omega_notes.ai.launch_login_terminal(pair.0, pair.1, binary.clone(), provider.clone()) { return .Ok(()) }
+        if omega_notes.ai.launch_login_terminal(pair.0, pair.1, binary, provider) { return .Ok(()) }
     }
     .Err("AI_LOGIN_TERMINAL_UNAVAILABLE")
 }
@@ -122,13 +122,13 @@ priv fn long_stream_start(
     operation_id: Option<str>,
 ) -> (str, str) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
     std.sync.Shared.with_mutex(state, { mut app =>
-        omega_notes.notes.commands.begin_note_read(mut app, operation_id.clone())?
-        if omega_notes.notes.commands.note_read_cancelled(app.clone(), operation_id.clone()) {
-            omega_notes.notes.commands.finish_note_read(mut app, operation_id.clone())
+        omega_notes.notes.commands.begin_note_read(mut app, operation_id)?
+        if omega_notes.notes.commands.note_read_cancelled(app, operation_id) {
+            omega_notes.notes.commands.finish_note_read(mut app, operation_id)
             fail omega_notes.app.runtime.error("NOTE_READ_CANCELLED")
         }
         if observer_id.is_empty() || observer_id.len() > 128 {
-            omega_notes.notes.commands.finish_note_read(mut app, operation_id.clone())
+            omega_notes.notes.commands.finish_note_read(mut app, operation_id)
             fail omega_notes.app.runtime.error("NOTE_READ_FAILED")
         }
         let active_ok: bool = match app.active {
@@ -136,23 +136,23 @@ priv fn long_stream_start(
             .None => false,
         }
         if !active_ok {
-            omega_notes.notes.commands.finish_note_read(mut app, operation_id.clone())
+            omega_notes.notes.commands.finish_note_read(mut app, operation_id)
             fail omega_notes.app.runtime.error("NOTE_LOAD_VAULT_CHANGED")
         }
-        let dirs_opt: Option<(str, str)> = try { .Some(omega_notes.app.runtime.notes_and_backups_dirs(app.clone())?) } catch {
+        let dirs_opt: Option<(str, str)> = try { .Some(omega_notes.app.runtime.notes_and_backups_dirs(app)?) } catch {
             omega_notes.app.runtime.RuntimeError { .. } => .None,
         }
         if dirs_opt is .None {
-            omega_notes.notes.commands.finish_note_read(mut app, operation_id.clone())
+            omega_notes.notes.commands.finish_note_read(mut app, operation_id)
             fail omega_notes.app.runtime.error("NOTE_LOAD_VAULT_CHANGED")
         }
         let dirs: (str, str) = dirs_opt ?? ("", "")
         if reset && external {
-            let snapshot_opt: Option<std.SecureMap<str, omega_notes.notes.ExternalFileStamp>> = try { .Some(omega_notes.notes.scan_external_snapshot(dirs.0.clone())?) } catch {
+            let snapshot_opt: Option<std.SecureMap<str, omega_notes.notes.ExternalFileStamp>> = try { .Some(omega_notes.notes.scan_external_snapshot(dirs.0)?) } catch {
                 omega_notes.notes.NoteError { .. } => .None,
             }
             if snapshot_opt is .Some(snapshot) {
-                omega_notes.notes.store_external_snapshot(mut app.observers, observer_id.clone(), dirs.0.clone(), snapshot)
+                omega_notes.notes.store_external_snapshot(mut app.observers, observer_id, dirs.0, snapshot)
             }
         }
         (dirs.0, dirs.1)
@@ -166,8 +166,8 @@ priv fn long_stream_verify(
     operation_id: Option<str>,
 ) -> () fails { omega_notes.app.runtime.RuntimeError } {
     std.sync.Shared.with_mutex(state, { mut app =>
-        if omega_notes.notes.commands.note_read_cancelled(app.clone(), operation_id.clone()) {
-            omega_notes.notes.commands.finish_note_read(mut app, operation_id.clone())
+        if omega_notes.notes.commands.note_read_cancelled(app, operation_id) {
+            omega_notes.notes.commands.finish_note_read(mut app, operation_id)
             fail omega_notes.app.runtime.error("NOTE_READ_CANCELLED")
         }
         let active_ok: bool = match app.active.clone() {
@@ -175,17 +175,17 @@ priv fn long_stream_verify(
             .None => false,
         }
         if !active_ok {
-            omega_notes.notes.commands.finish_note_read(mut app, operation_id.clone())
+            omega_notes.notes.commands.finish_note_read(mut app, operation_id)
             fail omega_notes.app.runtime.error("NOTE_LOAD_VAULT_CHANGED")
         }
-        omega_notes.notes.commands.finish_note_read(mut app, operation_id.clone())
+        omega_notes.notes.commands.finish_note_read(mut app, operation_id)
     })
 }
 
 priv fn parse_channel_or_reply(request_id: u64, args: std.json.Value) -> Option<str> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     let channel_opt: Option<str> = channel_id(args, "onItem")
     match channel_opt {
-        .Some(id) => if valid_uuid_text(id.clone()) { .Some(id) } else { omega_notes.protocol_io.write_error(request_id, "Invalid channel onItem") catch { std.sys.IoError { .. } => {} }; .None },
+        .Some(id) => if valid_uuid_text(id) { .Some(id) } else { omega_notes.protocol_io.write_error(request_id, "Invalid channel onItem") catch { std.sys.IoError { .. } => {} }; .None },
         .None => { omega_notes.protocol_io.write_error(request_id, "Invalid channel onItem") catch { std.sys.IoError { .. } => {} }; .None },
     }
 }
@@ -223,7 +223,7 @@ priv fn long_arg_str(request: Request, key: str) -> Option<str> needs {
     std.sys.Fs,
     std.sys.Env,
 } {
-    match arg_str_result(request.args.clone(), key) {
+    match arg_str_result(request.args, key) {
         .Ok(value) => .Some(value),
         .Err(message) => {
             write_error_quiet(request.id, message)
@@ -237,7 +237,7 @@ priv fn long_bool_arg(request: Request, key: str) -> Option<bool> needs {
     std.sys.Fs,
     std.sys.Env,
 } {
-    match arg_bool_result(request.args.clone(), key) {
+    match arg_bool_result(request.args, key) {
         .Ok(value) => .Some(value),
         .Err(message) => {
             write_error_quiet(request.id, message)
@@ -273,12 +273,12 @@ priv fn long_stream_args(request: Request) -> Option<LongStreamArgs> needs {
         .Some(value) => value,
         .None => return .None,
     }
-    let external: bool = long_external_flag(request.args.clone())
-    let channel: str = match parse_channel_or_reply(request.id, request.args.clone()) {
+    let external: bool = long_external_flag(request.args)
+    let channel: str = match parse_channel_or_reply(request.id, request.args) {
         .Some(value) => value,
         .None => return .None,
     }
-    let operation_id: Option<str> = match arg_opt_str_result(request.args.clone(), "operationId") {
+    let operation_id: Option<str> = match arg_opt_str_result(request.args, "operationId") {
         .Ok(value) => value,
         .Err(message) => {
             write_error_quiet(request.id, message)
@@ -292,7 +292,7 @@ priv fn long_stream_cleanup(
     state: std.sync.Shared<std.sync.Mutex<omega_notes.app.runtime.AppContext>>,
     operation_id: Option<str>,
 ) -> () {
-    std.sync.Shared.with_mutex(state, { mut app => omega_notes.notes.commands.finish_note_read(mut app, operation_id.clone()) })
+    std.sync.Shared.with_mutex(state, { mut app => omega_notes.notes.commands.finish_note_read(mut app, operation_id) })
 }
 
 priv fn long_stream_emit(
@@ -308,7 +308,7 @@ priv fn long_stream_emit(
 } {
     for summary in summaries {
         let encoded: str = std.json.encode<omega_notes.notes.NoteSummary>(summary)
-        long_write_channel_quiet(channel.clone(), "{\"event\":\"item\",\"data\":${encoded}}")
+        long_write_channel_quiet(channel, "{\"event\":\"item\",\"data\":${encoded}}")
     }
     let issues_json: str = std.json.encode<Vec<omega_notes.notes.NoteLoadIssue>>(issues)
     let titles_json: str = std.json.encode<Map<str, str>>(titles)
@@ -331,7 +331,7 @@ priv fn long_stream_handle(
         .None => return,
     }
     let dirs_opt: Result<(str, str), str> = try {
-        .Ok(long_stream_start(state, args.vault_id.clone(), args.observer_id.clone(), args.reset, args.external, args.operation_id.clone())?)
+        .Ok(long_stream_start(state, args.vault_id, args.observer_id, args.reset, args.external, args.operation_id)?)
     } catch {
         omega_notes.app.runtime.RuntimeError { message } => .Err(message),
     }
@@ -345,21 +345,21 @@ priv fn long_stream_handle(
     let directory: str = dirs.0
     let backups: str = dirs.1
     let collected_opt: Option<(Vec<omega_notes.notes.NoteSummary>, Vec<omega_notes.notes.NoteLoadIssue>, Map<str, str>)> = try {
-        .Some(omega_notes.app.library.collect_note_summaries(directory.clone(), backups.clone())?)
+        .Some(omega_notes.app.library.collect_note_summaries(directory, backups)?)
     } catch {
         omega_notes.notes.NoteError { message } => {
-            long_stream_cleanup(state, args.operation_id.clone())
+            long_stream_cleanup(state, args.operation_id)
             write_error_quiet(request.id, message)
             return
         },
     }
     if collected_opt is .None {
-        long_stream_cleanup(state, args.operation_id.clone())
+        long_stream_cleanup(state, args.operation_id)
         write_error_quiet(request.id, "NOTE_READ_FAILED")
         return
     }
     let verified: Result<(), str> = try {
-        .Ok(long_stream_verify(state, args.vault_id.clone(), directory.clone(), args.operation_id.clone())?)
+        .Ok(long_stream_verify(state, args.vault_id, directory, args.operation_id)?)
     } catch {
         omega_notes.app.runtime.RuntimeError { message } => .Err(message),
     }
@@ -389,7 +389,7 @@ priv fn long_handle_read_studies(
         .Some(value) => value,
         .None => return,
     }
-    let channel: str = match parse_channel_or_reply(request.id, request.args.clone()) {
+    let channel: str = match parse_channel_or_reply(request.id, request.args) {
         .Some(value) => value,
         .None => return,
     }
@@ -401,7 +401,7 @@ priv fn long_handle_read_studies(
             let events: Vec<str> = pair.0
             let total: u64 = pair.1
             for event_payload in events {
-                long_write_channel_quiet(channel.clone(), event_payload)
+                long_write_channel_quiet(channel, event_payload)
             }
             long_write_channel_quiet(channel, "{\"kind\":\"complete\",\"total\":${total}}")
             write_result_quiet(request.id, std.json.Value.Null)
@@ -410,9 +410,7 @@ priv fn long_handle_read_studies(
 }
 
 priv fn long_handle_fetch_url_title(request: Request) -> () needs {
-    // bandage-ignore-next-line code-duplication -- capacidades exigidas pelo worker de comandos longos
     std.sys.Fs,
-    std.sys.Process,
     std.sys.Random,
     std.sys.Clock,
     std.sys.Stdio,
@@ -420,8 +418,8 @@ priv fn long_handle_fetch_url_title(request: Request) -> () needs {
     std.sys.Poll,
     std.sys.TlsRoots,
     http.HostLookup,
-    http.Client,
     std.sys.Env,
+    tls.Tls,
 } {
     let url: str = match long_arg_str(request, "url") {
         .Some(value) => value,
@@ -583,7 +581,7 @@ priv fn long_handle_ai_cli_models(
     }
     let snapshot: omega_notes.app.runtime.AppContext = state_snapshot(state)
     let outcome: Result<std.json.Value, str> = try {
-        .Ok(omega_notes.ai.ai_cli_models_env(snapshot, provider, tools.agy_env.clone())?)
+        .Ok(omega_notes.ai.ai_cli_models_env(snapshot, provider, tools.agy_env)?)
     } catch {
         omega_notes.app.runtime.RuntimeError { message } => .Err(message),
     }
@@ -627,6 +625,7 @@ priv fn handle_long_request(
     http.HostLookup,
     http.Client,
     std.sys.Env,
+    tls.Tls,
 } {
     let request: Request = match decode_request_line(line) {
         .Some(value) => value,
@@ -691,6 +690,7 @@ pub fn long_worker(
     http.HostLookup,
     http.Client,
     std.sys.Env,
+    tls.Tls,
 } {
     let running: bool = true
     while running {

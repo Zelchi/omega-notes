@@ -86,7 +86,7 @@ pub fn read_pomodoro_tasks(
         std.Malformed { .. } => fail serr(),
     }
     let tasks: Vec<Task> = try { std.json.decode<Vec<Task>>(text)? } catch { std.json.Bad { .. } => fail serr() }
-    if !validate(tasks.clone()) {
+    if !validate(tasks) {
         fail serr()
     }
     tasks
@@ -97,7 +97,7 @@ pub fn save_pomodoro_tasks(
     vault_id: str,
     tasks: Vec<Task>,
 ) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
-    if !validate(tasks.clone()) {
+    if !validate(tasks) {
         fail serr()
     }
     let path: str = file_path(app, vault_id)?

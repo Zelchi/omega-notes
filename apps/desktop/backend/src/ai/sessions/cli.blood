@@ -29,10 +29,10 @@ priv fn write_proc_line(mut proc: std.sys.PipeChild, line: str) -> bool needs { 
 }
 
 priv fn session_send_fields(args: std.json.Value) -> (str, str, str, str, Option<str>) {
-    let req_provider: str = omega_notes.ai.field_str(args.clone(), "providerId")
-    let req_vault: str = omega_notes.ai.field_str(args.clone(), "vaultId")
-    let req_id: str = omega_notes.ai.field_str(args.clone(), "requestId")
-    let text: str = omega_notes.ai.field_str(args.clone(), "text")
+    let req_provider: str = omega_notes.ai.field_str(args, "providerId")
+    let req_vault: str = omega_notes.ai.field_str(args, "vaultId")
+    let req_id: str = omega_notes.ai.field_str(args, "requestId")
+    let text: str = omega_notes.ai.field_str(args, "text")
     let req_model_opt: Option<str> = match omega_notes.ai.field_value(args, "model").as_str() { .Some(v) => if v.is_empty() { .None } else { .Some(v) }, .None => .None }
     (req_provider, req_vault, req_id, text, req_model_opt)
 }
@@ -67,13 +67,13 @@ priv fn agy_allowed(purpose: str, name: str) -> bool {
 }
 
 priv fn read_limited_file(path: str) -> (bool, Option<Vec<u8>>) needs { std.sys.Fs } {
-    if !omega_notes.storage.file_exists(path.clone()) {
+    if !omega_notes.storage.file_exists(path) {
         return (true, .None)
     }
-    if !omega_notes.storage.is_safe_regular_file(path.clone()) {
+    if !omega_notes.storage.is_safe_regular_file(path) {
         return (false, .None)
     }
-    let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path.clone())?) } catch { std.sys.IoError { .. } => .None }
+    let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch { std.sys.IoError { .. } => .None }
     match st_opt {
         .Some(st) => if st.len > 1_048_576u64 { (false, .None) } else {
             try { (true, .Some(std.sys.Fs.read(path)?)) } catch { std.sys.IoError { .. } => (false, .None) }
@@ -84,7 +84,7 @@ priv fn read_limited_file(path: str) -> (bool, Option<Vec<u8>>) needs { std.sys.
 
 priv fn ensure_real_directory(path: str) -> bool needs { std.sys.Fs } {
     let status: Option<bool> = try {
-        let st: std.sys.Stat = std.sys.Fs.lstat(path.clone())?
+        let st: std.sys.Stat = std.sys.Fs.lstat(path)?
         .Some(st.kind is .Dir)
     } catch {
         std.sys.IoError { kind, .. } => if kind is .NotFound { .None } else { .Some(false) },
@@ -92,31 +92,31 @@ priv fn ensure_real_directory(path: str) -> bool needs { std.sys.Fs } {
     match status {
         .Some(ok) => ok,
         .None => try {
-            std.sys.Fs.create_dir(path.clone())?
+            std.sys.Fs.create_dir(path)?
             true
         } catch {
-            std.sys.IoError { kind, .. } => kind is .Exists && omega_notes.storage.is_safe_directory(path.clone()),
+            std.sys.IoError { kind, .. } => kind is .Exists && omega_notes.storage.is_safe_directory(path),
         },
     }
 }
 
 pub fn clean_antigravity_root(root: str) -> bool needs { std.sys.Fs } {
-    if !omega_notes.storage.is_safe_directory(root.clone()) {
+    if !omega_notes.storage.is_safe_directory(root) {
         return false
     }
-    let listed: Option<Vec<std.sys.DirEntry>> = try { .Some(std.sys.Fs.list(root.clone())?) } catch { std.sys.IoError { .. } => .None }
+    let listed: Option<Vec<std.sys.DirEntry>> = try { .Some(std.sys.Fs.list(root)?) } catch { std.sys.IoError { .. } => .None }
     let entries: Vec<std.sys.DirEntry> = match listed {
         .Some(value) => value,
         .None => return false,
     }
     for entry in entries {
-        let target: str = std.path.join(root.clone(), entry.name.clone())
+        let target: str = std.path.join(root, entry.name)
         let is_dir: bool = try {
-            let st: std.sys.Stat = std.sys.Fs.lstat(target.clone())?
+            let st: std.sys.Stat = std.sys.Fs.lstat(target)?
             st.kind is .Dir
         } catch { std.sys.IoError { .. } => return false }
         let removed: bool = try {
-            if is_dir { std.sys.Fs.remove_tree(target.clone())? } else { std.sys.Fs.remove(target.clone())? }
+            if is_dir { std.sys.Fs.remove_tree(target)? } else { std.sys.Fs.remove(target)? }
             true
         } catch { std.sys.IoError { .. } => false }
         if !removed {
@@ -128,27 +128,27 @@ pub fn clean_antigravity_root(root: str) -> bool needs { std.sys.Fs } {
 
 priv fn resolve_antigravity_cli_root(app_dir: str, vault_id: str) -> Option<str> needs { std.sys.Fs } {
     let key_ok: bool = try {
-        omega_notes.storage.ensure_key_directory(app_dir.clone())?
+        omega_notes.storage.ensure_key_directory(app_dir)?
         true
     } catch { omega_notes.storage.StorageError { .. } => false }
     if !key_ok { return .None }
-    let base: str = std.path.join(app_dir.clone(), ".key")
+    let base: str = std.path.join(app_dir, ".key")
     let family: str = std.path.join(base, "antigravity")
-    if !ensure_real_directory(family.clone()) { return .None }
+    if !ensure_real_directory(family) { return .None }
     let per_vault: str = std.path.join(family, vault_id)
-    if !ensure_real_directory(per_vault.clone()) { return .None }
+    if !ensure_real_directory(per_vault) { return .None }
     .Some(per_vault)
 }
 
 priv fn resolve_shared_cli_root(app_dir: str, vault_root: str, provider: str) -> Option<str> needs { std.sys.Fs } {
-    if !omega_notes.storage.is_safe_directory(app_dir.clone()) {
+    if !omega_notes.storage.is_safe_directory(app_dir) {
         return .None
     }
     let ia: str = std.path.join(vault_root, "ia")
-    if !ensure_real_directory(ia.clone()) { return .None }
+    if !ensure_real_directory(ia) { return .None }
     let folder_name: str = if provider == "claude" { "claude-workspace" } else { "opencode-workspace" }
     let workspace: str = std.path.join(ia, folder_name)
-    if !ensure_real_directory(workspace.clone()) { return .None }
+    if !ensure_real_directory(workspace) { return .None }
     .Some(workspace)
 }
 
@@ -167,9 +167,9 @@ priv fn resolve_cli_provider_root(
 
 priv fn resolve_study_session_root(root: str, request_id: str) -> Option<str> needs { std.sys.Fs } {
     let studies: str = std.path.join(root, "study-sessions")
-    if !ensure_real_directory(studies.clone()) { return .None }
+    if !ensure_real_directory(studies) { return .None }
     let session: str = std.path.join(studies, request_id)
-    if !ensure_real_directory(session.clone()) { return .None }
+    if !ensure_real_directory(session) { return .None }
     .Some(session)
 }
 
@@ -180,14 +180,14 @@ pub fn resolve_cli_workspace(
     purpose: str,
     request_id: str,
 ) -> Option<str> needs { std.sys.Fs } {
-    if !omega_notes.ai.canonical_uuid(vault_id.clone()) {
+    if !omega_notes.ai.canonical_uuid(vault_id) {
         return .None
     }
     let is_study: bool = purpose != "chat" && !purpose.is_empty()
-    if is_study && !omega_notes.ai.canonical_uuid(request_id.clone()) {
+    if is_study && !omega_notes.ai.canonical_uuid(request_id) {
         return .None
     }
-    let notes_opt: Option<str> = omega_notes.ai.resolve_vault_directory_in(app_dir.clone(), vault_id.clone())
+    let notes_opt: Option<str> = omega_notes.ai.resolve_vault_directory_in(app_dir, vault_id)
     let notes_dir: str = match notes_opt {
         .Some(value) => value,
         .None => return .None,
@@ -206,12 +206,12 @@ pub fn resolve_cli_workspace(
 priv fn antigravity_hooks_ready(config: str) -> Option<bool> needs { std.sys.Fs } {
     let hooks: str = std.path.join(config, "hooks.json")
     try {
-        let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(hooks.clone())?) } catch {
+        let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(hooks)?) } catch {
             std.sys.IoError { kind, .. } => if kind is .NotFound { .None } else { return .None }
         }
         match st_opt {
             .Some(st) => if st.kind is .File {
-                let _ = std.sys.Fs.remove(hooks.clone())?
+                let _ = std.sys.Fs.remove(hooks)?
                 .Some(true)
             } else {
                 .Some(false)
@@ -233,8 +233,8 @@ priv fn antigravity_model_field_fragment(original: std.json.Value, key: str) -> 
 }
 
 priv fn antigravity_credits_fragment(original: std.json.Value) -> str {
-    let credits_val: std.json.Value = omega_notes.ai.field_value(original.clone(), "useG1Credits")
-    let credits_fallback: std.json.Value = omega_notes.ai.field_value(original.clone(), "useAiCredits")
+    let credits_val: std.json.Value = omega_notes.ai.field_value(original, "useG1Credits")
+    let credits_fallback: std.json.Value = omega_notes.ai.field_value(original, "useAiCredits")
     let credits_use: std.json.Value = if credits_val.is_null() { credits_fallback } else { credits_val }
     match credits_use.as_bool() {
         .Some(flag) => ",\"useG1Credits\":${flag}",
@@ -254,11 +254,11 @@ priv fn antigravity_object_field_fragment(original: std.json.Value, key: str) ->
 priv fn antigravity_settings_fields_from_value(original: std.json.Value) -> str {
     let extra_fields: str = ""
     for key in ["modelProvider", "model", "effort"] {
-        extra_fields.push(antigravity_model_field_fragment(original.clone(), key))
+        extra_fields.push(antigravity_model_field_fragment(original, key))
     }
-    extra_fields.push(antigravity_credits_fragment(original.clone()))
+    extra_fields.push(antigravity_credits_fragment(original))
     for key in ["gcp", "customModelsConfig"] {
-        extra_fields.push(antigravity_object_field_fragment(original.clone(), key))
+        extra_fields.push(antigravity_object_field_fragment(original, key))
     }
     extra_fields
 }
@@ -285,7 +285,7 @@ priv fn antigravity_apply_token_mode(dest: str) -> bool needs { std.sys.Fs } {
     if std.os.target() is .Windows {
         return true
     }
-    let token_fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(dest.clone(), std.sys.OpenHow.WriteOnly)?) } catch { std.sys.IoError { .. } => .None }
+    let token_fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(dest, std.sys.OpenHow.WriteOnly)?) } catch { std.sys.IoError { .. } => .None }
     match token_fd_opt {
         .Some(token_fd) => {
             let mode_ok: bool = try { std.sys.set_file_mode(token_fd, 0o600u32)?; true } catch { std.sys.IoError { .. } => false }
@@ -297,16 +297,16 @@ priv fn antigravity_apply_token_mode(dest: str) -> bool needs { std.sys.Fs } {
 }
 
 priv fn antigravity_copy_token(base: str, cli: str, token_name: str) -> (bool, bool) needs { std.sys.Fs } {
-    let token_path: str = std.path.join(std.path.join(base, "antigravity-cli"), token_name.clone())
+    let token_path: str = std.path.join(std.path.join(base, "antigravity-cli"), token_name)
     let token_read = read_limited_file(token_path)
     if !token_read.0 {
         return (false, false)
     }
     match token_read.1 {
         .Some(bytes) => {
-            let dest: str = std.path.join(cli, token_name.clone())
+            let dest: str = std.path.join(cli, token_name)
             let token_written: bool = try {
-                omega_notes.storage.atomic_write(dest.clone(), bytes)?
+                omega_notes.storage.atomic_write(dest, bytes)?
                 true
             } catch { omega_notes.storage.StorageError { .. } => false }
             if !token_written {
@@ -353,15 +353,15 @@ priv fn load_antigravity_profile(profile_base: Option<str>, cli: str) -> (bool, 
     let adc_json: str = ""
     match profile_base {
         .Some(base) => {
-            let (settings_ok, settings_fields) = antigravity_settings_extra_fields(base.clone())
+            let (settings_ok, settings_fields) = antigravity_settings_extra_fields(base)
             if !settings_ok { profile_ok = false }
             extra_fields = settings_fields
             for token_name in ["antigravity-oauth-token", "antigravity-oauth-token-unified", "antigravity-oauth-token-unified-session"] {
-                let (token_ok, is_unified) = antigravity_copy_token(base.clone(), cli.clone(), token_name)
+                let (token_ok, is_unified) = antigravity_copy_token(base, cli, token_name)
                 if !token_ok { profile_ok = false }
                 if is_unified { unified_token = true }
             }
-            let (cfg_ok, adc_value) = antigravity_adc_config(base.clone())
+            let (cfg_ok, adc_value) = antigravity_adc_config(base)
             if !cfg_ok { profile_ok = false }
             adc_json = adc_value
         },
@@ -375,7 +375,7 @@ priv fn antigravity_tool_permissions(purpose: str) -> (str, str, str) {
     let disabled: Vec<str> = Vec.new()
     let eager: Vec<str> = Vec.new()
     for name in agy_tool_names() {
-        if agy_allowed(purpose.clone(), name.clone()) {
+        if agy_allowed(purpose, name) {
             allow.push("\"mcp(omega/${name})\"")
             eager.push("\"${name}\":{\"eager\":true}")
         } else {
@@ -400,16 +400,16 @@ priv fn write_antigravity_config_files(
     extra_fields: str,
     adc_json: str,
 ) -> bool needs { std.sys.Fs } {
-    let (allow_json, disabled_json, eager_json) = antigravity_tool_permissions(purpose.clone())
+    let (allow_json, disabled_json, eager_json) = antigravity_tool_permissions(purpose)
     let settings: str = "{\"allowNonWorkspaceAccess\":false,\"permissions\":{\"deny\":[\"read_file(*)\",\"write_file(*)\",\"command(*)\",\"unsandboxed(*)\",\"read_url(*)\",\"execute_url(*)\"],\"allow\":${allow_json}}${extra_fields}}"
     let settings_path: str = std.path.join(cli, "settings.json")
     let wrote_settings: bool = try { omega_notes.storage.atomic_write(settings_path, std.bytes.of_str(settings))?; true } catch { omega_notes.storage.StorageError { .. } => false }
     let mcp_args: str = "[\"--ai-mcp\",${std.json.encode<str>(app_dir)},\"${vault_id}\",\"${bridge_port}\",${std.json.encode<str>(bridge_token)},${std.json.encode<str>(purpose.clone())}]"
     let mcp: str = "{\"mcpServers\":{\"omega\":{\"command\":${std.json.encode<str>(self_exe)},\"args\":${mcp_args},\"disabledTools\":${disabled_json},\"tools\":{${eager_json}}}}}"
-    let mcp_path: str = std.path.join(config.clone(), "mcp_config.json")
+    let mcp_path: str = std.path.join(config, "mcp_config.json")
     let wrote_mcp: bool = try { omega_notes.storage.atomic_write(mcp_path, std.bytes.of_str(mcp))?; true } catch { omega_notes.storage.StorageError { .. } => false }
-    let agents: str = std.path.join(config.clone(), "agents")
-    let agents_ok: bool = ensure_real_directory(agents.clone())
+    let agents: str = std.path.join(config, "agents")
+    let agents_ok: bool = ensure_real_directory(agents)
     let agent: str = "---\nname: omega\ndescription: Omega Notes vault assistant\nmainAgent: true\nsubagent: false\ninheritCustomizations: true\nexcludeDefaultComponents: true\ntools: []\nskills: []\nplugins: []\n---\n\n${omega_notes.ai.ai_instructions_for_purpose(purpose)}"
     let agent_path: str = std.path.join(agents, "omega.md")
     let wrote_agent: bool = try { omega_notes.storage.atomic_write(agent_path, std.bytes.of_str(agent))?; true } catch { omega_notes.storage.StorageError { .. } => false }
@@ -431,30 +431,30 @@ priv fn configure_antigravity(
     model_opt: Option<str>,
     profile_base: Option<str>,
 ) -> (bool, bool) needs { std.sys.Fs } {
-    let state: str = std.path.join(root.clone(), "state")
-    let config: str = std.path.join(state.clone(), "config")
-    let cli: str = std.path.join(state.clone(), "antigravity-cli")
-    if !ensure_real_directory(state.clone()) || !ensure_real_directory(config.clone()) || !ensure_real_directory(cli.clone()) {
-        let _ = clean_antigravity_root(root.clone())
+    let state: str = std.path.join(root, "state")
+    let config: str = std.path.join(state, "config")
+    let cli: str = std.path.join(state, "antigravity-cli")
+    if !ensure_real_directory(state) || !ensure_real_directory(config) || !ensure_real_directory(cli) {
+        let _ = clean_antigravity_root(root)
         return (false, false)
     }
-    match antigravity_hooks_ready(config.clone()) {
+    match antigravity_hooks_ready(config) {
         .Some(true) => {},
         .Some(false) => {
-            let _ = clean_antigravity_root(root.clone())
+            let _ = clean_antigravity_root(root)
             return (false, false)
         },
         .None => return (false, false),
     }
-    let (profile_ok, unified_token, extra_fields, adc_json) = load_antigravity_profile(profile_base, cli.clone())
+    let (profile_ok, unified_token, extra_fields, adc_json) = load_antigravity_profile(profile_base, cli)
     if !profile_ok {
-        let _ = clean_antigravity_root(root.clone())
+        let _ = clean_antigravity_root(root)
         return (false, false)
     }
     let _ = model_opt
     let ok: bool = write_antigravity_config_files(config, cli, self_exe, app_dir, vault_id, bridge_port, bridge_token, purpose, extra_fields, adc_json)
     if !ok {
-        let _ = clean_antigravity_root(root.clone())
+        let _ = clean_antigravity_root(root)
     }
     (ok, unified_token)
 }
@@ -491,7 +491,7 @@ pub fn claude_error_code(kind: str, message: str) -> str {
 }
 
 priv fn claude_result_error_code(value: std.json.Value, detail: str) -> str {
-    let status: u64 = match omega_notes.ai.field_value(value.clone(), "api_error_status").as_u64() {
+    let status: u64 = match omega_notes.ai.field_value(value, "api_error_status").as_u64() {
         .Some(code) => code,
         .None => 0u64,
     }
@@ -519,7 +519,7 @@ priv fn claude_message_text(message: std.json.Value) -> str {
             let idx: u64 = 0u64
             while idx < items.len() {
                 let block: std.json.Value = items.get(idx)
-                if omega_notes.ai.field_str(block.clone(), "type") == "text" {
+                if omega_notes.ai.field_str(block, "type") == "text" {
                     let text: str = omega_notes.ai.field_str(block, "text")
                     if !text.is_empty() {
                         if !out.is_empty() { out.push("\n") }
@@ -536,7 +536,7 @@ priv fn claude_message_text(message: std.json.Value) -> str {
 
 priv fn claude_result_error_detail(value: std.json.Value) -> str {
     let out: str = ""
-    let errors_val: std.json.Value = omega_notes.ai.field_value(value.clone(), "errors")
+    let errors_val: std.json.Value = omega_notes.ai.field_value(value, "errors")
     match errors_val {
         std.json.Value.List { items } => {
             let idx: u64 = 0u64
@@ -555,14 +555,14 @@ priv fn claude_result_error_detail(value: std.json.Value) -> str {
         _ => {},
     }
     if !out.is_empty() { return out }
-    let result_text: str = omega_notes.ai.field_str(value.clone(), "result")
+    let result_text: str = omega_notes.ai.field_str(value, "result")
     if !result_text.is_empty() { return result_text }
     let subtype: str = omega_notes.ai.field_str(value, "subtype")
     if subtype.is_empty() { "Request failed" } else { subtype }
 }
 
 priv fn claude_mcp_failed(value: std.json.Value) -> bool {
-    let errors: std.json.Value = omega_notes.ai.field_value(value.clone(), "mcp_server_errors")
+    let errors: std.json.Value = omega_notes.ai.field_value(value, "mcp_server_errors")
     match errors {
         std.json.Value.List { items } => if items.len() > 0u64 { return true },
         _ => {},
@@ -574,7 +574,7 @@ priv fn claude_mcp_failed(value: std.json.Value) -> bool {
             let idx: u64 = 0u64
             while idx < items.len() {
                 let server: std.json.Value = items.get(idx)
-                if omega_notes.ai.field_str(server.clone(), "name") == "omega" {
+                if omega_notes.ai.field_str(server, "name") == "omega" {
                     found = true
                     let status: str = omega_notes.ai.field_str(server, "status")
                     if status == "failed" || status == "needs-auth" || status == "disabled" {
@@ -590,7 +590,7 @@ priv fn claude_mcp_failed(value: std.json.Value) -> bool {
 }
 
 pub fn antigravity_error_code(message: str) -> str {
-    let lowered: str = std.text.ascii_lower_str(message.clone())
+    let lowered: str = std.text.ascii_lower_str(message)
     if lowered.contains("invalid utf-8") || lowered.contains("invalid utf8") {
         "AI_ANTIGRAVITY_ENCODING_FAILED"
     } else if lowered.contains("mcp") && (lowered.contains("failed") || lowered.contains("error") || lowered.contains("could not")) {
@@ -633,6 +633,7 @@ priv fn user_line(provider: str, text: str) -> str {
     }
 }
 
+@derive(Copy)
 priv enum BridgeRead {
     Data { len: u64 },
     WouldBlock,
@@ -670,12 +671,12 @@ priv fn bridge_dispatch_message(
     active_purpose: str,
     connection_id: str,
     link_answers: std.sync.Channel<str>,
-) -> str needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Env } {
-    let token: str = omega_notes.ai.field_str(message.clone(), "token")
+) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Env } {
+    let token: str = omega_notes.ai.field_str(message, "token")
     if token != bridge_token {
         return bridge_error_response("AI_CANCELLED")
     }
-    let tool: str = omega_notes.ai.field_str(message.clone(), "tool")
+    let tool: str = omega_notes.ai.field_str(message, "tool")
     let args: std.json.Value = omega_notes.ai.field_value(message, "arguments")
     let result: Result<std.json.Value, str> = if tool == "link_note_mentions" {
         if active_purpose != "chat" && !active_purpose.is_empty() {
@@ -703,7 +704,7 @@ priv fn bridge_response_for_line(
     active_purpose: str,
     connection_id: str,
     link_answers: std.sync.Channel<str>,
-) -> str needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Env } {
+) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Env } {
     match line_read {
         .Missing => bridge_error_response("AI_PROTOCOL_ERROR"),
         .Malformed => bridge_error_response("AI_PROTOCOL_ERROR"),
@@ -764,11 +765,11 @@ priv fn cli_handle_send_command(
     requests: std.sync.Channel<str>,
     responses: std.sync.Sink<str>,
 ) -> () needs { std.sys.Process, std.sys.Clock } {
-    let (req_provider, req_vault, req_id, text, req_model_opt) = session_send_fields(request.args.clone())
-    let req_effort_opt: Option<str> = match omega_notes.ai.field_value(request.args.clone(), "effort").as_str() { .Some(v) => if v.is_empty() { .None } else { .Some(v) }, .None => .None }
-    let req_purpose_raw: str = match omega_notes.ai.field_value(request.args.clone(), "purpose").as_str() { .Some(v) => v, .None => "chat" }
+    let (req_provider, req_vault, req_id, text, req_model_opt) = session_send_fields(request.args)
+    let req_effort_opt: Option<str> = match omega_notes.ai.field_value(request.args, "effort").as_str() { .Some(v) => if v.is_empty() { .None } else { .Some(v) }, .None => .None }
+    let req_purpose_raw: str = match omega_notes.ai.field_value(request.args, "purpose").as_str() { .Some(v) => v, .None => "chat" }
     let req_purpose: str = if req_purpose_raw.is_empty() { "chat" } else { req_purpose_raw }
-    if text.trim().is_empty() || text.len() > 32_000u64 || !omega_notes.ai.canonical_uuid(req_id.clone()) {
+    if text.trim().is_empty() || text.len() > 32_000u64 || !omega_notes.ai.canonical_uuid(req_id) {
         queue_push(responses, error_line(request.id, "AI_INVALID_MESSAGE"))
     } else if state.busy {
         queue_push(responses, error_line(request.id, "AI_BUSY"))
@@ -776,7 +777,7 @@ priv fn cli_handle_send_command(
         let _ = requests.send(move raw.clone())
         state.active = false
     } else {
-        let wrote_turn: bool = write_proc_line(mut proc, user_line(provider.clone(), text.trim().clone()))
+        let wrote_turn: bool = write_proc_line(mut proc, user_line(provider, text.trim().clone()))
         if !wrote_turn {
             queue_push(responses, error_line(request.id, "AI_SEND_FAILED"))
             state.active = false
@@ -802,10 +803,10 @@ priv fn cli_handle_cancel_command(
     vault_id: str,
     responses: std.sync.Sink<str>,
 ) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
-    let req_id_opt: Option<str> = match omega_notes.ai.field_value(request.args.clone(), "requestId").as_str() { .Some(v) => .Some(v), .None => .None }
+    let req_id_opt: Option<str> = match omega_notes.ai.field_value(request.args, "requestId").as_str() { .Some(v) => .Some(v), .None => .None }
     let matches: bool = state.busy && !state.active_request.is_empty() && match req_id_opt { .Some(id) => id == state.active_request, .None => true }
     if matches {
-        emit_completed(connection_id.clone(), vault_id.clone(), state.active_request.clone(), "interrupted", false, "", "")
+        emit_completed(connection_id, vault_id, state.active_request, "interrupted", false, "", "")
         queue_push(responses, request_line(request.id, "null"))
         state.active = false
     } else {
@@ -858,7 +859,7 @@ priv fn cli_process_requests(
             .Some(raw) => {
                 let parsed_opt: Option<omega_notes.ai.sessions.SessionRequest> = try { .Some(std.json.decode<omega_notes.ai.sessions.SessionRequest>(raw.clone())?) } catch { std.json.Bad { .. } => .None }
                 match parsed_opt {
-                    .Some(request) => cli_handle_command(mut state, mut proc, raw, request, provider.clone(), vault_id.clone(), connection_id.clone(), purpose.clone(), model.clone(), effort.clone(), requests, responses),
+                    .Some(request) => cli_handle_command(mut state, mut proc, raw, request, provider, vault_id, connection_id, purpose, model, effort, requests, responses),
                     .None => {},
                 }
             },
@@ -873,12 +874,12 @@ priv fn cli_handle_claude_system(
     connection_id: str,
     vault_id: str,
 ) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
-    if omega_notes.ai.field_str(value.clone(), "subtype") == "init" && claude_mcp_failed(value.clone()) {
+    if omega_notes.ai.field_str(value, "subtype") == "init" && claude_mcp_failed(value) {
         state.completed = true
         state.failed = true
         state.error_code = "AI_CLAUDE_MCP_FAILED"
         state.error_detail = ""
-        emit_completed(connection_id.clone(), vault_id.clone(), state.active_request.clone(), "failed", true, "AI_CLAUDE_MCP_FAILED", "")
+        emit_completed(connection_id, vault_id, state.active_request, "failed", true, "AI_CLAUDE_MCP_FAILED", "")
         state.busy = false
         state.active = false
     }
@@ -890,25 +891,25 @@ priv fn cli_handle_claude_stream_event(
     connection_id: str,
     vault_id: str,
 ) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
-    if !omega_notes.ai.field_value(value.clone(), "parent_tool_use_id").is_null() {
+    if !omega_notes.ai.field_value(value, "parent_tool_use_id").is_null() {
         return
     }
-    let event_val: std.json.Value = omega_notes.ai.field_value(value.clone(), "event")
-    let et: str = omega_notes.ai.field_str(event_val.clone(), "type")
+    let event_val: std.json.Value = omega_notes.ai.field_value(value, "event")
+    let et: str = omega_notes.ai.field_str(event_val, "type")
     if et == "message_start" {
-        let msg: std.json.Value = omega_notes.ai.field_value(event_val.clone(), "message")
+        let msg: std.json.Value = omega_notes.ai.field_value(event_val, "message")
         let mid: str = omega_notes.ai.field_str(msg, "id")
         state.message_id = if mid.is_empty() { "answer" } else { mid }
     }
-    let delta_val: std.json.Value = omega_notes.ai.field_value(event_val.clone(), "delta")
-    if omega_notes.ai.field_str(delta_val.clone(), "type") != "text_delta" {
+    let delta_val: std.json.Value = omega_notes.ai.field_value(event_val, "delta")
+    if omega_notes.ai.field_str(delta_val, "type") != "text_delta" {
         return
     }
     let text: str = omega_notes.ai.field_str(delta_val, "text")
     if !text.is_empty() { state.answered = true }
     let index: u64 = match omega_notes.ai.field_value(event_val, "index").as_u64() { .Some(v) => v, .None => 0u64 }
     let item_id: str = "${state.message_id.clone()}:${index}"
-    emit_event(connection_id.clone(), vault_id.clone(), state.active_request.clone(), "delta", "\"itemId\":${std.json.encode<str>(item_id)},\"text\":${std.json.encode<str>(text)}")
+    emit_event(connection_id, vault_id, state.active_request, "delta", "\"itemId\":${std.json.encode<str>(item_id)},\"text\":${std.json.encode<str>(text)}")
 }
 
 priv fn cli_handle_claude_assistant(
@@ -917,22 +918,22 @@ priv fn cli_handle_claude_assistant(
     connection_id: str,
     vault_id: str,
 ) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
-    if !omega_notes.ai.field_value(value.clone(), "parent_tool_use_id").is_null() {
+    if !omega_notes.ai.field_value(value, "parent_tool_use_id").is_null() {
         return
     }
-    let err_val: std.json.Value = omega_notes.ai.field_value(value.clone(), "error")
+    let err_val: std.json.Value = omega_notes.ai.field_value(value, "error")
     if !err_val.is_null() {
         let kind: str = err_val.as_str() ?? ""
-        let msg_val: std.json.Value = omega_notes.ai.field_value(value.clone(), "message")
+        let msg_val: std.json.Value = omega_notes.ai.field_value(value, "message")
         let block_detail: str = claude_message_text(msg_val)
-        let detail: str = if !block_detail.is_empty() { block_detail } else if !kind.is_empty() { kind.clone() } else { omega_notes.ai.field_str(value.clone(), "error") }
+        let detail: str = if !block_detail.is_empty() { block_detail } else if !kind.is_empty() { kind.clone() } else { omega_notes.ai.field_str(value, "error") }
         state.failed = true
-        state.error_code = claude_error_code(kind, detail.clone())
+        state.error_code = claude_error_code(kind, detail)
         state.error_detail = detail
         return
     }
-    let msg: std.json.Value = omega_notes.ai.field_value(value.clone(), "message")
-    let mid: str = omega_notes.ai.field_str(msg.clone(), "id")
+    let msg: std.json.Value = omega_notes.ai.field_value(value, "message")
+    let mid: str = omega_notes.ai.field_str(msg, "id")
     let id_use: str = if mid.is_empty() { "answer" } else { mid }
     let content: std.json.Value = omega_notes.ai.field_value(msg, "content")
     match content {
@@ -940,11 +941,11 @@ priv fn cli_handle_claude_assistant(
             let ci: u64 = 0u64
             while ci < items.len() {
                 let block: std.json.Value = items.get(ci)
-                if omega_notes.ai.field_str(block.clone(), "type") == "text" {
+                if omega_notes.ai.field_str(block, "type") == "text" {
                     let text: str = omega_notes.ai.field_str(block, "text")
                     if !text.is_empty() { state.answered = true }
                     let item_id: str = "${id_use.clone()}:${ci}"
-                    emit_event(connection_id.clone(), vault_id.clone(), state.active_request.clone(), "message", "\"itemId\":${std.json.encode<str>(item_id)},\"text\":${std.json.encode<str>(text)}")
+                    emit_event(connection_id, vault_id, state.active_request, "message", "\"itemId\":${std.json.encode<str>(item_id)},\"text\":${std.json.encode<str>(text)}")
                 }
                 ci += 1u64
             }
@@ -960,19 +961,19 @@ priv fn cli_handle_claude_result(
     vault_id: str,
 ) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     state.completed = true
-    let is_error: bool = omega_notes.ai.field_value(value.clone(), "is_error").as_bool() == .Some(true)
+    let is_error: bool = omega_notes.ai.field_value(value, "is_error").as_bool() == .Some(true)
     if is_error {
         state.failed = true
         if state.error_code.is_empty() {
-            let detail: str = claude_result_error_detail(value.clone())
-            state.error_code = claude_result_error_code(value.clone(), detail.clone())
+            let detail: str = claude_result_error_detail(value)
+            state.error_code = claude_result_error_code(value, detail)
             state.error_detail = detail
         }
     } else if !state.answered && !state.failed {
-        let text: str = omega_notes.ai.field_str(value.clone(), "result")
+        let text: str = omega_notes.ai.field_str(value, "result")
         if !text.is_empty() {
             state.answered = true
-            emit_event(connection_id.clone(), vault_id.clone(), state.active_request.clone(), "message", "\"itemId\":\"answer\",\"text\":${std.json.encode<str>(text)}")
+            emit_event(connection_id, vault_id, state.active_request, "message", "\"itemId\":\"answer\",\"text\":${std.json.encode<str>(text)}")
         }
     }
     if !state.failed && !state.answered {
@@ -985,7 +986,7 @@ priv fn cli_handle_claude_result(
     } else {
         ""
     }
-    emit_completed(connection_id.clone(), vault_id.clone(), state.active_request.clone(), if failed_final { "failed" } else { "completed" }, failed_final, ec, state.error_detail.clone())
+    emit_completed(connection_id, vault_id, state.active_request, if failed_final { "failed" } else { "completed" }, failed_final, ec, state.error_detail)
     state.busy = false
 }
 
@@ -995,7 +996,7 @@ priv fn cli_handle_claude_value(
     connection_id: str,
     vault_id: str,
 ) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
-    let vtype: str = omega_notes.ai.field_str(value.clone(), "type")
+    let vtype: str = omega_notes.ai.field_str(value, "type")
     if vtype == "system" {
         cli_handle_claude_system(mut state, value, connection_id, vault_id)
     } else if vtype == "stream_event" {
@@ -1013,11 +1014,11 @@ priv fn cli_handle_antigravity_step(
     connection_id: str,
     vault_id: str,
 ) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
-    let step: std.json.Value = omega_notes.ai.field_value(value.clone(), "step_update")
-    if omega_notes.ai.field_str(step.clone(), "step_type") == "agent_response" {
+    let step: std.json.Value = omega_notes.ai.field_value(value, "step_update")
+    if omega_notes.ai.field_str(step, "step_type") == "agent_response" {
         let text: str = omega_notes.ai.field_str(step, "text_delta")
         if !text.trim().is_empty() { state.answered = true }
-        emit_event(connection_id.clone(), vault_id.clone(), state.active_request.clone(), "delta", "\"itemId\":\"answer\",\"text\":${std.json.encode<str>(text)}")
+        emit_event(connection_id, vault_id, state.active_request, "delta", "\"itemId\":\"answer\",\"text\":${std.json.encode<str>(text)}")
     }
 }
 
@@ -1028,18 +1029,18 @@ priv fn cli_handle_antigravity_result(
     vault_id: str,
 ) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     state.completed = true
-    let result_val: std.json.Value = omega_notes.ai.field_value(value.clone(), "result")
-    let status: str = omega_notes.ai.field_str(result_val.clone(), "status")
+    let result_val: std.json.Value = omega_notes.ai.field_value(value, "result")
+    let status: str = omega_notes.ai.field_str(result_val, "status")
     if status != "SUCCESS" {
         state.failed = true
         let msg: str = omega_notes.ai.field_str(result_val, "error")
-        state.error_code = antigravity_error_code(msg.clone())
+        state.error_code = antigravity_error_code(msg)
         state.error_detail = if msg.is_empty() { "Antigravity request failed" } else { msg }
     } else {
         let text: str = omega_notes.ai.field_str(result_val, "response")
         state.answered = !text.trim().is_empty()
         if !text.is_empty() {
-            emit_event(connection_id.clone(), vault_id.clone(), state.active_request.clone(), "message", "\"itemId\":\"answer\",\"text\":${std.json.encode<str>(text)}")
+            emit_event(connection_id, vault_id, state.active_request, "message", "\"itemId\":\"answer\",\"text\":${std.json.encode<str>(text)}")
         }
     }
     if !state.failed && !state.answered {
@@ -1051,7 +1052,7 @@ priv fn cli_handle_antigravity_result(
     } else {
         ""
     }
-    emit_completed(connection_id.clone(), vault_id.clone(), state.active_request.clone(), if state.failed { "failed" } else { "completed" }, state.failed, ec, state.error_detail.clone())
+    emit_completed(connection_id, vault_id, state.active_request, if state.failed { "failed" } else { "completed" }, state.failed, ec, state.error_detail)
     state.busy = false
 }
 
@@ -1061,7 +1062,7 @@ priv fn cli_handle_antigravity_value(
     connection_id: str,
     vault_id: str,
 ) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
-    let event_type: str = omega_notes.ai.field_str(value.clone(), "event")
+    let event_type: str = omega_notes.ai.field_str(value, "event")
     if event_type == "step_update" {
         cli_handle_antigravity_step(mut state, value, connection_id, vault_id)
     } else if event_type == "result" {
@@ -1102,7 +1103,7 @@ priv fn cli_process_pending_lines(
         current = split.1
         match split.0 {
             .None => lines_done = true,
-            .Some(line_text) => cli_process_stream_line(mut state, line_text, provider.clone(), connection_id.clone(), vault_id.clone()),
+            .Some(line_text) => cli_process_stream_line(mut state, line_text, provider, connection_id, vault_id),
         }
     }
     current
@@ -1125,7 +1126,7 @@ priv fn cli_handle_proc_closed(
 ) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     if state.busy && !state.completed && !state.active_request.is_empty() {
         let closed_code: str = if provider == "claude" { "AI_CLAUDE_CLI_FAILED" } else { "AI_REQUEST_FAILED" }
-        emit_completed(connection_id.clone(), vault_id.clone(), state.active_request.clone(), "failed", true, closed_code, "")
+        emit_completed(connection_id, vault_id, state.active_request, "failed", true, closed_code, "")
     }
     state.active = false
 }
@@ -1182,30 +1183,30 @@ priv fn cli_session_loop(
         turn_started: std.sys.Clock.now(),
     }
     let pending: std.bytes.Bytes = std.bytes.Bytes.new()
-    let wrote: bool = write_proc_line(mut proc, user_line(provider.clone(), first_text.clone()))
+    let wrote: bool = write_proc_line(mut proc, user_line(provider, first_text))
     if !wrote {
-        emit_completed(connection_id.clone(), vault_id.clone(), state.active_request.clone(), "failed", true, "AI_SEND_FAILED", "")
+        emit_completed(connection_id, vault_id, state.active_request, "failed", true, "AI_SEND_FAILED", "")
         proc.abort()
         return listener
     }
     while state.active && !stop_requested(stop) {
         if cli_turn_expired(state.busy, state.completed, state.turn_started) {
-            emit_completed(connection_id.clone(), vault_id.clone(), state.active_request.clone(), "failed", true, "AI_TIMEOUT", "")
+            emit_completed(connection_id, vault_id, state.active_request, "failed", true, "AI_TIMEOUT", "")
             state.active = false
             break
         }
-        cli_accept_bridge(listener, app.clone(), vault_id.clone(), state.active_request.clone(), purpose.clone(), connection_id.clone(), link_answers, bridge_token.clone())
-        cli_process_requests(mut state, mut proc, provider.clone(), vault_id.clone(), connection_id.clone(), purpose.clone(), model.clone(), effort.clone(), requests, responses)
+        cli_accept_bridge(listener, app, vault_id, state.active_request, purpose, connection_id, link_answers, bridge_token)
+        cli_process_requests(mut state, mut proc, provider, vault_id, connection_id, purpose, model, effort, requests, responses)
         if !state.active || stop_requested(stop) { break }
         let read_state: BridgeRead = read_proc_state(mut proc, mut pending)
         match read_state {
             .Data { len } => {
                 let _ = len
-                pending = cli_process_pending_lines(mut state, move pending, provider.clone(), connection_id.clone(), vault_id.clone())
+                pending = cli_process_pending_lines(mut state, move pending, provider, connection_id, vault_id)
             },
             .WouldBlock => {},
             .Closed => {
-                cli_handle_proc_closed(mut state, provider.clone(), connection_id.clone(), vault_id.clone())
+                cli_handle_proc_closed(mut state, provider, connection_id, vault_id)
                 break
             },
         }
@@ -1218,7 +1219,7 @@ priv fn cli_session_loop(
 priv fn claude_allowed_tools(purpose: str) -> str {
     let allowed: str = ""
     for tool_name in agy_tool_names() {
-        if agy_allowed(purpose.clone(), tool_name.clone()) {
+        if agy_allowed(purpose, tool_name) {
             if !allowed.is_empty() { allowed.push(",") }
             allowed.push("mcp__omega__")
             allowed.push(tool_name)
@@ -1249,8 +1250,8 @@ priv fn build_claude_cli_args(
     effort_opt: Option<str>,
 ) -> Vec<str> {
     let args: Vec<str> = Vec.new()
-    let mcp: str = claude_mcp_config(self_exe, app_dir, vault_id, bridge_port, bridge_token, purpose.clone())
-    let allowed: str = claude_allowed_tools(purpose.clone())
+    let mcp: str = claude_mcp_config(self_exe, app_dir, vault_id, bridge_port, bridge_token, purpose)
+    let allowed: str = claude_allowed_tools(purpose)
     args.push("--restricted")
     args.push("--disable-slash-commands")
     args.push("--settings")
@@ -1271,7 +1272,7 @@ priv fn build_claude_cli_args(
     args.push("--allowedTools")
     args.push(allowed)
     args.push("--system-prompt")
-    args.push(omega_notes.ai.ai_instructions_for_purpose(purpose.clone()))
+    args.push(omega_notes.ai.ai_instructions_for_purpose(purpose))
     args.push("--mcp-config")
     args.push(mcp)
     match model_opt.clone() { .Some(m) => { args.push("--model"); args.push(m) }, .None => {} }
@@ -1291,9 +1292,9 @@ priv fn build_antigravity_cli_args(root: str, model_opt: Option<str>) -> Vec<str
     args.push("--print-timeout")
     args.push("15m")
     args.push("--gemini_dir")
-    args.push(std.path.join(root.clone(), "state"))
+    args.push(std.path.join(root, "state"))
     args.push("--log-file")
-    args.push(std.path.join(root.clone(), "cli.log"))
+    args.push(std.path.join(root, "cli.log"))
     match model_opt.clone() { .Some(m) => if !m.is_empty() { args.push("--model"); args.push(m) }, .None => {} }
     args
 }
@@ -1336,11 +1337,11 @@ priv fn cli_worker_spawn_opencode(
     bridge_token: str,
     stop: Shared<Mutex<u64>>,
 ) -> std.os.Fd needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net, std.sys.Env } {
-    if !opencode_model_valid(model_opt.clone()) {
+    if !opencode_model_valid(model_opt) {
         queue_push(responses, error_line(cmd_id, "AI_OPENCODE_MODELS_UNAVAILABLE"))
         return listener
     }
-    if text.trim().is_empty() || text.len() > 32_000u64 || !omega_notes.ai.canonical_uuid(request_id.clone()) {
+    if text.trim().is_empty() || text.len() > 32_000u64 || !omega_notes.ai.canonical_uuid(request_id) {
         queue_push(responses, error_line(cmd_id, "AI_INVALID_MESSAGE"))
         return listener
     }
@@ -1418,13 +1419,13 @@ priv fn cli_worker_spawn_stream(
     let mut_setup_ok: bool = true
     let args: Vec<str> = if provider_id == "claude" {
         command.env = .Some(omega_notes.ai.claude_env())
-        build_claude_cli_args(self_exe, app_dir, vault_id, bridge_port, bridge_token, purpose, model_opt.clone(), effort_opt.clone())
+        build_claude_cli_args(self_exe, app_dir, vault_id, bridge_port, bridge_token, purpose, model_opt, effort_opt)
     } else {
-        let _ = clean_antigravity_root(root.clone())
-        let configured = configure_antigravity(root.clone(), self_exe, app_dir, vault_id, bridge_port, bridge_token.clone(), purpose, model_opt.clone(), agy_profile.clone())
+        let _ = clean_antigravity_root(root)
+        let configured = configure_antigravity(root, self_exe, app_dir, vault_id, bridge_port, bridge_token, purpose, model_opt, agy_profile)
         mut_setup_ok = configured.0
         command.env = .Some(antigravity_env(agy_env, configured.1))
-        build_antigravity_cli_args(root.clone(), model_opt.clone())
+        build_antigravity_cli_args(root, model_opt)
     }
     if !mut_setup_ok {
         queue_push(responses, error_line(cmd_id, "AI_STORAGE_FAILED"))
@@ -1454,20 +1455,20 @@ priv fn cli_worker_handle_send(
         queue_push(responses, error_line(request.id, "AI_NOT_FOUND"))
         return listener
     }
-    let vault_id: str = omega_notes.ai.field_str(request.args.clone(), "vaultId")
-    let request_id: str = omega_notes.ai.field_str(request.args.clone(), "requestId")
-    let text: str = omega_notes.ai.field_str(request.args.clone(), "text")
-    let connection_id: str = omega_notes.ai.field_str(request.args.clone(), "connectionId")
-    let model_opt: Option<str> = match omega_notes.ai.field_value(request.args.clone(), "model").as_str() { .Some(v) => if v.is_empty() { .None } else { .Some(v) }, .None => .None }
-    let effort_opt: Option<str> = match omega_notes.ai.field_value(request.args.clone(), "effort").as_str() { .Some(v) => if v.is_empty() { .None } else { .Some(v) }, .None => .None }
-    let purpose_raw: str = match omega_notes.ai.field_value(request.args.clone(), "purpose").as_str() { .Some(v) => v, .None => "chat" }
+    let vault_id: str = omega_notes.ai.field_str(request.args, "vaultId")
+    let request_id: str = omega_notes.ai.field_str(request.args, "requestId")
+    let text: str = omega_notes.ai.field_str(request.args, "text")
+    let connection_id: str = omega_notes.ai.field_str(request.args, "connectionId")
+    let model_opt: Option<str> = match omega_notes.ai.field_value(request.args, "model").as_str() { .Some(v) => if v.is_empty() { .None } else { .Some(v) }, .None => .None }
+    let effort_opt: Option<str> = match omega_notes.ai.field_value(request.args, "effort").as_str() { .Some(v) => if v.is_empty() { .None } else { .Some(v) }, .None => .None }
+    let purpose_raw: str = match omega_notes.ai.field_value(request.args, "purpose").as_str() { .Some(v) => v, .None => "chat" }
     let purpose: str = if purpose_raw.is_empty() { "chat" } else { purpose_raw }
-    if text.trim().is_empty() || text.len() > 32_000u64 || !omega_notes.ai.canonical_uuid(request_id.clone()) || !valid_cli_flag_value(model_opt.clone()) || !valid_cli_flag_value(effort_opt.clone()) {
+    if text.trim().is_empty() || text.len() > 32_000u64 || !omega_notes.ai.canonical_uuid(request_id) || !valid_cli_flag_value(model_opt) || !valid_cli_flag_value(effort_opt) {
         queue_push(responses, error_line(request.id, "AI_INVALID_MESSAGE"))
         return listener
     }
-    let app_dir: str = try { omega_notes.app.runtime.app_directory(app.clone())? } catch { omega_notes.app.runtime.RuntimeError { .. } => "" }
-    let workspace_opt: Option<str> = resolve_cli_workspace(app_dir.clone(), vault_id.clone(), provider_id.clone(), purpose.clone(), request_id.clone())
+    let app_dir: str = try { omega_notes.app.runtime.app_directory(app)? } catch { omega_notes.app.runtime.RuntimeError { .. } => "" }
+    let workspace_opt: Option<str> = resolve_cli_workspace(app_dir, vault_id, provider_id, purpose, request_id)
     if workspace_opt is .None {
         queue_push(responses, error_line(request.id, "AI_INVALID_VAULT"))
         return listener
@@ -1476,11 +1477,11 @@ priv fn cli_worker_handle_send(
     let first_prompt: str = if provider_id == "opencode" {
         text.trim().clone()
     } else {
-        prompt_with_history(app.clone(), vault_id.clone(), provider_id.clone(), request_id.clone(), purpose.clone(), text.trim().clone())
+        prompt_with_history(app, vault_id, provider_id, request_id, purpose, text.trim().clone())
     }
     let program: str = program_opt ?? ""
     if provider_id == "opencode" {
-        return cli_worker_spawn_opencode(move listener, program, self_exe.clone(), app_dir.clone(), vault_id.clone(), connection_id.clone(), root, model_opt.clone(), purpose.clone(), request.id, request_id.clone(), text.clone(), first_prompt, app.clone(), requests, responses, link_answers, bridge_port, bridge_token.clone(), stop)
+        return cli_worker_spawn_opencode(move listener, program, self_exe, app_dir, vault_id, connection_id, root, model_opt, purpose, request.id, request_id, text, first_prompt, app, requests, responses, link_answers, bridge_port, bridge_token, stop)
     }
     cli_worker_spawn_stream(move listener, provider_id, program, self_exe, app_dir, vault_id, connection_id, root, model_opt, effort_opt, purpose, request.id, request_id, first_prompt, app, requests, responses, link_answers, bridge_port, bridge_token, stop, agy_profile, agy_env)
 }
@@ -1511,7 +1512,7 @@ priv fn cli_worker_process_request(
         queue_push(responses, error_line(request.id, "AI_UNKNOWN_COMMAND"))
         return listener
     }
-    let provider_id: str = omega_notes.ai.field_str(request.args.clone(), "providerId")
+    let provider_id: str = omega_notes.ai.field_str(request.args, "providerId")
     if provider_id != "claude" && provider_id != "antigravity" && provider_id != "opencode" {
         queue_push(responses, error_line(request.id, "AI_INVALID_PROVIDER"))
         return listener

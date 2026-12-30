@@ -135,7 +135,7 @@ pub fn validate_catalog(catalog: PdfCatalog) -> bool {
     }
     let ids: Set<str> = Set.new<str>()
     for doc in catalog.documents {
-        if !canonical_uuid(doc.id) || ids.contains(doc.id.clone()) || doc.title.trim().is_empty()
+        if !canonical_uuid(doc.id) || ids.contains(doc.id) || doc.title.trim().is_empty()
             || char_count(doc.title) > MAX_TITLE_CHARS || doc.size_bytes == 0 || doc.size_bytes > MAX_PDF_BYTES
             || doc.last_page == 0 || doc.page_count > 1_000_000
             || (doc.page_count > 0 && doc.last_page > doc.page_count)
@@ -161,14 +161,14 @@ pub fn read_catalog(root: str) -> PdfCatalog needs { std.sys.Fs } fails { omega_
         std.Malformed { .. } => fail perr("PDF_STORAGE_FAILED"),
     }
     let catalog: PdfCatalog = try { std.json.decode<PdfCatalog>(text)? } catch { std.json.Bad { .. } => fail perr("PDF_STORAGE_FAILED") }
-    if !validate_catalog(catalog.clone()) {
+    if !validate_catalog(catalog) {
         fail perr("PDF_STORAGE_FAILED")
     }
     catalog
 }
 
 pub fn write_catalog(root: str, catalog: PdfCatalog) needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
-    if !validate_catalog(catalog.clone()) {
+    if !validate_catalog(catalog) {
         fail perr("PDF_STORAGE_FAILED")
     }
     let encoded: str = std.json.encode<PdfCatalog>(catalog.clone())
@@ -296,7 +296,7 @@ priv fn load_pdf_for_update(
     let root: str = vault_root(app, vault_id)?
     let catalog: PdfCatalog = read_catalog(root)?
     let documents: Vec<PdfDocument> = catalog.documents
-    let idx: u64 = pdf_document_index(documents.clone(), document_id)?
+    let idx: u64 = pdf_document_index(documents, document_id)?
     let old: PdfDocument = documents[idx].clone()
     (root, documents, idx, old)
 }
@@ -318,7 +318,7 @@ pub fn delete_pdf_document(app: omega_notes.app.runtime.AppContext, vault_id: st
     let root: str = vault_root(app, vault_id)?
     let catalog: PdfCatalog = read_catalog(root)?
     let documents: Vec<PdfDocument> = catalog.documents
-    let idx: u64 = pdf_document_index(documents.clone(), document_id.clone())?
+    let idx: u64 = pdf_document_index(documents, document_id)?
     let directory: str = pdf_directory(root, false)?
     let original: str = std.path.join(directory, "${document_id}.pdf")
     let original_highlights: str = std.path.join(directory, "${document_id}${HIGHLIGHTS_SUFFIX}")
@@ -358,7 +358,7 @@ pub fn validate_highlights(highlights: Vec<PdfHighlight>, page_count: u32) -> bo
     }
     let ids: Set<str> = Set.new<str>()
     for highlight in highlights {
-        if !canonical_uuid(highlight.id) || ids.contains(highlight.id.clone())
+        if !canonical_uuid(highlight.id) || ids.contains(highlight.id)
             || highlight.page == 0 || highlight.page > 1_000_000
             || (page_count > 0 && highlight.page > page_count)
             || highlight.text.trim().is_empty() || char_count(highlight.text) > MAX_HIGHLIGHT_TEXT_CHARS
@@ -414,18 +414,18 @@ pub fn read_pdf_highlights(app: omega_notes.app.runtime.AppContext, vault_id: st
         std.Malformed { .. } => fail perr("PDF_HIGHLIGHTS_INVALID"),
     }
     let file: PdfHighlightsFile = try { std.json.decode<PdfHighlightsFile>(text)? } catch { std.json.Bad { .. } => fail perr("PDF_HIGHLIGHTS_INVALID") }
-    if file.version != 1 || !validate_highlights(file.highlights.clone(), page_count) {
+    if file.version != 1 || !validate_highlights(file.highlights, page_count) {
         fail perr("PDF_HIGHLIGHTS_INVALID")
     }
     file.highlights
 }
 
 pub fn write_highlights(root: str, document_id: str, highlights: Vec<PdfHighlight>) needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
-    let page_count: u32 = match document_page_count(root, document_id.clone())? {
+    let page_count: u32 = match document_page_count(root, document_id)? {
         .Some(count) => count,
         .None => fail perr("PDF_NOT_FOUND"),
     }
-    if !validate_highlights(highlights.clone(), page_count) {
+    if !validate_highlights(highlights, page_count) {
         fail perr("PDF_HIGHLIGHTS_INVALID")
     }
     let file: PdfHighlightsFile = PdfHighlightsFile { version: 1, highlights: highlights.clone() }
@@ -442,33 +442,33 @@ pub fn write_highlights(root: str, document_id: str, highlights: Vec<PdfHighligh
 
 pub fn add_pdf_highlight(app: omega_notes.app.runtime.AppContext, vault_id: str, document_id: str, highlight: PdfHighlight) -> Vec<PdfHighlight> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     let root: str = vault_root(app, vault_id)?
-    let highlights: Vec<PdfHighlight> = read_pdf_highlights(app, vault_id, document_id.clone())?
+    let highlights: Vec<PdfHighlight> = read_pdf_highlights(app, vault_id, document_id)?
     for existing in highlights.clone() {
         if existing.id == highlight.id {
             fail perr("PDF_HIGHLIGHTS_INVALID")
         }
     }
     highlights.push(highlight.clone())
-    write_highlights(root, document_id, highlights.clone())?
+    write_highlights(root, document_id, highlights)?
     highlights
 }
 
 pub fn update_pdf_highlight(app: omega_notes.app.runtime.AppContext, vault_id: str, document_id: str, highlight: PdfHighlight) -> Vec<PdfHighlight> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     let root: str = vault_root(app, vault_id)?
-    let highlights: Vec<PdfHighlight> = read_pdf_highlights(app, vault_id, document_id.clone())?
+    let highlights: Vec<PdfHighlight> = read_pdf_highlights(app, vault_id, document_id)?
     let index: Option<u64> = .None
     for i in 0..highlights.len() {
         if highlights[i].id == highlight.id { index = .Some(i) }
     }
     let idx: u64 = match index { .Some(i) => i, .None => fail perr("PDF_HIGHLIGHT_NOT_FOUND") }
     highlights[idx] = highlight.clone()
-    write_highlights(root, document_id, highlights.clone())?
+    write_highlights(root, document_id, highlights)?
     highlights
 }
 
 pub fn delete_pdf_highlight(app: omega_notes.app.runtime.AppContext, vault_id: str, document_id: str, highlight_id: str) -> Vec<PdfHighlight> needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     let root: str = vault_root(app, vault_id)?
-    let highlights: Vec<PdfHighlight> = read_pdf_highlights(app, vault_id, document_id.clone())?
+    let highlights: Vec<PdfHighlight> = read_pdf_highlights(app, vault_id, document_id)?
     let index: Option<u64> = .None
     for i in 0..highlights.len() {
         if highlights[i].id == highlight_id { index = .Some(i) }
@@ -478,13 +478,13 @@ pub fn delete_pdf_highlight(app: omega_notes.app.runtime.AppContext, vault_id: s
     for i in 0..highlights.len() {
         if i != idx { remaining.push(highlights[i].clone()) }
     }
-    let path: str = highlights_path(root, document_id.clone())?
+    let path: str = highlights_path(root, document_id)?
     if remaining.is_empty() {
         if omega_notes.storage.file_exists(path) {
             try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => fail perr("PDF_HIGHLIGHTS_SAVE_FAILED") }
         }
     } else {
-        write_highlights(root, document_id, remaining.clone())?
+        write_highlights(root, document_id, remaining)?
     }
     remaining
 }

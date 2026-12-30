@@ -104,10 +104,10 @@ priv fn valid_optional_position(value: Option<u64>) -> bool {
 }
 
 priv fn valid_item_fields(item: Item) -> bool {
-    canonical_uuid(item.id.clone())
+    canonical_uuid(item.id)
         && !item.title.trim().is_empty()
-        && char_count(item.title.clone()) <= 500
-        && char_count(item.description.clone()) <= 5000
+        && char_count(item.title) <= 500
+        && char_count(item.description) <= 5000
         && item.labels.len() <= 8
         && valid_optional_timestamp(item.created_at)
         && valid_optional_timestamp(item.updated_at)
@@ -129,7 +129,7 @@ priv fn valid_item_note_and_due(item: Item) -> bool {
 priv fn valid_item_labels(labels: Vec<str>) -> bool {
     let label_keys: Set<str> = Set.new<str>()
     for label in labels {
-        if label.trim().is_empty() || char_count(label.clone()) > 32 || label_keys.contains(label.clone()) {
+        if label.trim().is_empty() || char_count(label) > 32 || label_keys.contains(label) {
             return false
         }
         label_keys.insert(label.clone())
@@ -143,13 +143,13 @@ pub fn validate(items: Vec<Item>) -> bool {
     }
     let ids: Set<str> = Set.new<str>()
     for item in items.clone() {
-        if !canonical_uuid(item.id.clone()) || ids.contains(item.id.clone()) || !valid_item_fields(item.clone()) {
+        if !canonical_uuid(item.id) || ids.contains(item.id) || !valid_item_fields(item) {
             return false
         }
-        if !valid_item_note_and_due(item.clone()) {
+        if !valid_item_note_and_due(item) {
             return false
         }
-        if !valid_item_labels(item.labels.clone()) {
+        if !valid_item_labels(item.labels) {
             return false
         }
         if item.position is .Some(position) {
@@ -223,7 +223,7 @@ pub fn read_kanban(app: omega_notes.app.runtime.AppContext, vault_id: str) -> Ka
             KanbanData { items: legacy, wip_limits: Map.new<str, u64>() }
         }
     }
-    if !validate(data.items.clone()) || !validate_wip_limits(data.wip_limits.clone()) {
+    if !validate(data.items) || !validate_wip_limits(data.wip_limits) {
         fail kerr()
     }
     data
@@ -235,7 +235,7 @@ pub fn save_kanban(
     items: Vec<Item>,
     wip_limits: Map<str, u64>,
 ) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
-    if !validate(items.clone()) || !validate_wip_limits(wip_limits.clone()) {
+    if !validate(items) || !validate_wip_limits(wip_limits) {
         fail kerr()
     }
     let path: str = file_path(app, vault_id)?

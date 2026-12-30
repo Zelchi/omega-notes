@@ -22,15 +22,15 @@ test "vault commands create, switch, rename, reorder and delete" {
         let second: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "Projetos")?
         assert second.vaults.len() == 2
         let second_id: str = second.vaults[1].id.clone()
-        let switched: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.switch_vault(mut app, first_id.clone())?
+        let switched: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.switch_vault(mut app, first_id)?
         assert switched.active_vault_id == .Some(first_id.clone())
-        let renamed: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.rename_vault(app, first_id.clone(), "Faculdade")?
+        let renamed: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.rename_vault(app, first_id, "Faculdade")?
         assert renamed.vaults[0].name == "Faculdade"
         let reordered: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.reorder_vaults(app, [second_id.clone(), first_id.clone()])?
         assert reordered.vaults[0].id == second_id
-        let details: omega_notes.vaults.VaultDetails = omega_notes.vaults.commands.get_vault_details(app, first_id.clone())?
+        let details: omega_notes.vaults.VaultDetails = omega_notes.vaults.commands.get_vault_details(app, first_id)?
         assert details.note_count == 0
-        let deleted: omega_notes.vaults.VaultDeleteResult = omega_notes.vaults.commands.delete_vault(mut app, first_id.clone())?
+        let deleted: omega_notes.vaults.VaultDeleteResult = omega_notes.vaults.commands.delete_vault(mut app, first_id)?
         assert deleted.library.vaults.len() == 1
         assert deleted.library.active_vault_id == .None
     }
@@ -49,35 +49,35 @@ test "notes commands work through the active vault" {
         omega_notes.app.setup.initialize_app(mut app)?
         let library: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "Principal")?
         let vault_id: str = library.vaults[0].id.clone()
-        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id.clone())?
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id)?
 
         let note: omega_notes.notes.StudyNote = omega_notes.notes.commands.create_note(app, "Minha nota", .None)?
         assert note.title == "Minha nota"
         let listed: omega_notes.notes.NoteLibrary = omega_notes.notes.commands.list_notes(app, .Some(vault_id.clone()), false)?
         assert listed.notes.len() == 1 && listed.notes[0].id == note.id
-        let loaded: omega_notes.notes.StudyNote = omega_notes.notes.commands.get_note(mut app, vault_id.clone(), note.id.clone(), .None)?
+        let loaded: omega_notes.notes.StudyNote = omega_notes.notes.commands.get_note(mut app, vault_id, note.id, .None)?
         assert loaded.id == note.id
 
         let saved: omega_notes.notes.NoteSaveResult = omega_notes.notes.commands.save_note(
             app,
-            vault_id.clone(),
-            note.id.clone(),
+            vault_id,
+            note.id,
             "Título novo",
-            loaded.document.clone(),
-            loaded.title.clone(),
-            loaded.document.clone(),
+            loaded.document,
+            loaded.title,
+            loaded.document,
         )?
         assert saved.note.title == "Título novo"
 
         let conflict: bool = try {
             let _ = omega_notes.notes.commands.save_note(
                 app,
-                vault_id.clone(),
-                note.id.clone(),
+                vault_id,
+                note.id,
                 "Outro",
-                loaded.document.clone(),
+                loaded.document,
                 "Título velho",
-                loaded.document.clone(),
+                loaded.document,
             )?
             false
         } catch {
@@ -85,12 +85,12 @@ test "notes commands work through the active vault" {
         }
         assert conflict
 
-        let issues: Vec<omega_notes.notes.NoteLoadIssue> = omega_notes.notes.commands.delete_note(app, note.id.clone())?
+        let issues: Vec<omega_notes.notes.NoteLoadIssue> = omega_notes.notes.commands.delete_note(app, note.id)?
         assert issues.is_empty()
         assert omega_notes.notes.commands.list_notes(app, .Some(vault_id.clone()), false)?.notes.len() == 0
-        let deleted_ids: Vec<str> = omega_notes.notes.commands.list_deleted_note_ids(mut app, vault_id.clone(), .None)?
+        let deleted_ids: Vec<str> = omega_notes.notes.commands.list_deleted_note_ids(mut app, vault_id, .None)?
         assert deleted_ids.len() == 1 && deleted_ids[0] == note.id
-        let restored: omega_notes.notes.NoteSaveResult = omega_notes.notes.commands.restore_deleted_note(app, note.id.clone())?
+        let restored: omega_notes.notes.NoteSaveResult = omega_notes.notes.commands.restore_deleted_note(app, note.id)?
         assert restored.note.id == note.id && restored.note.title == "Título novo"
     }
 }

@@ -706,6 +706,7 @@ priv fn dispatch_web_updates(
         std.sys.TlsRoots,
         http.Client,
         http.HostLookup,
+        tls.Tls,
     }
     fails { DispatchError }
 {
@@ -783,6 +784,7 @@ pub fn dispatch(
         std.sys.TlsRoots,
         http.Client,
         http.HostLookup,
+        tls.Tls,
     }
     fails { DispatchError }
 {

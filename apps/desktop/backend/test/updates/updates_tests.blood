@@ -24,20 +24,20 @@ test "minisign verification checks key id, prehash, trusted comment and global s
         let trusted_line: str = "trusted comment: ${trusted_body}"
         let global_msg: Vec<u8> = Vec.new()
         for i in 0..64u64 { global_msg.push(msg_sig[i]) }
-        let trusted_bytes: Vec<u8> = std.bytes.of_str(trusted_body.clone())
+        let trusted_bytes: Vec<u8> = std.bytes.of_str(trusted_body)
         for i in 0..trusted_bytes.len() { global_msg.push(trusted_bytes[i]) }
         let global_sig: [u8; 64] = std.crypto.ed25519_sign_bytes(seed, global_msg.view_of())
         let sig_b64: str = std.enc.base64_str(std.bytes.of_str("untrusted comment: signature\n${std.enc.base64_str(sd.view_of(), .Standard)}\n${trusted_line}\n${std.enc.base64_str(global_sig, .Standard)}\n"), .Standard)
         let message_path: str = std.path.join(base, "message.bin")
-        try { std.sys.Fs.write(message_path.clone(), message.clone())? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
-        assert omega_notes.updates.verify_minisign_file(message_path.clone(), sig_b64.clone(), key_b64.clone())
+        try { std.sys.Fs.write(message_path, message)? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        assert omega_notes.updates.verify_minisign_file(message_path, sig_b64, key_b64)
         let bad_message: Vec<u8> = std.bytes.of_str("pacote alterado")
-        try { std.sys.Fs.write(message_path.clone(), bad_message)? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
-        assert !omega_notes.updates.verify_minisign_file(message_path.clone(), sig_b64.clone(), key_b64.clone())
-        try { std.sys.Fs.write(message_path.clone(), message.clone())? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        try { std.sys.Fs.write(message_path, bad_message)? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        assert !omega_notes.updates.verify_minisign_file(message_path, sig_b64, key_b64)
+        try { std.sys.Fs.write(message_path, message)? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
         let bad_trusted_sig: str = std.enc.base64_str(std.bytes.of_str("untrusted comment: signature\n${std.enc.base64_str(sd.view_of(), .Standard)}\ntrusted comment: tampered\n${std.enc.base64_str(global_sig, .Standard)}\n"), .Standard)
-        assert !omega_notes.updates.verify_minisign_file(message_path.clone(), bad_trusted_sig, key_b64.clone())
-        assert !omega_notes.updates.verify_minisign_file(message_path.clone(), sig_b64.clone(), "invalid")
+        assert !omega_notes.updates.verify_minisign_file(message_path, bad_trusted_sig, key_b64)
+        assert !omega_notes.updates.verify_minisign_file(message_path, sig_b64, "invalid")
         let platforms: Map<str, omega_notes.updates.Package> = Map.new<str, omega_notes.updates.Package>()
         platforms.insert("windows-x86_64", omega_notes.updates.Package { url: "https://example.com/Omega.Notes_9.0.0_x64-setup.exe", signature: sig_b64.clone() })
         let win_manifest = omega_notes.updates.Manifest { version: "9.0.0", notes: "win", packages: Map.new<str, Map<str, omega_notes.updates.Package>>(), platforms }
@@ -74,15 +74,15 @@ test "minisign file verification streams prehashed packages in chunks" {
         let trusted_body: str = "timestamp:1700000001\tfile:big.bin"
         let global_msg: Vec<u8> = Vec.new()
         for i in 0..64u64 { global_msg.push(msg_sig[i]) }
-        let trusted_bytes: Vec<u8> = std.bytes.of_str(trusted_body.clone())
+        let trusted_bytes: Vec<u8> = std.bytes.of_str(trusted_body)
         for i in 0..trusted_bytes.len() { global_msg.push(trusted_bytes[i]) }
         let global_sig: [u8; 64] = std.crypto.ed25519_sign_bytes(seed, global_msg.view_of())
         let sig_b64: str = std.enc.base64_str(std.bytes.of_str("untrusted comment: signature\n${std.enc.base64_str(sd.view_of(), .Standard)}\ntrusted comment: ${trusted_body}\n${std.enc.base64_str(global_sig, .Standard)}\n"), .Standard)
         let package_path: str = std.path.join(base, "big.bin")
-        try { std.sys.Fs.write(package_path.clone(), big.clone())? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
-        assert omega_notes.updates.verify_minisign_file(package_path.clone(), sig_b64.clone(), key_b64.clone())
+        try { std.sys.Fs.write(package_path, big)? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        assert omega_notes.updates.verify_minisign_file(package_path, sig_b64, key_b64)
         big[big.len() - 1u64] = 0xFEu8
-        try { std.sys.Fs.write(package_path.clone(), big.clone())? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
+        try { std.sys.Fs.write(package_path, big)? } catch { std.sys.IoError { .. } => fail omega_notes.app.runtime.error("write") }
         assert !omega_notes.updates.verify_minisign_file(package_path, sig_b64, key_b64)
     }
 }
@@ -91,9 +91,9 @@ test "update manifest decodes GitHub release JSON including pub_date and selects
     let raw: str = "{\"version\":\"9.9.9\",\"notes\":\"Notas\",\"pub_date\":\"2026-12-25T04:48:59.396Z\",\"packages\":{\"linux-x86_64\":{\"deb\":{\"url\":\"https://github.com/Zelchi/omega-notes/releases/download/v9.9.9/omega-notes-9.9.9-amd64.deb\",\"signature\":\"sig-deb\"},\"rpm\":{\"url\":\"https://github.com/Zelchi/omega-notes/releases/download/v9.9.9/omega-notes-9.9.9-x86_64.rpm\",\"signature\":\"sig-rpm\"}}},\"platforms\":{\"linux-x86_64\":{\"url\":\"https://github.com/Zelchi/omega-notes/releases/download/v9.9.9/omega-notes-9.9.9-amd64.deb\",\"signature\":\"sig-deb\"},\"windows-x86_64\":{\"url\":\"https://github.com/Zelchi/omega-notes/releases/download/v9.9.9/Omega.Notes_9.9.9_x64-setup.exe\",\"signature\":\"sig-exe\"}}}"
     let manifest: omega_notes.updates.Manifest = std.json.decode<omega_notes.updates.Manifest>(raw)?
     assert manifest.version == "9.9.9" && manifest.notes == "Notas"
-    let deb = omega_notes.updates.select_package_for(manifest.clone(), "linux-x86_64", "deb")
+    let deb = omega_notes.updates.select_package_for(manifest, "linux-x86_64", "deb")
     assert deb is .Some(found) && found.format == "deb" && found.version == "9.9.9"
-    let rpm = omega_notes.updates.select_package_for(manifest.clone(), "linux-x86_64", "rpm")
+    let rpm = omega_notes.updates.select_package_for(manifest, "linux-x86_64", "rpm")
     assert rpm is .Some(found) && found.format == "rpm"
     let current_raw: str = "{\"version\":\"${omega_notes.updater_config.CURRENT_VERSION}\",\"notes\":\"\",\"pub_date\":\"2026-12-25T04:48:59.396Z\",\"packages\":{},\"platforms\":{}}"
     let current_manifest: omega_notes.updates.Manifest = std.json.decode<omega_notes.updates.Manifest>(current_raw)?

@@ -15,7 +15,7 @@ pub fn study_kind_valid(kind: str) -> bool {
 }
 
 priv fn study_progress_rating_valid(item: std.json.Value, kind: str, outcome: str) -> bool {
-    let rating_val: std.json.Value = field_value(item.clone(), "lastRating")
+    let rating_val: std.json.Value = field_value(item, "lastRating")
     if rating_val.is_null() { return true }
     let rating_ok: bool = match rating_val.as_str() {
         .Some(r) => r == "easy" || r == "medium" || r == "hard",
@@ -25,15 +25,15 @@ priv fn study_progress_rating_valid(item: std.json.Value, kind: str, outcome: st
 }
 
 priv fn study_progress_item_index(item: std.json.Value, item_count: u64, kind: str) -> Option<u64> {
-    let idx_opt: Option<u64> = field_value(item.clone(), "itemIndex").as_u64()
-    let attempts_opt: Option<u64> = field_value(item.clone(), "attempts").as_u64()
-    let correct_opt: Option<u64> = field_value(item.clone(), "correct").as_u64()
-    let timeouts_opt: Option<u64> = field_value(item.clone(), "timeouts").as_u64()
-    let last_outcome_opt: Option<str> = field_value(item.clone(), "lastOutcome").as_str()
-    let reviewed_opt: Option<u64> = field_value(item.clone(), "lastReviewedAt").as_u64()
-    let due_opt: Option<u64> = field_value(item.clone(), "dueAt").as_u64()
-    let interval_opt: Option<u64> = field_value(item.clone(), "intervalDays").as_u64()
-    let streak_opt: Option<u64> = field_value(item.clone(), "streak").as_u64()
+    let idx_opt: Option<u64> = field_value(item, "itemIndex").as_u64()
+    let attempts_opt: Option<u64> = field_value(item, "attempts").as_u64()
+    let correct_opt: Option<u64> = field_value(item, "correct").as_u64()
+    let timeouts_opt: Option<u64> = field_value(item, "timeouts").as_u64()
+    let last_outcome_opt: Option<str> = field_value(item, "lastOutcome").as_str()
+    let reviewed_opt: Option<u64> = field_value(item, "lastReviewedAt").as_u64()
+    let due_opt: Option<u64> = field_value(item, "dueAt").as_u64()
+    let interval_opt: Option<u64> = field_value(item, "intervalDays").as_u64()
+    let streak_opt: Option<u64> = field_value(item, "streak").as_u64()
     if idx_opt is .None || attempts_opt is .None || correct_opt is .None || timeouts_opt is .None {
         return .None
     }
@@ -55,7 +55,7 @@ priv fn study_progress_item_index(item: std.json.Value, item_count: u64, kind: s
     if correct > attempts || timeouts > attempts || correct + timeouts > attempts {
         return .None
     }
-    if !study_outcome_valid(outcome.clone()) || streak > attempts || interval > 180u64 {
+    if !study_outcome_valid(outcome) || streak > attempts || interval > 180u64 {
         return .None
     }
     let max_safe: u64 = 9_007_199_254_740_991u64
@@ -68,18 +68,18 @@ priv fn study_progress_item_index(item: std.json.Value, item_count: u64, kind: s
 
 priv fn study_progress_response_match(progress_items: Vec<std.json.Value>, eidx: u64, outcome: str) -> bool {
     for pitem in progress_items {
-        let pidx: Option<u64> = field_value(pitem.clone(), "itemIndex").as_u64()
-        let pout: str = field_str(pitem.clone(), "lastOutcome")
+        let pidx: Option<u64> = field_value(pitem, "itemIndex").as_u64()
+        let pout: str = field_str(pitem, "lastOutcome")
         if pidx == .Some(eidx) && pout == outcome { return true }
     }
     false
 }
 
 priv fn study_progress_response_entry_valid(entry: std.json.Value, item_count: u64, progress_items: Vec<std.json.Value>) -> Option<u64> {
-    let eidx_opt: Option<u64> = field_value(entry.clone(), "itemIndex").as_u64()
-    let answer: str = field_str(entry.clone(), "answer")
-    let outcome_opt: Option<str> = field_value(entry.clone(), "outcome").as_str()
-    let reviewed_opt: Option<u64> = field_value(entry.clone(), "reviewedAt").as_u64()
+    let eidx_opt: Option<u64> = field_value(entry, "itemIndex").as_u64()
+    let answer: str = field_str(entry, "answer")
+    let outcome_opt: Option<str> = field_value(entry, "outcome").as_str()
+    let reviewed_opt: Option<u64> = field_value(entry, "reviewedAt").as_u64()
     if eidx_opt is .None || outcome_opt is .None || reviewed_opt is .None { return .None }
     let eidx: u64 = eidx_opt ?? 0u64
     let outcome: str = outcome_opt ?? ""
@@ -87,7 +87,7 @@ priv fn study_progress_response_entry_valid(entry: std.json.Value, item_count: u
     if eidx >= item_count || ai_char_count(answer) > 4000u64 {
         return .None
     }
-    if reviewed > 9_007_199_254_740_991u64 || !study_outcome_valid(outcome.clone()) { return .None }
+    if reviewed > 9_007_199_254_740_991u64 || !study_outcome_valid(outcome) { return .None }
     if !study_progress_response_match(progress_items, eidx, outcome) { return .None }
     .Some(eidx)
 }
@@ -102,7 +102,7 @@ priv fn study_progress_responses_valid(responses_val: std.json.Value, kind: str,
             while ri < items.len() {
                 let entry: std.json.Value = items.get(ri)
                 ri += 1u64
-                let eidx_opt: Option<u64> = study_progress_response_entry_valid(entry, item_count, progress_items.clone())
+                let eidx_opt: Option<u64> = study_progress_response_entry_valid(entry, item_count, progress_items)
                 if eidx_opt is .None { return false }
                 let eidx: u64 = eidx_opt ?? 0u64
                 if seen_entries.contains(eidx) { return false }
@@ -115,14 +115,14 @@ priv fn study_progress_responses_valid(responses_val: std.json.Value, kind: str,
 }
 
 pub fn study_progress_valid(progress: std.json.Value, deck: std.json.Value) -> bool {
-    let items_val: std.json.Value = field_value(deck.clone(), "items")
+    let items_val: std.json.Value = field_value(deck, "items")
     let deck_items: Vec<std.json.Value> = match json_list_values(items_val) {
         .Some(values) => values,
         .None => return false,
     };
     let item_count: u64 = deck_items.len()
-    let kind: str = field_str(deck.clone(), "kind")
-    let progress_items_val: std.json.Value = field_value(progress.clone(), "items")
+    let kind: str = field_str(deck, "kind")
+    let progress_items_val: std.json.Value = field_value(progress, "items")
     let progress_items: Vec<std.json.Value> = match json_list_values(progress_items_val) {
         .Some(values) => values,
         .None => return false,
@@ -130,13 +130,13 @@ pub fn study_progress_valid(progress: std.json.Value, deck: std.json.Value) -> b
     if progress_items.len() > item_count { return false }
     let seen: Set<u64> = Set.new<u64>()
     for item in progress_items.clone() {
-        let idx_opt: Option<u64> = study_progress_item_index(item.clone(), item_count, kind.clone())
+        let idx_opt: Option<u64> = study_progress_item_index(item, item_count, kind)
         if idx_opt is .None { return false }
         let idx: u64 = idx_opt ?? 0u64
         if seen.contains(idx) { return false }
         seen.insert(idx)
     }
-    let responses_val: std.json.Value = field_value(progress.clone(), "responses")
+    let responses_val: std.json.Value = field_value(progress, "responses")
     if !responses_val.is_null() {
         if !study_progress_responses_valid(responses_val, kind, item_count, progress_items) { return false }
     }
@@ -155,7 +155,7 @@ priv fn study_cloze_answers_valid(blank: std.json.Value) -> bool {
     let ai: u64 = 0u64
     while ai < answers.len() {
         match answers[ai].as_str() {
-            .Some(ans) => if !study_valid_text(ans.clone(), 200u64) { return false },
+            .Some(ans) => if !study_valid_text(ans, 200u64) { return false },
             .None => return false,
         }
         ai += 1u64
@@ -184,7 +184,7 @@ priv fn study_cloze_first_answer(blanks: Vec<std.json.Value>, bi: u64) -> str {
 
 priv fn study_cloze_blank_step(remaining: str, completed: str, visible: str, bi: u64, first_ans: str) -> Option<(str, str, str)> {
     let marker: str = "{{${bi + 1u64}}}"
-    let marker_pos: Option<u64> = try { .Some(remaining.find_from(marker.clone(), 0u64)?) } catch { NotFound { .. } => .None }
+    let marker_pos: Option<u64> = try { .Some(remaining.find_from(marker, 0u64)?) } catch { NotFound { .. } => .None }
     if marker_pos is .None { return .None }
     let at: u64 = marker_pos ?? 0u64
     let before: str = remaining[0..at].clone()
@@ -196,22 +196,22 @@ priv fn study_cloze_blank_step(remaining: str, completed: str, visible: str, bi:
 }
 
 pub fn study_valid_cloze(item: std.json.Value) -> bool {
-    let explanation: str = field_str(item.clone(), "explanation")
+    let explanation: str = field_str(item, "explanation")
     if !study_valid_text(explanation, 4000u64) { return false }
-    let blanks_val: std.json.Value = field_value(item.clone(), "blanks")
+    let blanks_val: std.json.Value = field_value(item, "blanks")
     let blanks_opt: Option<Vec<std.json.Value>> = json_list_values(blanks_val)
     if blanks_opt is .None { return false }
     let blanks: Vec<std.json.Value> = blanks_opt ?? Vec.new()
-    if !study_cloze_blanks_valid(blanks.clone()) { return false }
-    let question: str = field_str(item.clone(), "question")
+    if !study_cloze_blanks_valid(blanks) { return false }
+    let question: str = field_str(item, "question")
     let answer: str = field_str(item, "answer")
     let mut_remaining: str = question.clone()
     let mut_completed: str = ""
     let mut_visible: str = ""
     let bi: u64 = 0u64
     while bi < blanks.len() {
-        let first_ans: str = study_cloze_first_answer(blanks.clone(), bi)
-        let step_opt: Option<(str, str, str)> = study_cloze_blank_step(mut_remaining.clone(), mut_completed.clone(), mut_visible.clone(), bi, first_ans)
+        let first_ans: str = study_cloze_first_answer(blanks, bi)
+        let step_opt: Option<(str, str, str)> = study_cloze_blank_step(mut_remaining, mut_completed, mut_visible, bi, first_ans)
         match step_opt {
             .Some(step) => {
                 mut_remaining = step.0
@@ -222,21 +222,21 @@ pub fn study_valid_cloze(item: std.json.Value) -> bool {
         }
         bi += 1u64
     }
-    mut_visible.push(mut_remaining.clone())
-    mut_completed.push(mut_remaining.clone())
+    mut_visible.push(mut_remaining)
+    mut_completed.push(mut_remaining)
     !mut_remaining.contains("{{") && !mut_remaining.contains("}}") && !mut_visible.trim().is_empty() && mut_completed == answer
 }
 
 priv fn study_correction_apply_segment(seg: std.json.Value, original: str, corrected: str, errors: u64) -> Option<(str, str, u64)> {
-    let text: str = field_str(seg.clone(), "text")
-    if !study_valid_text(text.clone(), 1000u64) { return .None }
+    let text: str = field_str(seg, "text")
+    if !study_valid_text(text, 1000u64) { return .None }
     let next_original: str = "${original}${text.clone()}"
-    let incorrect: bool = match field_value(seg.clone(), "incorrect").as_bool() { .Some(v) => v, .None => false }
+    let incorrect: bool = match field_value(seg, "incorrect").as_bool() { .Some(v) => v, .None => false }
     let correction_val: std.json.Value = field_value(seg, "correction")
     if incorrect {
         match correction_val.as_str() {
             .Some(correction) => {
-                if !study_valid_text(correction.clone(), 1000u64) || correction.trim() == text.trim() { return .None }
+                if !study_valid_text(correction, 1000u64) || correction.trim() == text.trim() { return .None }
                 .Some((next_original, "${corrected}${correction.clone()}", errors + 1u64))
             },
             .None => return .None,
@@ -248,14 +248,14 @@ priv fn study_correction_apply_segment(seg: std.json.Value, original: str, corre
 }
 
 pub fn study_valid_correction(item: std.json.Value) -> bool {
-    let explanation: str = field_str(item.clone(), "explanation")
+    let explanation: str = field_str(item, "explanation")
     if !study_valid_text(explanation, 4000u64) { return false }
-    match field_value(item.clone(), "options") {
+    match field_value(item, "options") {
         std.json.Value.List { items } => if items.len() != 0u64 { return false },
         _ => return false,
     }
-    if !field_value(item.clone(), "correctIndex").is_null() { return false }
-    let segments_val: std.json.Value = field_value(item.clone(), "segments")
+    if !field_value(item, "correctIndex").is_null() { return false }
+    let segments_val: std.json.Value = field_value(item, "segments")
     match segments_val {
         std.json.Value.List { items: segments } => {
             if segments.len() < 3u64 || segments.len() > 16u64 { return false }
@@ -266,7 +266,7 @@ pub fn study_valid_correction(item: std.json.Value) -> bool {
             while si < segments.len() {
                 let seg: std.json.Value = segments.get(si)
                 si += 1u64
-                let step_opt: Option<(str, str, u64)> = study_correction_apply_segment(seg, mut_original.clone(), mut_corrected.clone(), mut_errors)
+                let step_opt: Option<(str, str, u64)> = study_correction_apply_segment(seg, mut_original, mut_corrected, mut_errors)
                 match step_opt {
                     .Some(step) => {
                         mut_original = step.0
@@ -276,7 +276,7 @@ pub fn study_valid_correction(item: std.json.Value) -> bool {
                     .None => return false,
                 }
             }
-            let question: str = field_str(item.clone(), "question")
+            let question: str = field_str(item, "question")
             let answer: str = field_str(item, "answer")
             mut_errors > 0u64 && mut_errors < segments.len() && mut_original.trim() == question.trim()
                 && mut_corrected.trim() == answer.trim() && study_valid_text(answer, 8000u64)
@@ -287,15 +287,15 @@ pub fn study_valid_correction(item: std.json.Value) -> bool {
 
 priv fn study_deck_header_valid(deck: std.json.Value) -> bool {
     if !deck.is_object() { return false }
-    let id: str = field_str(deck.clone(), "id")
-    let kind: str = field_str(deck.clone(), "kind")
-    let title: str = field_str(deck.clone(), "title")
-    if !canonical_uuid(id) || !study_kind_valid(kind.clone()) || title.trim().is_empty() || ai_char_count(title) > 200u64 {
+    let id: str = field_str(deck, "id")
+    let kind: str = field_str(deck, "kind")
+    let title: str = field_str(deck, "title")
+    if !canonical_uuid(id) || !study_kind_valid(kind) || title.trim().is_empty() || ai_char_count(title) > 200u64 {
         return false
     }
-    let created_opt: Option<u64> = field_value(deck.clone(), "createdAt").as_u64()
+    let created_opt: Option<u64> = field_value(deck, "createdAt").as_u64()
     if created_opt is .None || (created_opt ?? 0u64) > 8_640_000_000_000_000u64 { return false }
-    let source_val: std.json.Value = field_value(deck.clone(), "sourceNoteId")
+    let source_val: std.json.Value = field_value(deck, "sourceNoteId")
     if !source_val.is_null() {
         match source_val.as_str() {
             .Some(sid) => if !canonical_uuid(sid) { return false },
@@ -330,7 +330,7 @@ priv fn study_deck_options_valid(options_val: std.json.Value) -> bool {
             let oi: u64 = 0u64
             while oi < opts.len() {
                 match opts.get(oi).as_str() {
-                    .Some(opt) => if opt.trim().is_empty() || ai_char_count(opt.clone()) > 1000u64 { return false },
+                    .Some(opt) => if opt.trim().is_empty() || ai_char_count(opt) > 1000u64 { return false },
                     .None => return false,
                 }
                 oi += 1u64
@@ -343,35 +343,35 @@ priv fn study_deck_options_valid(options_val: std.json.Value) -> bool {
 
 priv fn study_deck_quiz_valid(item: std.json.Value, options_val: std.json.Value, explanation: str) -> bool {
     if !study_deck_options_valid(options_val) { return false }
-    match field_value(item.clone(), "correctIndex").as_u64() { .Some(ci) => if ci >= 4u64 { return false }, .None => return false }
+    match field_value(item, "correctIndex").as_u64() { .Some(ci) => if ci >= 4u64 { return false }, .None => return false }
     if explanation.trim().is_empty() || ai_char_count(explanation) > 4000u64 { return false }
     true
 }
 
 priv fn study_deck_item_valid(item: std.json.Value, kind: str) -> bool {
-    let question: str = field_str(item.clone(), "question")
+    let question: str = field_str(item, "question")
     if question.trim().is_empty() || ai_char_count(question) > 2000u64 { return false }
-    if !study_deck_sources_valid(field_value(item.clone(), "sources")) { return false }
-    let answer: str = field_str(item.clone(), "answer")
-    let options_val: std.json.Value = field_value(item.clone(), "options")
-    let explanation: str = field_str(item.clone(), "explanation")
-    if kind != "cloze" && !field_value(item.clone(), "blanks").is_null() { return false }
-    if kind != "correction" && !field_value(item.clone(), "segments").is_null() { return false }
+    if !study_deck_sources_valid(field_value(item, "sources")) { return false }
+    let answer: str = field_str(item, "answer")
+    let options_val: std.json.Value = field_value(item, "options")
+    let explanation: str = field_str(item, "explanation")
+    if kind != "cloze" && !field_value(item, "blanks").is_null() { return false }
+    if kind != "correction" && !field_value(item, "segments").is_null() { return false }
     if kind == "quiz" {
-        study_deck_quiz_valid(item.clone(), options_val, explanation)
+        study_deck_quiz_valid(item, options_val, explanation)
     } else if kind == "cloze" {
-        study_valid_cloze(item.clone())
+        study_valid_cloze(item)
     } else if kind == "correction" {
-        study_valid_correction(item.clone())
+        study_valid_correction(item)
     } else {
         !answer.trim().is_empty() && ai_char_count(answer) <= 8000u64
     }
 }
 
 pub fn study_deck_valid(deck: std.json.Value) -> bool {
-    if !study_deck_header_valid(deck.clone()) { return false }
-    let kind: str = field_str(deck.clone(), "kind")
-    let items_val: std.json.Value = field_value(deck.clone(), "items")
+    if !study_deck_header_valid(deck) { return false }
+    let kind: str = field_str(deck, "kind")
+    let items_val: std.json.Value = field_value(deck, "items")
     let items_list: Vec<std.json.Value> = match json_list_values(items_val) {
         .Some(values) => values,
         .None => return false,
@@ -379,7 +379,7 @@ pub fn study_deck_valid(deck: std.json.Value) -> bool {
     if items_list.len() != 1u64 { return false }
     let item: std.json.Value = items_list[0].clone()
     if !study_deck_item_valid(item, kind) { return false }
-    let progress_val: std.json.Value = field_value(deck.clone(), "progress")
+    let progress_val: std.json.Value = field_value(deck, "progress")
     if !progress_val.is_null() {
         if !study_progress_valid(progress_val, deck) { return false }
     }
@@ -415,15 +415,15 @@ priv fn study_events_entries(base: str) -> Result<Vec<StudyFileEntry>, omega_not
     let kinds: [str; 5] = ["flashcards", "quiz", "written", "cloze", "correction"]
     let entries: Vec<StudyFileEntry> = Vec.new()
     for kind in kinds {
-        let parent: str = std.path.join(base.clone(), kind)
-        if !omega_notes.storage.is_safe_directory(parent.clone()) { continue }
-        let listed: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(parent.clone())? } catch { std.sys.IoError { .. } => return .Err(omega_notes.app.runtime.error("STUDY_STORAGE_FAILED")) }
+        let parent: str = std.path.join(base, kind)
+        if !omega_notes.storage.is_safe_directory(parent) { continue }
+        let listed: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(parent)? } catch { std.sys.IoError { .. } => return .Err(omega_notes.app.runtime.error("STUDY_STORAGE_FAILED")) }
         for entry in listed {
-            let path: str = std.path.join(parent.clone(), entry.name.clone())
-            if omega_notes.notes.note_file_extension(path.clone()) != .Some("json") { continue }
-            if !omega_notes.storage.is_safe_regular_file(path.clone()) { return .Err(omega_notes.app.runtime.error("STUDY_STORAGE_FAILED")) }
-            let id: str = omega_notes.notes.note_file_stem(path.clone()) ?? ""
-            if !canonical_uuid(id.clone()) { return .Err(omega_notes.app.runtime.error("STUDY_STORAGE_FAILED")) }
+            let path: str = std.path.join(parent, entry.name)
+            if omega_notes.notes.note_file_extension(path) != .Some("json") { continue }
+            if !omega_notes.storage.is_safe_regular_file(path) { return .Err(omega_notes.app.runtime.error("STUDY_STORAGE_FAILED")) }
+            let id: str = omega_notes.notes.note_file_stem(path) ?? ""
+            if !canonical_uuid(id) { return .Err(omega_notes.app.runtime.error("STUDY_STORAGE_FAILED")) }
             entries.push(StudyFileEntry { id, kind: kind.clone(), path })
         }
     }
@@ -432,7 +432,7 @@ priv fn study_events_entries(base: str) -> Result<Vec<StudyFileEntry>, omega_not
 }
 
 priv fn study_events_load_deck(entry: StudyFileEntry) -> Option<std.json.Value> needs { std.sys.Fs } {
-    let text_opt: Option<str> = try { .Some(std.sys.Fs.read_text(entry.path.clone())?) } catch {
+    let text_opt: Option<str> = try { .Some(std.sys.Fs.read_text(entry.path)?) } catch {
         std.sys.IoError { .. } => .None,
         std.Malformed { .. } => .None,
     }
@@ -441,7 +441,7 @@ priv fn study_events_load_deck(entry: StudyFileEntry) -> Option<std.json.Value> 
         .None => .None,
     }
     match deck_opt {
-        .Some(value) => if field_str(value.clone(), "id") == entry.id && field_str(value.clone(), "kind") == entry.kind && study_deck_valid(value.clone()) { .Some(value) } else { .None },
+        .Some(value) => if field_str(value, "id") == entry.id && field_str(value, "kind") == entry.kind && study_deck_valid(value) { .Some(value) } else { .None },
         .None => .None,
     }
 }
@@ -454,7 +454,7 @@ priv fn study_progress_has_responses(val: std.json.Value) -> bool {
 }
 
 priv fn study_progress_summary(deck: std.json.Value) -> (str, bool) {
-    let progress_val: std.json.Value = field_value(deck.clone(), "progress")
+    let progress_val: std.json.Value = field_value(deck, "progress")
     match progress_val {
         std.json.Value.Object { keys, values } => {
             let parts: Vec<str> = Vec.new()
@@ -466,7 +466,7 @@ priv fn study_progress_summary(deck: std.json.Value) -> (str, bool) {
                 let val: std.json.Value = values.get(pi)
                 pi += 1u64
                 if key == "responses" {
-                    if study_progress_has_responses(val.clone()) { mut_has_report = true }
+                    if study_progress_has_responses(val) { mut_has_report = true }
                     continue
                 }
                 parts.push("${std.json.encode<str>(key)}:${std.json.Value.encode(val)}")
@@ -478,11 +478,11 @@ priv fn study_progress_summary(deck: std.json.Value) -> (str, bool) {
 }
 
 priv fn study_event_summary(entry: StudyFileEntry, deck: std.json.Value) -> str {
-    let title: str = field_str(deck.clone(), "title")
-    let created: u64 = match field_value(deck.clone(), "createdAt").as_u64() { .Some(v) => v, .None => 0u64 }
-    let source_val: std.json.Value = field_value(deck.clone(), "sourceNoteId")
+    let title: str = field_str(deck, "title")
+    let created: u64 = match field_value(deck, "createdAt").as_u64() { .Some(v) => v, .None => 0u64 }
+    let source_val: std.json.Value = field_value(deck, "sourceNoteId")
     let source_json: str = std.json.Value.encode(source_val)
-    let items_len: u64 = match field_value(deck.clone(), "items") {
+    let items_len: u64 = match field_value(deck, "items") {
         std.json.Value.List { items } => items.len(),
         _ => 0u64,
     }
@@ -491,13 +491,13 @@ priv fn study_event_summary(entry: StudyFileEntry, deck: std.json.Value) -> str 
 }
 
 pub fn read_studies_events(app: omega_notes.app.runtime.AppContext, vault_id: str) -> Result<(Vec<str>, u64), omega_notes.app.runtime.RuntimeError> needs { std.sys.Fs } {
-    let ia_opt: Option<str> = try { .Some(data_directory(app.clone(), vault_id.clone())?) } catch {
+    let ia_opt: Option<str> = try { .Some(data_directory(app, vault_id)?) } catch {
         omega_notes.app.runtime.RuntimeError { message } => return .Err(omega_notes.app.runtime.error(message)),
     }
     let ia: str = ia_opt ?? ""
     let base: str = std.path.join(ia, "studies")
     let events: Vec<str> = Vec.new()
-    if !omega_notes.storage.is_safe_directory(base.clone()) {
+    if !omega_notes.storage.is_safe_directory(base) {
         return .Ok((events, 0u64))
     }
     let entries_res: Result<Vec<StudyFileEntry>, omega_notes.app.runtime.RuntimeError> = study_events_entries(base)
@@ -507,7 +507,7 @@ pub fn read_studies_events(app: omega_notes.app.runtime.AppContext, vault_id: st
     }
     let total: u64 = entries.len()
     for entry in entries {
-        let deck_opt: Option<std.json.Value> = study_events_load_deck(entry.clone())
+        let deck_opt: Option<std.json.Value> = study_events_load_deck(entry)
         if deck_opt is .None {
             events.push("{\"kind\":\"invalidItem\",\"id\":${std.json.encode<str>(entry.id)},\"studyKind\":${std.json.encode<str>(entry.kind)}}")
             continue
@@ -531,7 +531,7 @@ pub fn read_studies(app: omega_notes.app.runtime.AppContext, vault_id: str) -> V
         if !omega_notes.storage.is_safe_directory(parent) { continue }
         let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(parent)? } catch { std.sys.IoError { .. } => fail aerr("STUDY_STORAGE_FAILED") }
         for entry in entries {
-            let path: str = std.path.join(parent, entry.name.clone())
+            let path: str = std.path.join(parent, entry.name)
             if omega_notes.notes.note_file_extension(path) != .Some("json") { continue }
             if !omega_notes.storage.is_safe_regular_file(path) { continue }
             let text: str = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => continue, std.Malformed { .. } => continue }
@@ -555,7 +555,7 @@ pub fn read_study(app: omega_notes.app.runtime.AppContext, vault_id: str, study_
 }
 
 pub fn save_study(app: omega_notes.app.runtime.AppContext, vault_id: str, study: std.json.Value) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
-    if !study_deck_valid(study.clone()) { fail aerr("STUDY_INVALID_RESPONSE") }
+    if !study_deck_valid(study) { fail aerr("STUDY_INVALID_RESPONSE") }
     let id: str = match study.get_view("id") { .Some(v) => v.as_str() ?? "", .None => fail aerr("STUDY_INVALID") }
     let kind: str = match study.get_view("kind") { .Some(v) => v.as_str() ?? "", .None => fail aerr("STUDY_INVALID") }
     let path: str = study_path(app, vault_id, kind, id, true)?
@@ -574,16 +574,16 @@ pub fn delete_study(app: omega_notes.app.runtime.AppContext, vault_id: str, stud
 
 pub fn save_study_progress(app: omega_notes.app.runtime.AppContext, vault_id: str, study_id: str, kind: str, progress: std.json.Value) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     let path: str = study_path(app, vault_id, kind, study_id, false)?
-    if !omega_notes.storage.is_safe_regular_file(path.clone()) { fail aerr("STUDY_STORAGE_FAILED") }
-    let text: str = try { std.sys.Fs.read_text(path.clone())? } catch {
+    if !omega_notes.storage.is_safe_regular_file(path) { fail aerr("STUDY_STORAGE_FAILED") }
+    let text: str = try { std.sys.Fs.read_text(path)? } catch {
         std.sys.IoError { .. } => fail aerr("STUDY_STORAGE_FAILED"),
         std.Malformed { .. } => fail aerr("STUDY_STORAGE_FAILED"),
     }
     let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(text)?) } catch { std.json.Bad { .. } => .None }
     if parsed is .None { fail aerr("STUDY_STORAGE_FAILED") }
     let deck: std.json.Value = parsed ?? std.json.Value.Null
-    if !study_deck_valid(deck.clone()) { fail aerr("STUDY_STORAGE_FAILED") }
-    if !study_progress_valid(progress.clone(), deck.clone()) { fail aerr("STUDY_STORAGE_FAILED") }
+    if !study_deck_valid(deck) { fail aerr("STUDY_STORAGE_FAILED") }
+    if !study_progress_valid(progress, deck) { fail aerr("STUDY_STORAGE_FAILED") }
     let progress_json: str = std.json.Value.encode(progress)
     let updated: str = study_deck_with_progress(deck, progress_json)
     let pretty: str = try { std.json.format_pretty(updated)? } catch { std.json.Bad { .. } => fail aerr("STUDY_STORAGE_FAILED") }

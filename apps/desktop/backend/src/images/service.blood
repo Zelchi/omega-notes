@@ -42,8 +42,8 @@ pub fn collect_unreferenced_images(
     referenced: Set<str>,
 ) -> () needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
     for image_id in candidates.items_view() {
-        if !referenced.contains(image_id.clone()) {
-            let _ = remove_image(notes_directory, image_id.clone())?
+        if !referenced.contains(image_id) {
+            let _ = remove_image(notes_directory, image_id)?
         }
     }
 }
@@ -90,7 +90,7 @@ priv fn remove_media_references_from_note_directory(
             fail ierr("Um arquivo de nota não é seguro.")
         }
         let note_id: str = omega_notes.notes.note_file_stem(path) ?? ""
-        if !omega_notes.notes.valid_note_id(note_id.clone()) {
+        if !omega_notes.notes.valid_note_id(note_id) {
             continue
         }
         let removed: Option<omega_notes.notes.StudyNote> = remove_note_media_reference(path, note_id, media_type, media_id)?
@@ -125,7 +125,7 @@ priv fn remove_media_references_from_directory(
                 continue
             }
             if omega_notes.notes.note_id_from_backup(path) is .Some(note_id) {
-                if !omega_notes.notes.valid_note_id(note_id.clone()) {
+                if !omega_notes.notes.valid_note_id(note_id) {
                     continue
                 }
                 let removed: Option<omega_notes.notes.StudyNote> = remove_note_media_reference(path, note_id, media_type, media_id)?
@@ -170,7 +170,7 @@ pub fn delete_media_from_all_vaults(
     }
     let changed_notes: u64 = 0
     for vault in registry.vaults {
-        let root: str = try { omega_notes.vaults.vault_directory(app_directory, vault.clone())? } catch {
+        let root: str = try { omega_notes.vaults.vault_directory(app_directory, vault)? } catch {
             omega_notes.vaults.VaultError { message } => fail ierr(message),
         }
         if !safe_directory_exists(root)? {

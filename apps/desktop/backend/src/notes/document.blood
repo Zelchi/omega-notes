@@ -253,8 +253,8 @@ priv fn valid_canvas_frame(element: CanvasElement) -> bool {
         && in_range(element.width, -MAX_COORDINATE, MAX_COORDINATE)
         && in_range(element.height, -MAX_COORDINATE, MAX_COORDINATE)
         && in_range(element.rotation, -MAX_ROTATION, MAX_ROTATION)
-        && valid_canvas_text(element.stroke.clone(), 32)
-        && valid_canvas_text(element.fill.clone(), 32)
+        && valid_canvas_text(element.stroke, 32)
+        && valid_canvas_text(element.fill, 32)
         && in_range(element.stroke_width, 1.0, 32.0)
         && in_range(element.roughness, 0.0, 4.0)
         && element.opacity <= 100
@@ -302,17 +302,17 @@ priv fn validate_canvas_text_options(element: CanvasElement) -> () fails { NoteE
 
 priv fn validate_canvas_bindings(element: CanvasElement) -> () fails { NoteError } {
     if element.start_binding is .Some(binding) {
-        validate_binding(binding, element.id.clone(), element.element_type)?
+        validate_binding(binding, element.id, element.element_type)?
     }
     if element.end_binding is .Some(binding) {
-        validate_binding(binding, element.id.clone(), element.element_type)?
+        validate_binding(binding, element.id, element.element_type)?
     }
 }
 
 priv fn validate_canvas_media_ids(element: CanvasElement) -> () fails { NoteError } {
-    valid_media_id(element.image_id.clone())?
-    valid_media_id(element.audio_id.clone())?
-    valid_media_id(element.video_id.clone())?
+    valid_media_id(element.image_id)?
+    valid_media_id(element.audio_id)?
+    valid_media_id(element.video_id)?
 }
 
 priv fn validate_canvas_image(element: CanvasElement, has_data_url: bool) -> () fails { NoteError } {
@@ -354,15 +354,15 @@ priv fn validate_canvas_media_element(element: CanvasElement, has_data_url: bool
 }
 
 priv fn validate_canvas_element(element: CanvasElement) -> () fails { NoteError } {
-    if !valid_canvas_frame(element.clone()) {
+    if !valid_canvas_frame(element) {
         fail NoteError { message: "Elemento de canvas inválido." }
     }
-    validate_canvas_points(element.clone())?
-    validate_canvas_pressures(element.clone())?
-    validate_canvas_text_options(element.clone())?
-    validate_canvas_bindings(element.clone())?
-    validate_canvas_media_ids(element.clone())?
-    let has_data_url: bool = valid_has_data_url(element.data_url.clone())?
+    validate_canvas_points(element)?
+    validate_canvas_pressures(element)?
+    validate_canvas_text_options(element)?
+    validate_canvas_bindings(element)?
+    validate_canvas_media_ids(element)?
+    let has_data_url: bool = valid_has_data_url(element.data_url)?
     validate_canvas_media_element(element, has_data_url)?
 }
 

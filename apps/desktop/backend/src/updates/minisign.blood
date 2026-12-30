@@ -88,7 +88,7 @@ priv fn verify_minisign_global(parsed: MinisignParsed) -> bool {
     for i in 0..64u64 {
         global_message.push(parsed.signature[i])
     }
-    let body_bytes: Vec<u8> = std.bytes.of_str(parsed.trusted_body.clone())
+    let body_bytes: Vec<u8> = std.bytes.of_str(parsed.trusted_body)
     for i in 0..body_bytes.len() {
         global_message.push(body_bytes[i])
     }

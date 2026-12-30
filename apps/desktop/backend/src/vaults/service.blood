@@ -5,8 +5,8 @@ pub fn char_count(value: str) -> u64 {
 }
 
 pub fn active_vault_directories(directory: str, vault: Vault) -> (str, str) needs { std.sys.Fs } fails { VaultError } {
-    let notes_directory: str = vault_notes_dir(directory, vault.clone())?
-    ensure_vault_directories(vault_directory(directory, vault.clone())?)?
+    let notes_directory: str = vault_notes_dir(directory, vault)?
+    ensure_vault_directories(vault_directory(directory, vault)?)?
     let backups_directory: str = vault_backups_directory(directory, vault.id)
     try { std.sys.Fs.make_dir_all(backups_directory)? } catch {
         std.sys.IoError { .. } => fail verr("Não foi possível abrir os arquivos temporários do vault."),
@@ -16,7 +16,7 @@ pub fn active_vault_directories(directory: str, vault: Vault) -> (str, str) need
 
 pub fn initialize_active_vault(directory: str) -> Option<(str, str, str)> needs { std.sys.Fs } fails { VaultError } {
     let registry: VaultRegistry = read_vault_registry(directory)?
-    recover_vault_deletions(directory, registry.clone())?
+    recover_vault_deletions(directory, registry)?
     let active_vault: Option<Vault> = match registry.active_vault_id {
         .Some(active_id) => {
             let found: Option<Vault> = .None
@@ -30,7 +30,7 @@ pub fn initialize_active_vault(directory: str) -> Option<(str, str, str)> needs 
         .None => .None,
     }
     if active_vault is .Some(vault) {
-        let (notes, backups) = active_vault_directories(directory, vault.clone())?
+        let (notes, backups) = active_vault_directories(directory, vault)?
         return .Some((vault.id, notes, backups))
     }
     if registry.active_vault_id is .Some(_) {
@@ -64,8 +64,8 @@ pub fn create_vault(directory: str, name: str) -> VaultLibrary needs { std.sys.F
         std.os.Errno { .. } => fail verr("Não foi possível gerar o identificador do vault."),
     }
     let vault: Vault = Vault { id: id.clone(), name: trimmed.clone() }
-    let vault_dir: str = vault_directory(directory, vault.clone())?
-    ensure_vault_directories(vault_dir.clone())?
+    let vault_dir: str = vault_directory(directory, vault)?
+    ensure_vault_directories(vault_dir)?
     let vaults: Vec<Vault> = registry.vaults.clone()
     vaults.push(vault.clone())
     let next: VaultRegistry = VaultRegistry { version: registry.version, active_vault_id: registry.active_vault_id.clone(), vaults: vaults.clone() }
@@ -112,7 +112,7 @@ pub fn reorder_vaults(directory: str, vault_ids: Vec<str>) -> VaultLibrary needs
 pub fn switch_vault(directory: str, vault_id: str) -> (VaultLibrary, str, str) needs { std.sys.Fs } fails { VaultError } {
     ensure_vault_id_parseable(vault_id)?
     let registry: VaultRegistry = read_vault_registry(directory)?
-    recover_vault_deletions(directory, registry.clone())?
+    recover_vault_deletions(directory, registry)?
     let found: Option<Vault> = .None
     for vault in registry.vaults {
         if vault.id == vault_id {
@@ -139,7 +139,7 @@ pub fn rename_vault(directory: str, vault_id: str, vault_name: str) -> VaultLibr
         fail verr("VAULT_NAME_TOO_LONG")
     }
     let registry: VaultRegistry = read_vault_registry(directory)?
-    let idx: u64 = require_vault_index(registry.clone(), vault_id.clone())?
+    let idx: u64 = require_vault_index(registry, vault_id)?
     let normalized_name: str = omega_notes.notes.normalize_name(trimmed)
     for vault in registry.vaults {
         if vault.id != vault_id && omega_notes.notes.normalize_name(vault.name) == normalized_name {
@@ -158,10 +158,10 @@ pub fn rename_vault(directory: str, vault_id: str, vault_name: str) -> VaultLibr
 pub fn delete_vault(directory: str, vault_id: str) -> (VaultDeleteResult, bool) needs { std.sys.Fs } fails { VaultError } {
     ensure_vault_id_parseable(vault_id)?
     let registry: VaultRegistry = read_vault_registry(directory)?
-    recover_vault_deletions(directory, registry.clone())?
-    let idx: u64 = require_vault_index(registry.clone(), vault_id.clone())?
+    recover_vault_deletions(directory, registry)?
+    let idx: u64 = require_vault_index(registry, vault_id)?
     let vault: Vault = registry.vaults[idx].clone()
-    let deletion_stage: Option<VaultDeletionStage> = stage_vault_deletion(directory, vault.clone())?
+    let deletion_stage: Option<VaultDeletionStage> = stage_vault_deletion(directory, vault)?
     let vaults: Vec<Vault> = Vec.new()
     for i in 0..registry.vaults.len() {
         if i != idx {

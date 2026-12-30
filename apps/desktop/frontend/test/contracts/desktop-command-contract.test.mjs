@@ -20,7 +20,7 @@ const typescriptFiles = async directory => {
 
 const extractBloodArgs = body => new Set([
 	...body.matchAll(/\barg(?:_str|_bool|_opt_bool|_opt)?(?:<[^()]+>)?\s*\(\s*args,\s*"([^"]+)"\)/g),
-	...body.matchAll(/\barg_(?:str|bool|opt_str)_result\s*\(\s*request\.args\.clone\(\),\s*"([^"]+)"\)/g),
+	...body.matchAll(/\barg_(?:str|bool|opt_str)_result\s*\(\s*request\.args(?:\.clone\(\))?,\s*"([^"]+)"\)/g),
 	...body.matchAll(/\blong_arg_str\s*\(\s*request,\s*"([^"]+)"\)/g),
 	...body.matchAll(/\blong_bool_arg\s*\(\s*request,\s*"([^"]+)"\)/g),
 	...body.matchAll(/(?:request\.)?args\.get_view\("([^"]+)"\)/g),

@@ -23,7 +23,7 @@ pub fn data_directory(app: omega_notes.app.runtime.AppContext, vault_id: str) ->
             fail aerr("AI_INVALID_VAULT")
         }
     } else {
-        try { std.sys.Fs.create_dir(folder.clone())? } catch { std.sys.IoError { .. } => fail aerr("AI_STORAGE_FAILED") }
+        try { std.sys.Fs.create_dir(folder)? } catch { std.sys.IoError { .. } => fail aerr("AI_STORAGE_FAILED") }
     }
     folder
 }
@@ -82,7 +82,7 @@ pub fn save_ai_chat(app: omega_notes.app.runtime.AppContext, vault_id: str, prov
 
 priv fn remove_tree_entry(path: str) -> bool needs { std.sys.Fs } {
     let state: Option<bool> = try {
-        let st: std.sys.Stat = std.sys.Fs.lstat(path.clone())?
+        let st: std.sys.Stat = std.sys.Fs.lstat(path)?
         .Some(st.kind is .Dir)
     } catch {
         std.sys.IoError { kind, .. } => if kind is .NotFound { .None } else { .Some(false) },
@@ -100,8 +100,8 @@ priv fn remove_tree_entry(path: str) -> bool needs { std.sys.Fs } {
 priv fn remove_provider_chat_files(ia: str) -> bool needs { std.sys.Fs } {
     let failed: bool = false
     for name in ["codex.json", "claude.json", "opencode.json", "antigravity.json"] {
-        let path: str = std.path.join(ia.clone(), name)
-        if omega_notes.storage.file_exists(path.clone()) {
+        let path: str = std.path.join(ia, name)
+        if omega_notes.storage.file_exists(path) {
             try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => { failed = true } }
         }
     }
@@ -110,13 +110,13 @@ priv fn remove_provider_chat_files(ia: str) -> bool needs { std.sys.Fs } {
 
 priv fn clear_vault_chats(directory: str, vault: omega_notes.vaults.Vault) -> Option<bool> needs { std.sys.Fs } {
     let root: str = try { omega_notes.vaults.vault_directory(directory, vault)? } catch { omega_notes.vaults.VaultError { .. } => return .None }
-    let ia: str = std.path.join(root.clone(), "ia")
-    if !omega_notes.storage.is_safe_directory(ia.clone()) {
+    let ia: str = std.path.join(root, "ia")
+    if !omega_notes.storage.is_safe_directory(ia) {
         return .None
     }
-    let failed: bool = remove_provider_chat_files(ia.clone())
+    let failed: bool = remove_provider_chat_files(ia)
     for workspace_name in ["claude-workspace", "opencode-workspace"] {
-        let workspace: str = std.path.join(ia.clone(), workspace_name)
+        let workspace: str = std.path.join(ia, workspace_name)
         if remove_tree_entry(workspace) {
             failed = true
         }
@@ -130,13 +130,13 @@ pub fn clear_ai_chats(mut app: omega_notes.app.runtime.AppContext) -> () needs {
     app.ai.cli_connections = Map.new<str, str>()
     let directory: str = omega_notes.app.runtime.app_directory(app)?
     let mut_failed: bool = false
-    let private: str = std.path.join(std.path.join(directory.clone(), ".key"), "antigravity")
+    let private: str = std.path.join(std.path.join(directory, ".key"), "antigravity")
     if remove_tree_entry(private) {
         mut_failed = true
     }
     let registry: omega_notes.vaults.VaultRegistry = try { omega_notes.vaults.read_vault_registry(directory)? } catch { omega_notes.vaults.VaultError { .. } => return }
     for vault in registry.vaults {
-        let outcome: Option<bool> = clear_vault_chats(directory.clone(), vault)
+        let outcome: Option<bool> = clear_vault_chats(directory, vault)
         if outcome is .Some(failed) {
             if failed {
                 mut_failed = true

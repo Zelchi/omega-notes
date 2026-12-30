@@ -99,7 +99,7 @@ pub fn find_identical_image(images: str, bytes: [u8]) -> Option<str> needs { std
         std.sys.IoError { .. } => fail ierr("Não foi possível ler a pasta de imagens."),
     }
     for entry in entries {
-        let path: str = std.path.join(images, entry.name.clone())
+        let path: str = std.path.join(images, entry.name)
         let extension: Option<str> = image_entry_extension(path)
         if extension is .None {
             continue

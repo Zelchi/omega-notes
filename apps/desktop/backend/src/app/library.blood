@@ -9,12 +9,12 @@ pub fn char_count(value: str) -> u64 {
 }
 
 pub fn summary_from_note(note: omega_notes.notes.StudyNote) -> omega_notes.notes.NoteSummary {
-    let links_vec: Vec<str> = link_targets_sorted(note.document.clone())
-    let (has_content, has_text) = document_content_flags(note.document.clone())
-    let study_text: str = omega_notes.notes.document_text(note.document.clone())
-    let characters: u64 = char_count(study_text.clone())
-    let words: u64 = count_study_words(study_text.clone())
-    let lines: u64 = count_study_lines(study_text.clone())
+    let links_vec: Vec<str> = link_targets_sorted(note.document)
+    let (has_content, has_text) = document_content_flags(note.document)
+    let study_text: str = omega_notes.notes.document_text(note.document)
+    let characters: u64 = char_count(study_text)
+    let words: u64 = count_study_words(study_text)
+    let lines: u64 = count_study_lines(study_text)
     omega_notes.notes.NoteSummary {
         id: note.id.clone(),
         title: note.title.clone(),
@@ -92,7 +92,7 @@ priv fn count_study_lines(study_text: str) -> u64 {
     let lines: u64 = 0
     for line in study_text.lines() {
         if !line.trim().is_empty() {
-            let len: u64 = char_count(line.clone())
+            let len: u64 = char_count(line)
             lines += (len + 79) / 80
         }
     }
@@ -166,7 +166,7 @@ priv fn load_note_entry(
             let final_message: str = message.clone()
             let note_id: Option<str> = omega_notes.notes.note_file_stem(path)
             if note_id is .Some(id) {
-                let backup: str = omega_notes.notes.note_backup_path(backups_directory, id.clone())
+                let backup: str = omega_notes.notes.note_backup_path(backups_directory, id)
                 if omega_notes.storage.is_safe_regular_file(backup) {
                     try {
                         let note: omega_notes.notes.StudyNote = omega_notes.notes.note_from_path_with_id(backup, id)?
@@ -213,7 +213,7 @@ pub fn list_notes(notes_directory: str, backups_directory: str) -> omega_notes.n
         }
         let _ = loaded
     }
-    update_cached_note_summaries(notes_directory, notes.clone())
+    update_cached_note_summaries(notes_directory, notes)
     omega_notes.notes.NoteLibrary { notes, issues, reference_titles }
 }
 
@@ -265,9 +265,9 @@ pub fn save_note_checked(
         .Some(note) => note.document.clone(),
         .None => try { omega_notes.notes.empty_document()? } catch { std.os.Errno { .. } => fail nerr("NOTE_SAVE_FAILED") },
     }
-    let previous_images: Set<str> = omega_notes.notes.image_ids_in_document(previous_document.clone())
-    let previous_audio: Set<str> = omega_notes.notes.audio_ids_in_document(previous_document.clone())
-    let previous_video: Set<str> = omega_notes.notes.video_ids_in_document(previous_document.clone())
+    let previous_images: Set<str> = omega_notes.notes.image_ids_in_document(previous_document)
+    let previous_audio: Set<str> = omega_notes.notes.audio_ids_in_document(previous_document)
+    let previous_video: Set<str> = omega_notes.notes.video_ids_in_document(previous_document)
     let previous_backup: str = omega_notes.notes.note_backup_path(backups_directory, note_id)
     if omega_notes.notes.note_backup_exists(backups_directory, note_id) {
         let backup_doc: Option<omega_notes.notes.NoteDocument> = try {
@@ -275,19 +275,19 @@ pub fn save_note_checked(
             .Some(backup_note.document.clone())
         } catch { omega_notes.notes.NoteError { .. } => .None }
         if backup_doc is .Some(doc) {
-            merge_set(mut previous_images, omega_notes.notes.image_ids_in_document(doc.clone()))
-            merge_set(mut previous_audio, omega_notes.notes.audio_ids_in_document(doc.clone()))
-            merge_set(mut previous_video, omega_notes.notes.video_ids_in_document(doc.clone()))
+            merge_set(mut previous_images, omega_notes.notes.image_ids_in_document(doc))
+            merge_set(mut previous_audio, omega_notes.notes.audio_ids_in_document(doc))
+            merge_set(mut previous_video, omega_notes.notes.video_ids_in_document(doc))
         }
     }
-    let current_images: Set<str> = omega_notes.notes.image_ids_in_document(document.clone())
-    let current_audio: Set<str> = omega_notes.notes.audio_ids_in_document(document.clone())
-    let current_video: Set<str> = omega_notes.notes.video_ids_in_document(document.clone())
+    let current_images: Set<str> = omega_notes.notes.image_ids_in_document(document)
+    let current_audio: Set<str> = omega_notes.notes.audio_ids_in_document(document)
+    let current_video: Set<str> = omega_notes.notes.video_ids_in_document(document)
     let saved: omega_notes.notes.StudyNote = omega_notes.notes.write_note_checked(notes_directory, backups_directory, note_id, note_title.trim(), document, expected)?
     update_cached_note_summaries(notes_directory, [saved.clone()])
-    let removed_images: Set<str> = difference_set(previous_images, current_images.clone())
-    let removed_audio: Set<str> = difference_set(previous_audio, current_audio.clone())
-    let removed_video: Set<str> = difference_set(previous_video, current_video.clone())
+    let removed_images: Set<str> = difference_set(previous_images, current_images)
+    let removed_audio: Set<str> = difference_set(previous_audio, current_audio)
+    let removed_video: Set<str> = difference_set(previous_video, current_video)
     let cleanup_issues: Vec<omega_notes.notes.NoteLoadIssue> = Vec.new()
     if removed_images.len() > 0 {
         try {
@@ -340,7 +340,7 @@ priv fn merge_set(mut target: Set<str>, source: Set<str>) {
 priv fn difference_set(left: Set<str>, right: Set<str>) -> Set<str> {
     let out: Set<str> = Set.new<str>()
     for id in left.items_view() {
-        if !right.contains(id.clone()) {
+        if !right.contains(id) {
             out.insert(id.clone())
         }
     }
@@ -356,9 +356,9 @@ pub fn delete_note(notes_directory: str, backups_directory: str, note_id: str) -
         .None => fail nerr("Nota não encontrada."),
     }
     omega_notes.notes.remember_reference_title(notes_directory, note_id, note.title)?
-    let removed_images: Set<str> = omega_notes.notes.image_ids_in_document(note.document.clone())
-    let removed_audio: Set<str> = omega_notes.notes.audio_ids_in_document(note.document.clone())
-    let removed_video: Set<str> = omega_notes.notes.video_ids_in_document(note.document.clone())
+    let removed_images: Set<str> = omega_notes.notes.image_ids_in_document(note.document)
+    let removed_audio: Set<str> = omega_notes.notes.audio_ids_in_document(note.document)
+    let removed_video: Set<str> = omega_notes.notes.video_ids_in_document(note.document)
     omega_notes.notes.archive_deleted_note(notes_directory, note_id)?
     omega_notes.notes.delete_note_files(notes_directory, backups_directory, note_id)?
     remove_cached_note_summary(notes_directory, note_id)
@@ -366,9 +366,9 @@ pub fn delete_note(notes_directory: str, backups_directory: str, note_id: str) -
     try {
         let pruned: Vec<omega_notes.notes.NoteDocument> = omega_notes.notes.prune_deleted_notes(notes_directory)?
         for document in pruned {
-            merge_set(mut removed_images, omega_notes.notes.image_ids_in_document(document.clone()))
-            merge_set(mut removed_audio, omega_notes.notes.audio_ids_in_document(document.clone()))
-            merge_set(mut removed_video, omega_notes.notes.video_ids_in_document(document.clone()))
+            merge_set(mut removed_images, omega_notes.notes.image_ids_in_document(document))
+            merge_set(mut removed_audio, omega_notes.notes.audio_ids_in_document(document))
+            merge_set(mut removed_video, omega_notes.notes.video_ids_in_document(document))
         }
     } catch {
         omega_notes.notes.NoteError { message } => cleanup_issues.push(omega_notes.notes.NoteLoadIssue {
@@ -462,12 +462,12 @@ pub fn rename_note(
     omega_notes.notes.validate_note_title_length(note_title)?
     let (summaries, issues, _) = collect_note_summaries(notes_directory, backups_directory)?
     ensure_rename_preconditions_valid(issues)?
-    let current_summary: omega_notes.notes.NoteSummary = find_note_summary_or_fail(summaries.clone(), note_id)?
+    let current_summary: omega_notes.notes.NoteSummary = find_note_summary_or_fail(summaries, note_id)?
     let next_title: str = note_title.trim()
     if current_summary.title == next_title {
         return []
     }
-    let (notes_by_id, notes_by_title) = omega_notes.notes.note_title_indexes(summaries.clone())
+    let (notes_by_id, notes_by_title) = omega_notes.notes.note_title_indexes(summaries)
     let updates: Vec<(str, str, omega_notes.notes.NoteDocument)> = collect_rename_updates(
         notes_directory,
         summaries,
@@ -486,14 +486,14 @@ pub fn rename_note(
         notes_directory,
         backups_directory,
         updates,
-        journal.clone(),
+        journal,
     )?
     try {
         omega_notes.notes.commit_note_rename_journal(journal)?
     } catch {
         omega_notes.notes.NoteError { message } => fail nerr("RENAME_ROLLBACK_FAILED: ${message}"),
     }
-    update_cached_note_summaries(notes_directory, saved.clone())
+    update_cached_note_summaries(notes_directory, saved)
     saved
 }
 
@@ -534,7 +534,7 @@ priv fn summary_needs_rename_read(
     for target in summary.links {
         let key: str = omega_notes.notes.normalize_name(target)
         if key == previous_key
-            && !notes_by_id.contains(key.clone())
+            && !notes_by_id.contains(key)
             && notes_by_title.lookup(key) is .Some(id) && id == note_id
         {
             return true
@@ -552,7 +552,7 @@ priv fn collect_rename_updates(
     notes_by_id: Map<str, str>,
     notes_by_title: Map<str, str>,
 ) -> Vec<(str, str, omega_notes.notes.NoteDocument)>
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.notes.NoteError }
+    needs { std.sys.Fs } fails { omega_notes.notes.NoteError }
 {
     let previous_key: str = omega_notes.notes.normalize_name(current_summary.title)
     let updates: Vec<(str, str, omega_notes.notes.NoteDocument)> = Vec.new()
@@ -577,8 +577,8 @@ priv fn collect_rename_updates(
             current_summary.title,
             next_title,
             note_id,
-            notes_by_id.clone(),
-            notes_by_title.clone(),
+            notes_by_id,
+            notes_by_title,
         )
         if note.id == note_id || links_changed {
             let title: str = if note.id == note_id { next_title.clone() } else { note.title.clone() }
@@ -595,7 +595,7 @@ priv fn write_rename_updates(
     updates: Vec<(str, str, omega_notes.notes.NoteDocument)>,
     journal: omega_notes.notes.NoteRenameJournal,
 ) -> Vec<omega_notes.notes.StudyNote>
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.notes.NoteError }
+    needs { std.sys.Fs } fails { omega_notes.notes.NoteError }
 {
     let saved: Vec<omega_notes.notes.StudyNote> = Vec.new()
     for update in updates {
@@ -606,7 +606,7 @@ priv fn write_rename_updates(
         } catch {
             omega_notes.notes.NoteError { message } => {
                 try {
-                    omega_notes.notes.rollback_note_rename_journal(journal.clone())?
+                    omega_notes.notes.rollback_note_rename_journal(journal)?
                 } catch {
                     omega_notes.notes.NoteError { message: rollback_error } => fail nerr("RENAME_ROLLBACK_FAILED: ${message} A restauração também falhou: ${rollback_error}"),
                 }

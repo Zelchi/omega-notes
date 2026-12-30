@@ -67,7 +67,7 @@ pub fn take_line(move pending: std.bytes.Bytes) -> (Option<str>, std.bytes.Bytes
 }
 
 pub fn text_has_tool_call_markup(text: str) -> bool {
-    let lower: str = std.text.ascii_lower_str(text.clone())
+    let lower: str = std.text.ascii_lower_str(text)
     if lower.contains("<arg_key") || lower.contains("</arg_key")
         || lower.contains("<arg_value") || lower.contains("</arg_value")
         || lower.contains("<tool_sep") || lower.contains("</tool_sep") {
@@ -143,8 +143,8 @@ priv fn collect_transcript(messages: std.json.Value, end: u64) -> Vec<str> {
             while i > 0u64 && collected.len() < 40u64 {
                 i -= 1u64
                 let msg: std.json.Value = items.get(i)
-                let text: str = omega_notes.ai.field_str(msg.clone(), "text")
-                if !text.is_empty() && !text_has_tool_call_markup(text.clone()) {
+                let text: str = omega_notes.ai.field_str(msg, "text")
+                if !text.is_empty() && !text_has_tool_call_markup(text) {
                     let count: u64 = transcript_char_count(text)
                     if characters + count > 60_000u64 { break }
                     characters += count
@@ -167,7 +167,7 @@ pub fn previous_transcript(
         omega_notes.app.runtime.RuntimeError { .. } => return .None,
     }
     let messages_val: std.json.Value = omega_notes.ai.field_value(chat, "messages")
-    let end: u64 = transcript_end_index(messages_val.clone(), request_id)
+    let end: u64 = transcript_end_index(messages_val, request_id)
     let collected: Vec<str> = collect_transcript(messages_val, end)
     if collected.len() == 0u64 { return .None }
     collected.reverse()

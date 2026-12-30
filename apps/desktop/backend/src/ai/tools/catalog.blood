@@ -54,10 +54,10 @@ pub fn ai_tool_definitions_for_purpose(purpose: str) -> str {
 }
 
 pub fn resolve_vault_directory_in(directory: str, vault_id: str) -> Option<str> needs { std.sys.Fs } {
-    if !canonical_uuid(vault_id.clone()) {
+    if !canonical_uuid(vault_id) {
         return .None
     }
-    let registry: omega_notes.vaults.VaultRegistry = try { omega_notes.vaults.read_vault_registry(directory.clone())? } catch { omega_notes.vaults.VaultError { .. } => return .None }
+    let registry: omega_notes.vaults.VaultRegistry = try { omega_notes.vaults.read_vault_registry(directory)? } catch { omega_notes.vaults.VaultError { .. } => return .None }
     match registry.active_vault_id {
         .None => .None,
         .Some(active) => {

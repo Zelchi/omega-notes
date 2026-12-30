@@ -1,7 +1,7 @@
 namespace omega_notes.ai
 
 pub fn executable_file(path: str) -> bool needs { std.sys.Fs } {
-    let st: std.sys.Stat = try { std.sys.Fs.stat(path.clone())? } catch { std.sys.IoError { .. } => return false }
+    let st: std.sys.Stat = try { std.sys.Fs.stat(path)? } catch { std.sys.IoError { .. } => return false }
     if !(st.kind is std.sys.FileKind.File) {
         return false
     }
@@ -44,11 +44,11 @@ priv fn cli_add_home_bin_dirs(mut dirs: Vec<str>, home: str) {
     if home.is_empty() {
         return
     }
-    add_search_dir(mut dirs, std.path.join(std.path.join(home.clone(), ".local"), "bin"))
-    add_search_dir(mut dirs, std.path.join(std.path.join(home.clone(), ".opencode"), "bin"))
-    add_search_dir(mut dirs, std.path.join(std.path.join(home.clone(), ".bun"), "bin"))
-    add_search_dir(mut dirs, std.path.join(std.path.join(home.clone(), ".npm-global"), "bin"))
-    add_search_dir(mut dirs, std.path.join(home.clone(), "bin"))
+    add_search_dir(mut dirs, std.path.join(std.path.join(home, ".local"), "bin"))
+    add_search_dir(mut dirs, std.path.join(std.path.join(home, ".opencode"), "bin"))
+    add_search_dir(mut dirs, std.path.join(std.path.join(home, ".bun"), "bin"))
+    add_search_dir(mut dirs, std.path.join(std.path.join(home, ".npm-global"), "bin"))
+    add_search_dir(mut dirs, std.path.join(home, "bin"))
 }
 
 priv fn cli_add_env_bin_dir(mut dirs: Vec<str>, key: str) needs { std.sys.Env } {
@@ -62,10 +62,10 @@ priv fn cli_add_windows_dirs(mut dirs: Vec<str>, name: str, home: str) needs { s
     match std.sys.Env.var("LOCALAPPDATA") {
         .Some(local) => {
             if name == "agy" {
-                add_search_dir(mut dirs, std.path.join(std.path.join(local.clone(), "agy"), "bin"))
+                add_search_dir(mut dirs, std.path.join(std.path.join(local, "agy"), "bin"))
             }
-            add_search_dir(mut dirs, std.path.join(local.clone(), "Yarn/Data/global"))
-            add_search_dir(mut dirs, std.path.join(local.clone(), "pnpm/global"))
+            add_search_dir(mut dirs, std.path.join(local, "Yarn/Data/global"))
+            add_search_dir(mut dirs, std.path.join(local, "pnpm/global"))
         },
         .None => {},
     }
@@ -74,7 +74,7 @@ priv fn cli_add_windows_dirs(mut dirs: Vec<str>, name: str, home: str) needs { s
         .None => {},
     }
     if !home.is_empty() {
-        add_search_dir(mut dirs, std.path.join(home.clone(), ".yarn/global"))
+        add_search_dir(mut dirs, std.path.join(home, ".yarn/global"))
     }
     match std.sys.Env.var("ProgramFiles") {
         .Some(programs) => if name == "agy" {
@@ -128,8 +128,8 @@ priv fn cli_windows_packages(name: str) -> Vec<str> {
 priv fn cli_find_in_dirs(dirs: Vec<str>, entries: Vec<str>) -> Option<str> needs { std.sys.Fs } {
     for dir in dirs.clone() {
         for entry in entries.clone() {
-            let candidate: str = std.path.join(dir.clone(), entry)
-            if executable_file(candidate.clone()) {
+            let candidate: str = std.path.join(dir, entry)
+            if executable_file(candidate) {
                 return .Some(candidate)
             }
         }
@@ -141,20 +141,20 @@ pub fn find_cli_program(name: str) -> Option<str> needs { std.sys.Env, std.sys.F
     let dirs: Vec<str> = Vec.new()
     cli_add_path_env_dirs(mut dirs)
     let home: str = cli_env_home()
-    cli_add_home_bin_dirs(mut dirs, home.clone())
+    cli_add_home_bin_dirs(mut dirs, home)
     cli_add_env_bin_dir(mut dirs, "OPENCODE_INSTALL_DIR")
     cli_add_env_bin_dir(mut dirs, "XDG_BIN_DIR")
     if std.os.target() is .Windows {
-        cli_add_windows_dirs(mut dirs, name.clone(), home.clone())
+        cli_add_windows_dirs(mut dirs, name, home)
     }
-    let names: Vec<str> = cli_candidate_names(name.clone())
-    match cli_find_in_dirs(dirs.clone(), names) {
+    let names: Vec<str> = cli_candidate_names(name)
+    match cli_find_in_dirs(dirs, names) {
         .Some(candidate) => return .Some(candidate),
         .None => {},
     }
     if std.os.target() is .Windows {
-        let packages: Vec<str> = cli_windows_packages(name.clone())
-        match cli_find_in_dirs(dirs.clone(), packages) {
+        let packages: Vec<str> = cli_windows_packages(name)
+        match cli_find_in_dirs(dirs, packages) {
             .Some(candidate) => return .Some(candidate),
             .None => {},
         }
@@ -211,7 +211,7 @@ pub fn cli_version_error(provider: str, version: str) -> Option<str> {
         match parsed {
             .Some(parts) => {
                 let (major, minor, patch) = parts
-                return cli_version_policy_error(provider.clone(), major, minor, patch)
+                return cli_version_policy_error(provider, major, minor, patch)
             },
             .None => {},
         }
@@ -228,10 +228,6 @@ pub fn cli_program(provider: str) -> Option<str> {
 
 pub fn json_value(text: str) -> std.json.Value {
     try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => std.json.Value.Null }
-}
-
-pub fn json_text(value: std.json.Value) -> str {
-    std.json.Value.encode(value)
 }
 
 pub fn claude_authenticated(program: str) -> Result<bool, str> needs { std.sys.Process } {
@@ -297,12 +293,12 @@ pub fn ai_cli_connect(
     provider: str,
 ) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError } {
     let program: str = match cli_program(provider) { .Some(p) => p, .None => fail aerr("AI_INVALID_PROVIDER") }
-    let binary_opt: Option<str> = find_cli_program(program.clone())
+    let binary_opt: Option<str> = find_cli_program(program)
     if binary_opt is .None {
         fail aerr("AI_START_FAILED")
     }
     let binary: str = binary_opt ?? program
-    let checked = run_cli(binary.clone(), ["--version"], "", 5_000)
+    let checked = run_cli(binary, ["--version"], "", 5_000)
     if checked is .None {
         fail aerr("AI_START_FAILED")
     }
@@ -310,7 +306,7 @@ pub fn ai_cli_connect(
     if !ok {
         fail aerr("AI_START_FAILED")
     }
-    match cli_version_error(provider.clone(), version) {
+    match cli_version_error(provider, version) {
         .Some(code) => fail aerr(code),
         .None => {},
     }
@@ -434,7 +430,7 @@ priv fn antigravity_model_line(line: str) -> Option<(str, str)> {
         return .None
     }
     let id: str = parts[0].clone()
-    if !antigravity_model_id_ok(id.clone()) {
+    if !antigravity_model_id_ok(id) {
         return .None
     }
     let name: str = antigravity_model_name(parts)
@@ -460,13 +456,13 @@ priv fn antigravity_output_items(output: str) -> Vec<str> {
     let pos: u64 = 0u64
     let done: bool = false
     while !done && pos <= len {
-        let (line, next_pos, at_end) = antigravity_output_line(output.clone(), pos, len)
+        let (line, next_pos, at_end) = antigravity_output_line(output, pos, len)
         pos = next_pos
         done = at_end
         let parsed: Option<(str, str)> = antigravity_model_line(line)
         if parsed is .Some(pair) {
             let (id, name) = pair
-            if !seen.contains(id.clone()) {
+            if !seen.contains(id) {
                 seen.insert(id.clone())
                 items.push(antigravity_model_item(id, name))
             }
@@ -496,8 +492,8 @@ priv fn opencode_models_value(
     app: omega_notes.app.runtime.AppContext,
     provider: str,
 ) -> std.json.Value needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random } fails { omega_notes.app.runtime.RuntimeError } {
-    let program: str = find_cli_program("opencode") ?? cli_program(provider.clone()) ?? "opencode"
-    let workdir: str = std.path.join(app.cache.clone(), "opencode-models")
+    let program: str = find_cli_program("opencode") ?? cli_program(provider) ?? "opencode"
+    let workdir: str = std.path.join(app.cache, "opencode-models")
     let available_opt: Option<Vec<str>> = omega_notes.cli_session.opencode_available_models(program, workdir)
     let models: Vec<str> = match available_opt {
         .Some(list) => list,
@@ -554,7 +550,7 @@ pub fn windows_powershell_path() -> Option<str> needs { std.sys.Env, std.sys.Fs 
                 .None => "C:\\Windows",
             }
             let candidate: str = std.path.join(std.path.join(std.path.join(root, "System32"), "WindowsPowerShell"), std.path.join("v1.0", "powershell.exe"))
-            let exists: bool = try { let _ = std.sys.Fs.stat(candidate.clone())?; true } catch { std.sys.IoError { .. } => false }
+            let exists: bool = try { let _ = std.sys.Fs.stat(candidate)?; true } catch { std.sys.IoError { .. } => false }
             if exists { .Some(candidate) } else { .None }
         },
     }
@@ -630,18 +626,18 @@ pub fn ai_cli_login(
     app: omega_notes.app.runtime.AppContext,
     provider: str,
 ) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { omega_notes.app.runtime.RuntimeError } {
-    let program: str = match cli_program(provider.clone()) { .Some(p) => p, .None => fail aerr("AI_INVALID_PROVIDER") }
+    let program: str = match cli_program(provider) { .Some(p) => p, .None => fail aerr("AI_INVALID_PROVIDER") }
     if app.ai.cli_connections.lookup(provider.clone()) is .None {
         fail aerr("AI_DISCONNECTED")
     }
-    let binary_opt: Option<str> = find_cli_program(program.clone())
+    let binary_opt: Option<str> = find_cli_program(program)
     if binary_opt is .None {
         fail aerr("AI_START_FAILED")
     }
     let binary: str = binary_opt ?? program
     if std.os.target() is .Windows {
         match windows_powershell_path() {
-            .Some(ps) => if launch_windows_login(ps, binary.clone(), provider.clone()) { return },
+            .Some(ps) => if launch_windows_login(ps, binary, provider) { return },
             .None => {},
         }
         fail aerr("AI_LOGIN_TERMINAL_UNAVAILABLE")
@@ -652,7 +648,7 @@ pub fn ai_cli_login(
     while ti < 5u64 {
         let terminal: str = terminals[ti].clone()
         if std.sys.which(terminal, .AllowScripts) is .Some(tpath) {
-            if launch_login_terminal(tpath, separators[ti].clone(), binary.clone(), provider.clone()) {
+            if launch_login_terminal(tpath, separators[ti].clone(), binary, provider) {
                 return
             }
         }
@@ -671,8 +667,8 @@ pub fn ai_cli_send(
     _effort: Option<str>,
     _purpose: Option<str>,
 ) -> std.json.Value needs { std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
-    let program: str = match cli_program(provider.clone()) { .Some(p) => p, .None => fail aerr("AI_INVALID_PROVIDER") }
-    if text.trim().is_empty() || text.len() > 32_000 || !canonical_uuid(request_id.clone()) {
+    let program: str = match cli_program(provider) { .Some(p) => p, .None => fail aerr("AI_INVALID_PROVIDER") }
+    if text.trim().is_empty() || text.len() > 32_000 || !canonical_uuid(request_id) {
         fail aerr("AI_INVALID_MESSAGE")
     }
     if model is .Some(m) && (m.len() > 300 || m.contains("\n") || m.contains("\r")) {
@@ -681,7 +677,7 @@ pub fn ai_cli_send(
     if app.ai.cli_connections.lookup(provider.clone()) is .None {
         fail aerr("AI_DISCONNECTED")
     }
-    let cwd: str = try { omega_notes.app.runtime.notes_dir_for_vault(app, vault_id.clone())? } catch {
+    let cwd: str = try { omega_notes.app.runtime.notes_dir_for_vault(app, vault_id)? } catch {
         omega_notes.app.runtime.RuntimeError { .. } => fail aerr("AI_INVALID_VAULT"),
     }
     let root: str = try { std.path.parent(cwd)? } catch { NotFound { .. } => "" }
@@ -719,7 +715,7 @@ pub fn ai_cli_disconnect(
     mut app: omega_notes.app.runtime.AppContext,
     provider: str,
 ) -> () fails { omega_notes.app.runtime.RuntimeError } {
-    if cli_program(provider.clone()) is .None {
+    if cli_program(provider) is .None {
         fail aerr("AI_INVALID_PROVIDER")
     }
     let _ = app.ai.cli_connections.remove(provider)
