@@ -1,5 +1,20 @@
 # Histórico de atualizações
 
+## v0.9.6
+
+### Transferência de notas e Canvas
+
+- A aba Conversor agora importa e exporta arquivos nativos `.omega` para notas de texto e Canvas.
+- Notas de texto aceitam importação de `.omega` e `.md`/`.markdown`; o Export pergunta se o formato deve ser `.omega` ou `.md`.
+- Notas de Canvas aceitam somente `.omega` tanto na importação quanto na exportação.
+- A importação nativa cria uma nova nota com novo ID e preserva tipo, título, documento e elementos; mídias continuam referenciando o vault.
+
+### Canvas e interface
+
+- Corrigida a ordem de camadas do canvas quando há imagens, áudios ou vídeos intercalados com formas e textos.
+- O canvas redesenha todas as camadas ao recuperar foco ou visibilidade da janela.
+- A barra de busca mantém a largura normal nas demais telas e só usa o layout reduzido em notas de Canvas.
+
 ## v0.9.5
 
 ### Canvas e mídias
