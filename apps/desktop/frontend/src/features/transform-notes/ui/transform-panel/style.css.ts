@@ -38,6 +38,7 @@ export const styles = {
 		border: "1px solid var(--border-strong)", borderRadius: 7, color: "var(--ink)",
 	}),
 	modalTitle: style({ margin: 0, fontSize: 15, fontWeight: 600 }),
+	modalChoices: style({ display: "grid", gap: 7 }),
 	formatOptions: style({ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 7 }),
 	modalActions: style({ display: "grid" }),
 };

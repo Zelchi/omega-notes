@@ -128,18 +128,20 @@ const TransformPanel: Component<Props> = (props) => {
 						<section class={styles.modal} role="dialog" aria-modal="true" aria-labelledby="transform-export-heading">
 							<AsciiBackdrop placement="modal" />
 							<h2 id="transform-export-heading" class={styles.modalTitle}>{props.t("transformExportTitle")}</h2>
-							<div class={styles.formatOptions}>
-								<Button ref={firstFormatButton} class={styles.actionButton} type="button" onClick={() => chooseFormat("omega")}>
-									.omega
-								</Button>
-								<Button class={styles.actionButton} type="button" onClick={() => chooseFormat("md")}>
-									.md
-								</Button>
-							</div>
-							<div class={styles.modalActions}>
-								<Button class={styles.actionButton} type="button" onClick={() => setExportChoiceOpen(false)}>
-									{props.t("cancel")}
-								</Button>
+							<div class={styles.modalChoices}>
+								<div class={styles.formatOptions}>
+									<Button ref={firstFormatButton} class={styles.actionButton} type="button" onClick={() => chooseFormat("omega")}>
+										.omega
+									</Button>
+									<Button class={styles.actionButton} type="button" onClick={() => chooseFormat("md")}>
+										.md
+									</Button>
+								</div>
+								<div class={styles.modalActions}>
+									<Button class={styles.actionButton} type="button" onClick={() => setExportChoiceOpen(false)}>
+										{props.t("cancel")}
+									</Button>
+								</div>
 							</div>
 						</section>
 					</div>

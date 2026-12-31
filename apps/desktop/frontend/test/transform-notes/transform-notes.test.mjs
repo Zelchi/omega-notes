@@ -65,6 +65,7 @@ test('Transform panel keeps Import/Export and asks the format for text exports',
 	assert.match(styles, /...motion\.fade/);
 	assert.match(styles, /...motion\.dialog/);
 	assert.match(styles, /modal: style\(\{[\s\S]*?gap: 17, padding: 20/);
+	assert.match(styles, /modalChoices: style\(\{ display: "grid", gap: 7 \}\)/);
 	assert.match(styles, /formatOptions: style\(\{ display: "grid", gridTemplateColumns: "repeat\(2, minmax\(0, 1fr\)\)", gap: 7 \}\)/);
 	assert.match(styles, /actionButton: style\(\[button, \{[\s\S]*?fontSize: 12, fontWeight: 600/);
 	assert.match(styles, /minHeight: 32, padding: "6px 10px"/);
