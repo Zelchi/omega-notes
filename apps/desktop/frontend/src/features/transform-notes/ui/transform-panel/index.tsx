@@ -129,15 +129,15 @@ const TransformPanel: Component<Props> = (props) => {
 							<AsciiBackdrop placement="modal" />
 							<h2 id="transform-export-heading" class={styles.modalTitle}>{props.t("transformExportTitle")}</h2>
 							<div class={styles.formatOptions}>
-								<Button ref={firstFormatButton} class={styles.modalButton} type="button" onClick={() => chooseFormat("omega")}>
+								<Button ref={firstFormatButton} class={styles.actionButton} type="button" onClick={() => chooseFormat("omega")}>
 									.omega
 								</Button>
-								<Button class={styles.modalButton} type="button" onClick={() => chooseFormat("md")}>
+								<Button class={styles.actionButton} type="button" onClick={() => chooseFormat("md")}>
 									.md
 								</Button>
 							</div>
 							<div class={styles.modalActions}>
-								<Button class={styles.modalButton} type="button" onClick={() => setExportChoiceOpen(false)}>
+								<Button class={styles.actionButton} type="button" onClick={() => setExportChoiceOpen(false)}>
 									{props.t("cancel")}
 								</Button>
 							</div>

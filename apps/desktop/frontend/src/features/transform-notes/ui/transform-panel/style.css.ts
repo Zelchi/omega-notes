@@ -40,9 +40,4 @@ export const styles = {
 	modalTitle: style({ margin: 0, fontSize: 15, fontWeight: 600 }),
 	formatOptions: style({ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 7 }),
 	modalActions: style({ display: "grid" }),
-	modalButton: style({
-		minHeight: 32, paddingInline: 11, border: "1px solid var(--border-strong)", borderRadius: 5,
-		fontSize: 12, cursor: "pointer", color: "var(--button-cancel-fg)", backgroundColor: "var(--button-cancel-bg)",
-		selectors: { "&:disabled": { opacity: 0.45, cursor: "default" } },
-	}),
 };
