@@ -673,7 +673,7 @@ test('locked audio and video keep player controls interactive without movement o
 	]);
 	assert.match(mediaNode, /const lockedPlayerControls = \(\) => props\.locked && props\.interactive && \(props\.element\.type === "audio" \|\| props\.element\.type === "video"\);/);
 	assert.equal((mediaNode.match(/<div class=\{cx\(styles\.mediaPlayer, lockedPlayerControls\(\) && styles\.mediaPlayerLockedControls\)\}>/g) || []).length, 2);
-	assert.match(style, /mediaPlayerLockedControls: style\(\{[\s\S]*?"& button": \{ pointerEvents: "auto" \}[\s\S]*?"& input": \{ pointerEvents: "auto" \}/);
+	assert.match(style, /globalStyle\(`\$\{styles\.mediaPlayerLockedControls\} button, \$\{styles\.mediaPlayerLockedControls\} input`, \{ pointerEvents: "auto" \}\);/);
 	assert.match(mediaNode, /const canInteract = \(\) => props\.editable && props\.tool === "select" && !props\.locked;/);
 	assert.match(mediaNode, /<Show when=\{props\.showActions && !props\.locked && props\.editable && props\.tool === "select"\}>/);
 });

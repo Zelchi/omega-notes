@@ -372,12 +372,7 @@ export const styles = {
 		minWidth: 0,
 		overflow: "hidden",
 	}),
-	mediaPlayerLockedControls: style({
-		selectors: {
-			"& button": { pointerEvents: "auto" },
-			"& input": { pointerEvents: "auto" },
-		},
-	}),
+	mediaPlayerLockedControls: style({}),
 	mediaFallback: style({
 		display: "grid",
 		placeItems: "center",
@@ -489,3 +484,4 @@ export const styles = {
 };
 
 globalStyle(`${styles.stageHost} *`, { pointerEvents: "none" });
+globalStyle(`${styles.mediaPlayerLockedControls} button, ${styles.mediaPlayerLockedControls} input`, { pointerEvents: "auto" });
