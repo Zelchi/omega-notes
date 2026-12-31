@@ -30,13 +30,9 @@ export const styles = {
 		padding: 20, backgroundColor: "var(--overlay)",
 	}),
 	modal: style({
-		display: "grid", width: "min(260px, 100%)", padding: 12, backgroundColor: "var(--surface-panel)",
+		display: "grid", gap: 8, width: "min(260px, 100%)", padding: 12, backgroundColor: "var(--surface-panel)",
 		border: "1px solid var(--border-strong)", borderRadius: 7, color: "var(--ink)",
 	}),
 	formatOptions: style({ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }),
-	formatOption: style([button, {
-		display: "flex", alignItems: "center", justifyContent: "center", width: "100%", minHeight: 44,
-		padding: "10px 14px", cursor: "pointer",
-	}]),
-	formatName: style({ fontSize: 14, fontWeight: 700, color: "var(--ink)" }),
+	modalActions: style({ display: "grid" }),
 };

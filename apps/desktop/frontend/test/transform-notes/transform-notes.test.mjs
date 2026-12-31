@@ -54,11 +54,11 @@ test('Transform panel keeps Import/Export and asks the format for text exports',
 	assert.match(panel, /const isSupportedFile = \(file: File\): boolean =>\s*props\.noteKind === "canvas" \? isOmegaFile\(file\) : isOmegaFile\(file\) \|\| isMarkdownFile\(file\);/);
 	assert.match(panel, /if \(props\.noteKind === "canvas"\) \{\s*props\.onExport\("omega"\);\s*return;\s*\}\s*setExportChoiceOpen\(true\);/);
 	assert.match(panel, /aria-label=\{props\.t\("transformExportTitle"\)\}/);
-	assert.match(panel, /<span class=\{styles\.formatName\}>\.omega<\/span>/);
-	assert.match(panel, /<span class=\{styles\.formatName\}>\.md<\/span>/);
-	assert.match(panel, /onClick=\{\(\) => chooseFormat\("omega"\)\}/);
-	assert.match(panel, /onClick=\{\(\) => chooseFormat\("md"\)\}/);
-	assert.doesNotMatch(panel, /transformExportChoose|transformExportOmegaDescription|transformExportMarkdownDescription|styles\.modalActions/);
+	assert.match(panel, /<Button ref=\{firstFormatButton\} class=\{styles\.actionButton\} type="button" onClick=\{\(\) => chooseFormat\("omega"\)\}>\s*\.omega\s*<\/Button>/);
+	assert.match(panel, /<Button class=\{styles\.actionButton\} type="button" onClick=\{\(\) => chooseFormat\("md"\)\}>\s*\.md\s*<\/Button>/);
+	assert.doesNotMatch(panel, /styles\.formatOption\b|formatName/);
+	assert.doesNotMatch(panel, /transformExportChoose|transformExportOmegaDescription|transformExportMarkdownDescription/);
+	assert.match(panel, /<div class=\{styles\.modalActions\}>\s*<Button class=\{styles\.actionButton\} type="button" onClick=\{\(\) => setExportChoiceOpen\(false\)\}>\s*\{props\.t\("cancel"\)\}/);
 	assert.match(styles, /dropActive: style\(/);
 	assert.match(styles, /modalBackdrop: style\(/);
 	assert.match(styles, /formatOptions: style\(\{ display: "grid", gridTemplateColumns: "repeat\(2, minmax\(0, 1fr\)\)", gap: 8 \}\)/);

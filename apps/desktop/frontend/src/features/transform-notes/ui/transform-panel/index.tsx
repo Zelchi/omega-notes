@@ -127,12 +127,17 @@ const TransformPanel: Component<Props> = (props) => {
 					<div class={styles.modalBackdrop} {...exportBackdrop}>
 						<section class={styles.modal} role="dialog" aria-modal="true" aria-label={props.t("transformExportTitle")}>
 							<div class={styles.formatOptions}>
-								<button ref={firstFormatButton} class={styles.formatOption} type="button" onClick={() => chooseFormat("omega")}>
-									<span class={styles.formatName}>.omega</span>
-								</button>
-								<button class={styles.formatOption} type="button" onClick={() => chooseFormat("md")}>
-									<span class={styles.formatName}>.md</span>
-								</button>
+								<Button ref={firstFormatButton} class={styles.actionButton} type="button" onClick={() => chooseFormat("omega")}>
+									.omega
+								</Button>
+								<Button class={styles.actionButton} type="button" onClick={() => chooseFormat("md")}>
+									.md
+								</Button>
+							</div>
+							<div class={styles.modalActions}>
+								<Button class={styles.actionButton} type="button" onClick={() => setExportChoiceOpen(false)}>
+									{props.t("cancel")}
+								</Button>
 							</div>
 						</section>
 					</div>
