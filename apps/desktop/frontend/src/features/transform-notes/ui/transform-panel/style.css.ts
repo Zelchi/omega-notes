@@ -30,17 +30,13 @@ export const styles = {
 		padding: 20, backgroundColor: "var(--overlay)",
 	}),
 	modal: style({
-		display: "grid", gap: 11, width: "min(400px, 100%)", padding: 20, backgroundColor: "var(--surface-panel)",
+		display: "grid", width: "min(260px, 100%)", padding: 12, backgroundColor: "var(--surface-panel)",
 		border: "1px solid var(--border-strong)", borderRadius: 7, color: "var(--ink)",
 	}),
-	modalTitle: style({ margin: 0, fontSize: 15, fontWeight: 600 }),
-	modalText: style({ margin: 0, fontSize: 12, color: "var(--text-control)" }),
-	formatOptions: style({ display: "grid", gap: 8 }),
+	formatOptions: style({ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }),
 	formatOption: style([button, {
-		display: "grid", gridTemplateColumns: "64px minmax(0, 1fr)", alignItems: "center", gap: 10, width: "100%",
-		padding: "10px 12px", textAlign: "left", justifyItems: "start", cursor: "pointer",
+		display: "flex", alignItems: "center", justifyContent: "center", width: "100%", minHeight: 44,
+		padding: "10px 14px", cursor: "pointer",
 	}]),
-	formatName: style({ fontSize: 13, fontWeight: 700, color: "var(--ink)" }),
-	formatDescription: style({ fontSize: 11, lineHeight: 1.35, color: "var(--text-control)" }),
-	modalActions: style({ display: "flex", justifyContent: "flex-end" }),
+	formatName: style({ fontSize: 14, fontWeight: 700, color: "var(--ink)" }),
 };

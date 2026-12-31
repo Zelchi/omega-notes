@@ -125,23 +125,14 @@ const TransformPanel: Component<Props> = (props) => {
 			<Show when={exportChoiceOpen()}>
 				<Portal mount={document.querySelector("[data-omega-app-shell]") ?? document.body}>
 					<div class={styles.modalBackdrop} {...exportBackdrop}>
-						<section class={styles.modal} role="dialog" aria-modal="true" aria-labelledby="transform-export-heading">
-							<h2 id="transform-export-heading" class={styles.modalTitle}>{props.t("transformExportTitle")}</h2>
-							<p class={styles.modalText}>{props.t("transformExportChoose")}</p>
+						<section class={styles.modal} role="dialog" aria-modal="true" aria-label={props.t("transformExportTitle")}>
 							<div class={styles.formatOptions}>
 								<button ref={firstFormatButton} class={styles.formatOption} type="button" onClick={() => chooseFormat("omega")}>
 									<span class={styles.formatName}>.omega</span>
-									<span class={styles.formatDescription}>{props.t("transformExportOmegaDescription")}</span>
 								</button>
 								<button class={styles.formatOption} type="button" onClick={() => chooseFormat("md")}>
 									<span class={styles.formatName}>.md</span>
-									<span class={styles.formatDescription}>{props.t("transformExportMarkdownDescription")}</span>
 								</button>
-							</div>
-							<div class={styles.modalActions}>
-								<Button class={styles.actionButton} type="button" onClick={() => setExportChoiceOpen(false)}>
-									{props.t("cancel")}
-								</Button>
 							</div>
 						</section>
 					</div>
