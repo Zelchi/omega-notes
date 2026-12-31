@@ -389,6 +389,12 @@ export const styles = {
 		minWidth: 0,
 		overflow: "hidden",
 	}),
+	mediaPlayerLockedControls: style({
+		selectors: {
+			"& button": { pointerEvents: "auto" },
+			"& input": { pointerEvents: "auto" },
+		},
+	}),
 	mediaFallback: style({
 		display: "grid",
 		placeItems: "center",

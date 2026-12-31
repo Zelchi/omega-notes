@@ -10,6 +10,7 @@
 
 ### Interface e desempenho
 
+- Em notas de canvas, elementos de áudio e vídeo bloqueados continuam com os controles de reprodução e volume interativos; o bloqueio impede somente movimentação e redimensionamento.
 - O botão de stop agora ocupa o lugar do botão de enviar durante a geração, com ícone de quadrado preenchido.
 - Otimizações de inicialização do app desktop, comportamento de janelas ocultas/em segundo plano e animação ao remover PDFs.
 - Processos renomeados para `omega-client` e `omega-core` no empacotamento desktop.

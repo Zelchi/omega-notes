@@ -666,6 +666,19 @@ test('overlapping elements cycle on repeated clicks within the active tool categ
 	assert.doesNotMatch(mediaNode, /wasSingleSelected/);
 });
 
+test('locked audio and video keep player controls interactive without movement or resize', async () => {
+	const [mediaNode, style] = await Promise.all([
+		source('../../src/features/manage-canvas-note/ui/canvas-note-editor/canvas-media-node.tsx'),
+		source('../../src/features/manage-canvas-note/ui/canvas-note-editor/style.css.ts'),
+	]);
+	assert.match(mediaNode, /const lockedPlayerControls = \(\) => props\.locked && props\.interactive && \(props\.element\.type === "audio" \|\| props\.element\.type === "video"\);/);
+	assert.equal((mediaNode.match(/<div class=\{cx\(styles\.mediaPlayer, lockedPlayerControls\(\) && styles\.mediaPlayerLockedControls\)\}>/g) || []).length, 2);
+	assert.match(style, /mediaPlayerLockedControls: style\(\{[\s\S]*?"& button": \{ pointerEvents: "auto" \}[\s\S]*?"& input": \{ pointerEvents: "auto" \}/);
+	assert.match(mediaNode, /const canInteract = \(\) => props\.editable && props\.tool === "select" && !props\.locked;/);
+	assert.match(mediaNode, /<Show when=\{canInteract\(\) && props\.element\.type !== "image"\}>/);
+	assert.match(mediaNode, /<Show when=\{props\.element\.type === "image" && props\.showActions && !props\.locked && props\.editable && props\.tool === "select"\}>/);
+});
+
 test('locked media ignores pointer selection while context menu still targets it', async () => {
 	const [editor, mediaNode, engine] = await Promise.all([
 		source('../../src/features/manage-canvas-note/ui/canvas-note-editor/index.tsx'),

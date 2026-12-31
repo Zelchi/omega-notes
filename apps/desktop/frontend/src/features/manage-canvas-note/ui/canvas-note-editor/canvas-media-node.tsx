@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, type Component } from "solid-js";
 import type { CanvasElement } from "@/entities/note";
+import { cx } from "@/shared/lib/classes";
 import { isDesktopRuntime } from "@/shared/lib/desktop";
 import type { TranslationKey } from "@/shared/lib/i18n";
 import NoteAudioPlayer from "@/pages/notes/ui/note-audio-player";
@@ -121,6 +122,7 @@ const CanvasMediaNode: Component<Props> = (props) => {
 	};
 
 	const pointerEnabled = () => props.interactive && !props.locked;
+	const lockedPlayerControls = () => props.locked && props.interactive && (props.element.type === "audio" || props.element.type === "video");
 	const canInteract = () => props.editable && props.tool === "select" && !props.locked;
 
 	const beginInteraction = (event: PointerEvent, kind: Interaction["kind"], anchor?: ResizeAnchor, smartSelect = false) => {
@@ -329,7 +331,7 @@ const CanvasMediaNode: Component<Props> = (props) => {
 					</Show>
 				</Match>
 				<Match when={props.element.type === "audio"}>
-					<div class={styles.mediaPlayer}>
+					<div class={cx(styles.mediaPlayer, lockedPlayerControls() && styles.mediaPlayerLockedControls)}>
 						<NoteAudioPlayer
 							source={source()}
 							sourceFailed={sourceFailed()}
@@ -341,7 +343,7 @@ const CanvasMediaNode: Component<Props> = (props) => {
 					</div>
 				</Match>
 				<Match when={props.element.type === "video"}>
-					<div class={styles.mediaPlayer}>
+					<div class={cx(styles.mediaPlayer, lockedPlayerControls() && styles.mediaPlayerLockedControls)}>
 						<NoteVideoPlayer
 							source={source()}
 							sourceFailed={sourceFailed()}
