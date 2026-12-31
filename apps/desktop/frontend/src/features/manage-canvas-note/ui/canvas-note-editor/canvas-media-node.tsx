@@ -62,6 +62,20 @@ const handlePosition = (key: "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w") 
 	return positions[key];
 };
 
+const RESIZE_HANDLES = [
+	{ key: "nw", sx: -1, sy: -1, cursor: "nwse-resize" },
+	{ key: "n", sx: 0, sy: -1, cursor: "ns-resize" },
+	{ key: "ne", sx: 1, sy: -1, cursor: "nesw-resize" },
+	{ key: "e", sx: 1, sy: 0, cursor: "ew-resize" },
+	{ key: "se", sx: 1, sy: 1, cursor: "nwse-resize" },
+	{ key: "s", sx: 0, sy: 1, cursor: "ns-resize" },
+	{ key: "sw", sx: -1, sy: 1, cursor: "nesw-resize" },
+	{ key: "w", sx: -1, sy: 0, cursor: "ew-resize" },
+] as const;
+
+const resizeHandlesFor = (type: CanvasElement["type"]) =>
+	type === "audio" ? RESIZE_HANDLES.filter((handle) => handle.key === "w" || handle.key === "e") : RESIZE_HANDLES;
+
 const CanvasMediaNode: Component<Props> = (props) => {
 	const [source, setSource] = createSignal("");
 	const [sourceFailed, setSourceFailed] = createSignal(false);
@@ -124,6 +138,11 @@ const CanvasMediaNode: Component<Props> = (props) => {
 	const pointerEnabled = () => props.interactive && !props.locked;
 	const lockedPlayerControls = () => props.locked && props.interactive && (props.element.type === "audio" || props.element.type === "video");
 	const canInteract = () => props.editable && props.tool === "select" && !props.locked;
+	const isInteractiveControlTarget = (target: EventTarget | null) =>
+		target instanceof Element
+		&& target.closest("button, input, select, textarea, a, [role='slider']") !== null;
+	const isTransformHandleTarget = (target: EventTarget | null) =>
+		target instanceof Element && target.closest("[data-omega-media-handle]") !== null;
 
 	const beginInteraction = (event: PointerEvent, kind: Interaction["kind"], anchor?: ResizeAnchor, smartSelect = false) => {
 		if (!canInteract() || event.button !== 0) return;
@@ -191,9 +210,23 @@ const CanvasMediaNode: Component<Props> = (props) => {
 				};
 			}
 			if (props.element.type === "audio") {
+				const anchor = state.anchor ?? { sx: 1, sy: 0 };
+				const sx = anchor.sx === 0 ? 1 : anchor.sx;
+				const rad = (state.initial.rotation || 0) * Math.PI / 180;
+				const cos = Math.cos(rad), sin = Math.sin(rad);
+				const localDx = dx * cos + dy * sin;
+				const width = Math.max(180, state.initial.width + localDx * sx);
+				const deltaCenterLocalX = sx * (width - state.initial.width) / 2;
+				const worldDeltaX = deltaCenterLocalX * cos;
+				const worldDeltaY = deltaCenterLocalX * sin;
+				const centerX = state.initial.x + state.initial.width / 2 + worldDeltaX;
+				const centerY = state.initial.y + state.initial.height / 2 + worldDeltaY;
 				return {
 					...state.initial,
-					width: Math.max(180, state.initial.width + dx),
+					x: Math.round((centerX - width / 2) * 10) / 10,
+					y: Math.round((centerY - state.initial.height / 2) * 10) / 10,
+					width,
+					height: state.initial.height,
 				};
 			}
 			const anchor = state.anchor ?? { sx: 1, sy: 1 };
@@ -253,11 +286,14 @@ const CanvasMediaNode: Component<Props> = (props) => {
 	};
 
 	const handlePointerDown = (event: PointerEvent) => {
-		if (props.locked || !canInteract()) return;
-		if (props.element.type === "image") {
-			if (props.hasShapeAtPoint(event.clientX, event.clientY)) return;
-			beginInteraction(event, "move", undefined, true);
+		if (props.locked || !canInteract() || event.button !== 0) return;
+		if (isTransformHandleTarget(event.target)) return;
+		if (isInteractiveControlTarget(event.target)) {
+			props.onSelect(props.element.id, event.shiftKey);
+			return;
 		}
+		if (props.hasShapeAtPoint(event.clientX, event.clientY)) return;
+		beginInteraction(event, "move", undefined, true);
 	};
 
 	const handleVideoMetadata = (event: Event & { currentTarget: HTMLVideoElement }) => {
@@ -270,9 +306,12 @@ const CanvasMediaNode: Component<Props> = (props) => {
 		if (props.element.type === "audio") props.onVolumeChange(props.element.id, volume);
 	};
 
+	const capturePointerDown = { "oncapture:pointerdown": handlePointerDown };
+
 	return (
 		<div
 			ref={root}
+			{...capturePointerDown}
 			data-omega-canvas-media={props.element.type}
 			class={styles.mediaNode}
 			classList={{
@@ -288,7 +327,6 @@ const CanvasMediaNode: Component<Props> = (props) => {
 				opacity: (props.element.opacity / 100) * (props.previewed ? 0.35 : 1),
 				"pointer-events": pointerEnabled() ? "auto" : "none",
 			}}
-			onPointerDown={handlePointerDown}
 			onPointerMove={onPointerMove}
 			onPointerUp={finishInteraction}
 			onPointerCancel={finishInteraction}
@@ -299,22 +337,6 @@ const CanvasMediaNode: Component<Props> = (props) => {
 				props.onContextMenu(props.element.id, event.clientX, event.clientY);
 			}}
 		>
-			<Show when={canInteract() && props.element.type !== "image"}>
-				<button
-					type="button"
-					class={styles.mediaGrip}
-					aria-label={props.t("canvasMoveMedia")}
-					title={props.t("canvasMoveMedia")}
-					onPointerDown={(event) => beginInteraction(event, "move")}
-				>
-					<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-						<circle cx="8" cy="6" r="2" /><circle cx="16" cy="6" r="2" />
-						<circle cx="8" cy="12" r="2" /><circle cx="16" cy="12" r="2" />
-						<circle cx="8" cy="18" r="2" /><circle cx="16" cy="18" r="2" />
-					</svg>
-				</button>
-			</Show>
-
 			<Switch>
 				<Match when={props.element.type === "image"}>
 					<Show
@@ -355,21 +377,17 @@ const CanvasMediaNode: Component<Props> = (props) => {
 				</Match>
 			</Switch>
 
-			<Show when={props.element.type === "image" && props.showActions && !props.locked && props.editable && props.tool === "select"}>
-				<div class={styles.rotationHandle} onPointerDown={(event) => beginInteraction(event, "rotate")} />
-				<For each={[
-					{ key: "nw", sx: -1, sy: -1, cursor: "nwse-resize" },
-					{ key: "n", sx: 0, sy: -1, cursor: "ns-resize" },
-					{ key: "ne", sx: 1, sy: -1, cursor: "nesw-resize" },
-					{ key: "e", sx: 1, sy: 0, cursor: "ew-resize" },
-					{ key: "se", sx: 1, sy: 1, cursor: "nwse-resize" },
-					{ key: "s", sx: 0, sy: 1, cursor: "ns-resize" },
-					{ key: "sw", sx: -1, sy: 1, cursor: "nesw-resize" },
-					{ key: "w", sx: -1, sy: 0, cursor: "ew-resize" },
-				] as const}>
+			<Show when={props.showActions && !props.locked && props.editable && props.tool === "select"}>
+				<div
+					class={styles.rotationHandle}
+					data-omega-media-handle=""
+					onPointerDown={(event) => beginInteraction(event, "rotate")}
+				/>
+				<For each={resizeHandlesFor(props.element.type)}>
 					{(handle) => (
 						<div
 							class={styles.selectionHandle}
+							data-omega-media-handle=""
 							style={{ cursor: handle.cursor, ...(handlePosition(handle.key)) }}
 							onPointerDown={(event) => beginInteraction(event, "resize", { sx: handle.sx, sy: handle.sy })}
 						/>

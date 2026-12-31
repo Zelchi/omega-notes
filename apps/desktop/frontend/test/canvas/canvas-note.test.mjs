@@ -675,8 +675,25 @@ test('locked audio and video keep player controls interactive without movement o
 	assert.equal((mediaNode.match(/<div class=\{cx\(styles\.mediaPlayer, lockedPlayerControls\(\) && styles\.mediaPlayerLockedControls\)\}>/g) || []).length, 2);
 	assert.match(style, /mediaPlayerLockedControls: style\(\{[\s\S]*?"& button": \{ pointerEvents: "auto" \}[\s\S]*?"& input": \{ pointerEvents: "auto" \}/);
 	assert.match(mediaNode, /const canInteract = \(\) => props\.editable && props\.tool === "select" && !props\.locked;/);
-	assert.match(mediaNode, /<Show when=\{canInteract\(\) && props\.element\.type !== "image"\}>/);
-	assert.match(mediaNode, /<Show when=\{props\.element\.type === "image" && props\.showActions && !props\.locked && props\.editable && props\.tool === "select"\}>/);
+	assert.match(mediaNode, /<Show when=\{props\.showActions && !props\.locked && props\.editable && props\.tool === "select"\}>/);
+});
+
+test('audio and video use image-style selection handles without the old move grip', async () => {
+	const [mediaNode, style] = await Promise.all([
+		source('../../src/features/manage-canvas-note/ui/canvas-note-editor/canvas-media-node.tsx'),
+		source('../../src/features/manage-canvas-note/ui/canvas-note-editor/style.css.ts'),
+	]);
+	assert.doesNotMatch(mediaNode, /mediaGrip|canvasMoveMedia/);
+	assert.doesNotMatch(style, /mediaGrip:/);
+	assert.match(mediaNode, /const RESIZE_HANDLES = \[/);
+	assert.match(mediaNode, /type === "audio" \? RESIZE_HANDLES\.filter\(\(handle\) => handle\.key === "w" \|\| handle\.key === "e"\) : RESIZE_HANDLES;/);
+	assert.match(mediaNode, /const capturePointerDown = \{ "oncapture:pointerdown": handlePointerDown \};/);
+	assert.match(mediaNode, /\{\.\.\.capturePointerDown\}/);
+	assert.match(mediaNode, /if \(isInteractiveControlTarget\(event\.target\)\) \{\s*props\.onSelect\(props\.element\.id, event\.shiftKey\);\s*return;\s*\}/);
+	assert.match(mediaNode, /if \(props\.hasShapeAtPoint\(event\.clientX, event\.clientY\)\) return;\s*beginInteraction\(event, "move", undefined, true\);/);
+	assert.equal((mediaNode.match(/data-omega-media-handle=""/g) || []).length, 2);
+	assert.match(mediaNode, /const localDx = dx \* cos \+ dy \* sin;/);
+	assert.match(mediaNode, /const width = Math\.max\(180, state\.initial\.width \+ localDx \* sx\);/);
 });
 
 test('locked media ignores pointer selection while context menu still targets it', async () => {

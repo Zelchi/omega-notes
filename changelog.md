@@ -11,6 +11,7 @@
 ### Interface e desempenho
 
 - Em notas de canvas, elementos de áudio e vídeo bloqueados continuam com os controles de reprodução e volume interativos; o bloqueio impede somente movimentação e redimensionamento.
+- Em notas de canvas, áudio e vídeo passam a usar a mesma borda e alças de seleção das imagens, sem a alça flutuante de mover; arrastar a mídia move o elemento, o áudio redimensiona apenas na horizontal e o vídeo mantém a proporção.
 - O botão de stop agora ocupa o lugar do botão de enviar durante a geração, com ícone de quadrado preenchido.
 - Otimizações de inicialização do app desktop, comportamento de janelas ocultas/em segundo plano e animação ao remover PDFs.
 - Processos renomeados para `omega-client` e `omega-core` no empacotamento desktop.

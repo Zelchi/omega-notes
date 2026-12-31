@@ -563,8 +563,6 @@
   "canvasZoomOut": "Diminuir zoom",
   "canvasZoomReset": "Redefinir zoom",
   "canvasTextPlaceholder": "Digite...",
-  "canvasMoveMedia": "Mover mídia",
-  "canvasResizeMedia": "Redimensionar mídia",
   "canvasMediaLoadFailed": "Não foi possível carregar a mídia.",
   "canvasContextDelete": "Apagar",
   "canvasContextLock": "Bloquear",

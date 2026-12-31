@@ -563,8 +563,6 @@
   "canvasZoomOut": "Zoom out",
   "canvasZoomReset": "Reset zoom",
   "canvasTextPlaceholder": "Type...",
-  "canvasMoveMedia": "Move media",
-  "canvasResizeMedia": "Resize media",
   "canvasMediaLoadFailed": "Could not load the media.",
   "canvasContextDelete": "Delete",
   "canvasContextLock": "Lock",
