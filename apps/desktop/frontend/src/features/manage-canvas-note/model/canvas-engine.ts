@@ -498,6 +498,7 @@ export class CanvasEngine {
 		this.resizeObserver.observe(this.container);
 		if (this.container.parentElement) this.resizeObserver.observe(this.container.parentElement);
 		window.addEventListener("resize", this.onWindowResize);
+		window.addEventListener("focus", this.onWindowFocus);
 		window.visualViewport?.addEventListener("resize", this.onWindowResize);
 		document.addEventListener("visibilitychange", this.onDocumentVisibilityChange);
 		this.scheduleResize();
@@ -1337,6 +1338,7 @@ export class CanvasEngine {
 		this.resizeObserver.disconnect();
 		this.stopResizePoll();
 		window.removeEventListener("resize", this.onWindowResize);
+		window.removeEventListener("focus", this.onWindowFocus);
 		window.visualViewport?.removeEventListener("resize", this.onWindowResize);
 		document.removeEventListener("visibilitychange", this.onDocumentVisibilityChange);
 		window.removeEventListener("keydown", this.onKeyDown);
@@ -1374,14 +1376,27 @@ export class CanvasEngine {
 		this.scheduleResize();
 	};
 
+	private onWindowFocus = (): void => {
+		if (this.destroyed) return;
+		this.handleResize();
+		this.redrawLayers();
+	};
+
 	private onDocumentVisibilityChange = (): void => {
 		if (document.visibilityState === "hidden") {
 			this.stopResizePoll();
 			return;
 		}
 		this.startResizePoll();
-		this.scheduleResize();
+		this.handleResize();
+		this.redrawLayers();
 	};
+
+	private redrawLayers(): void {
+		this.gridLayer.batchDraw();
+		this.sceneLayer.batchDraw();
+		this.overlayLayer.batchDraw();
+	}
 
 	// Electron/Windows can miss a ResizeObserver delivery after maximize/restore;
 	// a light check with no redraw when unchanged keeps the stage in sync.
@@ -1411,11 +1426,8 @@ export class CanvasEngine {
 		const changed = width !== this.stage.width() || height !== this.stage.height();
 		if (changed) {
 			this.stage.size({ width, height });
+			this.redrawLayers();
 		}
-		if (!changed) return;
-		this.gridLayer.batchDraw();
-		this.sceneLayer.batchDraw();
-		this.overlayLayer.batchDraw();
 	}
 
 	private applyBackgroundStyle(): void {
@@ -2003,6 +2015,7 @@ export class CanvasEngine {
 				}
 			}
 
+			let sceneIndex = 0;
 			for (let index = 0; index < this.state.elements.length; index += 1) {
 				const element = this.state.elements[index];
 				this.elementMap.set(element.id, element);
@@ -2071,10 +2084,10 @@ export class CanvasEngine {
 							visible: true,
 							listening: hasBackground,
 						});
-						group.zIndex(index);
 					};
 					if (existing instanceof Group) {
 						configureText(existing);
+						existing.zIndex(sceneIndex);
 					} else {
 						existing?.destroy();
 						const group = new Group({
@@ -2104,9 +2117,10 @@ export class CanvasEngine {
 						configureText(group);
 						this.attachNodeEvents(group, element.id);
 						this.sceneLayer.add(group);
-						group.zIndex(index);
+						group.zIndex(sceneIndex);
 						this.nodeMap.set(element.id, group);
 					}
+					sceneIndex += 1;
 					continue;
 				}
 
@@ -2131,7 +2145,7 @@ export class CanvasEngine {
 						scaleY: 1,
 						draggable: elementDraggable,
 					});
-					existing.zIndex(index);
+					existing.zIndex(sceneIndex);
 				} else {
 					existing?.destroy();
 					const shape = new Konva.Shape({
@@ -2162,9 +2176,10 @@ export class CanvasEngine {
 					});
 					this.attachNodeEvents(shape, element.id);
 					this.sceneLayer.add(shape);
-					shape.zIndex(index);
+					shape.zIndex(sceneIndex);
 					this.nodeMap.set(element.id, shape);
 				}
+				sceneIndex += 1;
 			}
 		} finally {
 			finishBatch();

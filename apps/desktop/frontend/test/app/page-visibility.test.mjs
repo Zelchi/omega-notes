@@ -48,5 +48,5 @@ test('hidden page pauses background animations, canvas polling, CSS animations a
 	assert.match(notes, /onPageVisibilityChange\(hidden => \{[\s\S]*?if \(hidden\) stopPolling\(\);[\s\S]*?else if \(!stopped\) \{ startPolling\(\); void refresh\(\); \}/);
 	assert.match(ascii, /onPageVisibilityChange\(hidden => \{[\s\S]*?if \(hidden\) handle\.pause\(\);[\s\S]*?else handle\.play\(\);/);
 	assert.match(ascii, /if \(isPageHidden\(\)\) mountedHandle\.pause\(\)/);
-	assert.match(canvas, /private onDocumentVisibilityChange = \(\): void => \{[\s\S]*?this\.stopResizePoll\(\);[\s\S]*?this\.startResizePoll\(\);[\s\S]*?this\.scheduleResize\(\);/);
+	assert.match(canvas, /private onDocumentVisibilityChange = \(\): void => \{[\s\S]*?this\.stopResizePoll\(\);[\s\S]*?this\.startResizePoll\(\);[\s\S]*?this\.handleResize\(\);[\s\S]*?this\.redrawLayers\(\);/);
 });

@@ -531,17 +531,29 @@ test('canvas stage resizes and redraws all layers after window or container size
 		source('../../src/features/manage-canvas-note/ui/canvas-note-editor/style.css.ts'),
 	]);
 	assert.match(engine, /window\.addEventListener\("resize", this\.onWindowResize\)/);
+	assert.match(engine, /window\.addEventListener\("focus", this\.onWindowFocus\)/);
 	assert.match(engine, /window\.visualViewport\?\.addEventListener\("resize", this\.onWindowResize\)/);
 	assert.match(engine, /this\.resizeObserver\.observe\(this\.container\.parentElement\)/);
 	assert.match(engine, /this\.stage\.size\(\{ width, height \}\);/);
-	assert.match(engine, /this\.gridLayer\.batchDraw\(\);\s*this\.sceneLayer\.batchDraw\(\);\s*this\.overlayLayer\.batchDraw\(\);/);
+	assert.match(engine, /private redrawLayers\(\): void \{\s*this\.gridLayer\.batchDraw\(\);\s*this\.sceneLayer\.batchDraw\(\);\s*this\.overlayLayer\.batchDraw\(\);\s*\}/);
+	assert.match(engine, /private onWindowFocus = \(\): void => \{[\s\S]*?this\.handleResize\(\);\s*this\.redrawLayers\(\);/);
 	assert.match(engine, /private startResizePoll\(\): void \{[\s\S]*?this\.resizePoll = setInterval\(\(\) => \{[\s\S]*?this\.handleResize\(\);[\s\S]*?\}, 500\);/);
 	assert.match(engine, /private stopResizePoll\(\): void \{[\s\S]*?clearInterval\(this\.resizePoll\);[\s\S]*?this\.resizePoll = null;/);
-	assert.match(engine, /private onDocumentVisibilityChange = \(\): void => \{[\s\S]*?this\.stopResizePoll\(\);[\s\S]*?this\.startResizePoll\(\);[\s\S]*?this\.scheduleResize\(\);/);
+	assert.match(engine, /private onDocumentVisibilityChange = \(\): void => \{[\s\S]*?this\.stopResizePoll\(\);[\s\S]*?this\.startResizePoll\(\);\s*this\.handleResize\(\);\s*this\.redrawLayers\(\);/);
 	assert.match(engine, /private scheduleResize\(\): void \{\s*if \(this\.destroyed\) return;\s*this\.handleResize\(\);/);
 	assert.match(engine, /const changed = width !== this\.stage\.width\(\) \|\| height !== this\.stage\.height\(\);/);
 	assert.match(engine, /this\.handleResize\(\);\s*const pointer = this\.stage\.getPointerPosition\(\);/);
 	assert.match(style, /height: "100%",[\s\S]*?stageWrap: style\(\{[\s\S]*?height: "100%",/);
+});
+
+test('canvas scene z-order ignores DOM media entries when computing Konva zIndex', async () => {
+	const engine = await source('../../src/features/manage-canvas-note/model/canvas-engine.ts');
+	assert.match(engine, /let sceneIndex = 0;/);
+	assert.match(engine, /existing\.zIndex\(sceneIndex\);/);
+	assert.match(engine, /group\.zIndex\(sceneIndex\);/);
+	assert.match(engine, /shape\.zIndex\(sceneIndex\);/);
+	assert.doesNotMatch(engine, /\.zIndex\(index\);/);
+	assert.match(engine, /sceneIndex \+= 1;\s*continue;/);
 });
 
 test('the arrow tool can select, drag, resize, and curve existing arrows', async () => {
