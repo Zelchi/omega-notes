@@ -163,6 +163,8 @@ test('PDF panel overlays page content without moving search and stays under moda
 	assert.match(app, /<main class=\{styles\.main\} data-omega-main[^>]*>\s*<FloatingSearch/);
 	assert.match(appStyle, /main: style\(\{[\s\S]*?zIndex: 1/);
 	assert.match(searchStyle, /position: "absolute"[\s\S]*?left: "50%"[\s\S]*?zIndex: 5/);
+	assert.match(searchStyle, /canvasRoot: style\(\{[\s\S]*?\(max-width: 1200px\)[\s\S]*?left: 258/);
+	assert.doesNotMatch(searchStyle, /\(max-width: 1060px\)|\(max-width: 876px\)/);
 	assert.match(panelStyle, /right: 1, bottom: 1, zIndex: 7/);
 	assert.match(deleteDialogStyle, /position: "fixed"[^}]*zIndex: 22/);
 	assert.match(mediaDialog, /data-omega-app-shell/);

@@ -1,4 +1,5 @@
 import { windowLayout } from "@/shared/ui/window-layout";
+import { motion } from "@/shared/ui/motion.css";
 import { style } from "@vanilla-extract/css";
 import { sidePanelFrame } from "@/shared/lib/side-panel-layout";
 
@@ -26,14 +27,22 @@ export const styles = {
 		boxSizing: "border-box", width: "100%", fontSize: 12, fontWeight: 600,
 	}]),
 	modalBackdrop: style({
-		position: "fixed", inset: windowLayout.contentInset, zIndex: 60, display: "grid", placeItems: "center",
-		padding: 20, backgroundColor: "var(--overlay)",
+		...motion.fade,
+		position: "fixed", inset: windowLayout.contentInset, overflow: "hidden", zIndex: 22,
+		display: "grid", placeItems: "center", padding: 20, backgroundColor: "var(--overlay)",
 	}),
 	modal: style({
-		display: "grid", gap: 8, width: "min(260px, 100%)", padding: 12, backgroundColor: "var(--surface-panel)",
+		...motion.dialog,
+		position: "relative", isolation: "isolate", display: "grid", width: "min(360px, 100%)",
+		gap: 11, padding: 20, backgroundColor: "var(--surface-panel)",
 		border: "1px solid var(--border-strong)", borderRadius: 7, color: "var(--ink)",
 	}),
 	modalTitle: style({ margin: 0, fontSize: 15, fontWeight: 600 }),
-	formatOptions: style({ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }),
+	formatOptions: style({ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 7 }),
 	modalActions: style({ display: "grid" }),
+	modalButton: style({
+		minHeight: 32, paddingInline: 11, border: "1px solid var(--border-strong)", borderRadius: 5,
+		fontSize: 12, cursor: "pointer", color: "var(--button-cancel-fg)", backgroundColor: "var(--button-cancel-bg)",
+		selectors: { "&:disabled": { opacity: 0.45, cursor: "default" } },
+	}),
 };

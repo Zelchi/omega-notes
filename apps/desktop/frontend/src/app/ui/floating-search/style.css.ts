@@ -12,16 +12,12 @@ export const styles = {
 		maxWidth: "calc(100% - 24px)",
 		transform: "translateX(-50%)",
 		"@media": {
-			"(max-width: 1060px)": { width: 318 },
-			"(max-width: 876px)": { width: "calc(100vw - 558px)" },
 			"(max-width: 839px)": { width: "calc(100vw - 32px)" },
 		},
 	}),
 	rootWithBack: style({
 		width: "min(546px, calc(42vw + 126px))",
 		"@media": {
-			"(max-width: 1060px)": { width: 360 },
-			"(max-width: 876px)": { width: "calc(100vw - 516px)" },
 			"(max-width: 839px)": { width: "calc(100vw - 32px)" },
 		},
 	}),
