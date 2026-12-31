@@ -125,7 +125,8 @@ const TransformPanel: Component<Props> = (props) => {
 			<Show when={exportChoiceOpen()}>
 				<Portal mount={document.querySelector("[data-omega-app-shell]") ?? document.body}>
 					<div class={styles.modalBackdrop} {...exportBackdrop}>
-						<section class={styles.modal} role="dialog" aria-modal="true" aria-label={props.t("transformExportTitle")}>
+						<section class={styles.modal} role="dialog" aria-modal="true" aria-labelledby="transform-export-heading">
+							<h2 id="transform-export-heading" class={styles.modalTitle}>{props.t("transformExportTitle")}</h2>
 							<div class={styles.formatOptions}>
 								<Button ref={firstFormatButton} class={styles.actionButton} type="button" onClick={() => chooseFormat("omega")}>
 									.omega

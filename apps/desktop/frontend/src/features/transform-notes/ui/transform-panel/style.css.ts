@@ -33,6 +33,7 @@ export const styles = {
 		display: "grid", gap: 8, width: "min(260px, 100%)", padding: 12, backgroundColor: "var(--surface-panel)",
 		border: "1px solid var(--border-strong)", borderRadius: 7, color: "var(--ink)",
 	}),
+	modalTitle: style({ margin: 0, fontSize: 15, fontWeight: 600 }),
 	formatOptions: style({ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }),
 	modalActions: style({ display: "grid" }),
 };

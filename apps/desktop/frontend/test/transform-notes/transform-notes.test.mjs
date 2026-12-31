@@ -53,7 +53,7 @@ test('Transform panel keeps Import/Export and asks the format for text exports',
 	assert.match(panel, /files\.length !== 1/);
 	assert.match(panel, /const isSupportedFile = \(file: File\): boolean =>\s*props\.noteKind === "canvas" \? isOmegaFile\(file\) : isOmegaFile\(file\) \|\| isMarkdownFile\(file\);/);
 	assert.match(panel, /if \(props\.noteKind === "canvas"\) \{\s*props\.onExport\("omega"\);\s*return;\s*\}\s*setExportChoiceOpen\(true\);/);
-	assert.match(panel, /aria-label=\{props\.t\("transformExportTitle"\)\}/);
+	assert.match(panel, /<h2 id="transform-export-heading" class=\{styles\.modalTitle\}>\{props\.t\("transformExportTitle"\)\}<\/h2>/);
 	assert.match(panel, /<Button ref=\{firstFormatButton\} class=\{styles\.actionButton\} type="button" onClick=\{\(\) => chooseFormat\("omega"\)\}>\s*\.omega\s*<\/Button>/);
 	assert.match(panel, /<Button class=\{styles\.actionButton\} type="button" onClick=\{\(\) => chooseFormat\("md"\)\}>\s*\.md\s*<\/Button>/);
 	assert.doesNotMatch(panel, /styles\.formatOption\b|formatName/);
