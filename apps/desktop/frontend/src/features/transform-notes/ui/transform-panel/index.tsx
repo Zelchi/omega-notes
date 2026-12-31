@@ -30,12 +30,13 @@ const TransformPanel: Component<Props> = (props) => {
 	const [exportChoiceOpen, setExportChoiceOpen] = createSignal(false);
 	let firstFormatButton: HTMLButtonElement | undefined;
 	const exportBackdrop = createBackdropDismiss(() => setExportChoiceOpen(false));
-	const isSupportedFile = (file: File): boolean =>
-		props.noteKind === "canvas" ? isOmegaFile(file) : isOmegaFile(file) || isMarkdownFile(file);
+	const canImport = () => props.vaultAvailable && !props.busy && !props.noteKind;
+	const canExport = () => props.vaultAvailable && !props.busy && props.noteKind === "text";
+	const isSupportedFile = (file: File): boolean => isOmegaFile(file) || isMarkdownFile(file);
 	const handleDragOver = (event: DragEvent) => {
 		if (!event.dataTransfer?.types.includes("Files")) return;
 		event.preventDefault();
-		const canDrop = props.vaultAvailable && !props.busy;
+		const canDrop = canImport();
 		event.dataTransfer.dropEffect = canDrop ? "copy" : "none";
 		if (canDrop) setDropActive(true);
 	};
@@ -46,7 +47,7 @@ const TransformPanel: Component<Props> = (props) => {
 	const handleDrop = (event: DragEvent) => {
 		event.preventDefault();
 		setDropActive(false);
-		if (!props.vaultAvailable || props.busy) return;
+		if (!canImport()) return;
 		const files = Array.from(event.dataTransfer?.files ?? []);
 		if (files.length !== 1) return;
 		const file = files[0]!;
@@ -54,11 +55,7 @@ const TransformPanel: Component<Props> = (props) => {
 		props.onImportFile(file);
 	};
 	const requestExport = () => {
-		if (!props.vaultAvailable || props.busy || !props.noteKind) return;
-		if (props.noteKind === "canvas") {
-			props.onExport("omega");
-			return;
-		}
+		if (!canExport()) return;
 		setExportChoiceOpen(true);
 	};
 	const chooseFormat = (format: "md" | "omega") => {
@@ -67,7 +64,7 @@ const TransformPanel: Component<Props> = (props) => {
 	};
 
 	createEffect(() => {
-		if (!props.open || !props.noteKind) setExportChoiceOpen(false);
+		if (!props.open || props.noteKind !== "text") setExportChoiceOpen(false);
 	});
 	createEffect(() => {
 		if (!exportChoiceOpen()) return;
@@ -108,12 +105,12 @@ const TransformPanel: Component<Props> = (props) => {
 						<div class={styles.content}>
 							<div class={styles.actions}>
 								<Button class={styles.actionButton} type="button"
-									disabled={!props.vaultAvailable || props.busy} onClick={props.onImport}>
+									disabled={!canImport()} onClick={props.onImport}>
 									<Icon name="upload" size={15} />
 									{props.t("transformImport")}
 								</Button>
 								<Button class={styles.actionButton} type="button"
-									disabled={!props.vaultAvailable || props.busy || !props.noteKind} onClick={requestExport}>
+									disabled={!canExport()} onClick={requestExport}>
 									<Icon name="download" size={15} />
 									{props.t("transformExport")}
 								</Button>

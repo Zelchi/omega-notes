@@ -51,8 +51,12 @@ test('Transform panel keeps Import/Export and asks the format for text exports',
 	assert.doesNotMatch(panel, /transformDownload|downloadButton/);
 	assert.match(panel, /onDragOver=\{handleDragOver\}[\s\S]*?onDragLeave=\{handleDragLeave\}[\s\S]*?onDrop=\{handleDrop\}/);
 	assert.match(panel, /files\.length !== 1/);
-	assert.match(panel, /const isSupportedFile = \(file: File\): boolean =>\s*props\.noteKind === "canvas" \? isOmegaFile\(file\) : isOmegaFile\(file\) \|\| isMarkdownFile\(file\);/);
-	assert.match(panel, /if \(props\.noteKind === "canvas"\) \{\s*props\.onExport\("omega"\);\s*return;\s*\}\s*setExportChoiceOpen\(true\);/);
+	assert.match(panel, /const canImport = \(\) => props\.vaultAvailable && !props\.busy && !props\.noteKind;/);
+	assert.match(panel, /const canExport = \(\) => props\.vaultAvailable && !props\.busy && props\.noteKind === "text";/);
+	assert.match(panel, /const isSupportedFile = \(file: File\): boolean => isOmegaFile\(file\) \|\| isMarkdownFile\(file\);/);
+	assert.match(panel, /disabled=\{!canImport\(\)\} onClick=\{props\.onImport\}/);
+	assert.match(panel, /disabled=\{!canExport\(\)\} onClick=\{requestExport\}/);
+	assert.match(panel, /if \(!canExport\(\)\) return;\s*setExportChoiceOpen\(true\);/);
 	assert.match(panel, /<h2 id="transform-export-heading" class=\{styles\.modalTitle\}>\{props\.t\("transformExportTitle"\)\}<\/h2>/);
 	assert.match(panel, /<AsciiBackdrop placement="modal" \/>/);
 	assert.match(panel, /<Button ref=\{firstFormatButton\} class=\{styles\.actionButton\} type="button" onClick=\{\(\) => chooseFormat\("omega"\)\}>\s*\.omega\s*<\/Button>/);
@@ -93,12 +97,14 @@ test('native and Markdown transfer commands use single-file dialogs and route by
 		source('../../src/app/index.tsx'),
 	]);
 	assert.match(controller, /const exportTransform = async \(format: NoteFileExtension\)/);
-	assert.match(controller, /format === "md" && kind !== "text"[\s\S]*?TRANSFORM_EXPORT_UNSUPPORTED/);
+	assert.match(controller, /if \(kind !== "text"\) \{\s*return \{ ok: false, error: "TRANSFORM_EXPORT_UNSUPPORTED", format \};/);
 	assert.match(controller, /suggestMarkdownFileName\(note\.title\)/);
 	assert.match(controller, /suggestOmegaFileName\(note\.title\)/);
 	assert.match(controller, /exportNoteOmegaCommand\(vaultId, note\.id, selected\)/);
 	assert.match(controller, /filters: \[\{ name: "Ômega Notes", extensions: \["omega"\] \}\]/);
-	assert.match(controller, /transformNoteKind\(\) === "canvas"\s*\? \[\{ name: "Ômega Notes", extensions: \["omega"\] \}\]\s*: \[\{ name: "Notas e Markdown", extensions: \["omega", "md", "markdown"\] \}\]/);
+	assert.match(controller, /transformTransferAvailable\(\) \|\| transformNoteKind\(\)/);
+	assert.match(controller, /filters: \[\{ name: "Notas e Markdown", extensions: \["omega", "md", "markdown"\] \}\]/);
+	assert.match(controller, /if \(transformNoteKind\(\)\) return \{ ok: false, error: "TRANSFORM_IMPORT_UNSUPPORTED", format \};/);
 	assert.match(controller, /isOmegaNotePath\(sourcePath\)\s*\? "omega"\s*: isMarkdownNotePath\(sourcePath\) \? "md" : undefined/);
 	assert.match(controller, /if \(format === "md"\) await importMarkdownNoteCommand\(vaultId, sourcePath\);\s*else await importOmegaNoteCommand\(vaultId, sourcePath\);/);
 	assert.match(controller, /importTransformFromPath/);

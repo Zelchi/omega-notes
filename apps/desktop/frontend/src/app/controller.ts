@@ -574,7 +574,7 @@ export const useAppController = () => {
 		if (!vaultId || !note || !kind || !transformTransferAvailable()) {
 			return { ok: false, error: "TRANSFORM_TRANSFER_UNAVAILABLE", format };
 		}
-		if (format === "md" && kind !== "text") {
+		if (kind !== "text") {
 			return { ok: false, error: "TRANSFORM_EXPORT_UNSUPPORTED", format };
 		}
 		setTransformBusy(true);
@@ -609,9 +609,7 @@ export const useAppController = () => {
 			? "omega"
 			: isMarkdownNotePath(sourcePath) ? "md" : undefined;
 		if (!format) return { ok: false, error: "TRANSFORM_IMPORT_UNSUPPORTED" };
-		if (transformNoteKind() === "canvas" && format !== "omega") {
-			return { ok: false, error: "TRANSFORM_IMPORT_UNSUPPORTED", format };
-		}
+		if (transformNoteKind()) return { ok: false, error: "TRANSFORM_IMPORT_UNSUPPORTED", format };
 		try {
 			if (!(await beforeShutdown()) || vaultId !== vaults.activeVaultId()) {
 				return { ok: false, error: format === "md" ? "MARKDOWN_IMPORT_FAILED" : "OMEGA_IMPORT_FAILED", format };
@@ -627,13 +625,15 @@ export const useAppController = () => {
 	};
 	const importTransform = async (): Promise<TransformTransferOutcome> => {
 		const vaultId = vaults.activeVaultId();
-		if (!vaultId || !transformTransferAvailable()) return { ok: false, error: "TRANSFORM_TRANSFER_UNAVAILABLE" };
+		if (!vaultId || !transformTransferAvailable() || transformNoteKind()) {
+			return { ok: false, error: "TRANSFORM_TRANSFER_UNAVAILABLE" };
+		}
 		setTransformBusy(true);
 		try {
-			const filters = transformNoteKind() === "canvas"
-				? [{ name: "Ômega Notes", extensions: ["omega"] }]
-				: [{ name: "Notas e Markdown", extensions: ["omega", "md", "markdown"] }];
-			const selected = await open({ title: t("importNoteFile"), filters });
+			const selected = await open({
+				title: t("importNoteFile"),
+				filters: [{ name: "Notas e Markdown", extensions: ["omega", "md", "markdown"] }],
+			});
 			if (typeof selected !== "string" || !selected) return { ok: false, cancelled: true };
 			return await runTransformImport(vaultId, selected);
 		} catch (error) {
@@ -645,7 +645,7 @@ export const useAppController = () => {
 	};
 	const importTransformFromPath = async (sourcePath: string): Promise<TransformTransferOutcome> => {
 		const vaultId = vaults.activeVaultId();
-		if (!vaultId || !sourcePath || !transformTransferAvailable()) {
+		if (!vaultId || !sourcePath || !transformTransferAvailable() || transformNoteKind()) {
 			return { ok: false, error: "TRANSFORM_TRANSFER_UNAVAILABLE" };
 		}
 		setTransformBusy(true);

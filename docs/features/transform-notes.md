@@ -8,8 +8,7 @@ Tudo é armazenado internamente como `.omega` (`omega-page` v2): notas de texto 
 
 ## Importação
 
-- **Nota de texto aberta ou sem nota aberta**: o seletor aceita `.omega`, `.md` e `.markdown`; arrastar e soltar um arquivo único também funciona.
-- **Canvas aberto**: o seletor aceita somente `.omega`.
+- **Import**: disponível apenas fora de notas; dentro de uma nota de texto ou Canvas o botão e o arraste ficam desativados. O seletor aceita `.omega`, `.md` e `.markdown`; arrastar e soltar um arquivo único também funciona.
 - A extensão decide o fluxo:
   - `.md`/`.markdown` cria uma nota de texto: o primeiro `# Título` vira título (sem ele, usa o nome do arquivo), imagens em data URI são restauradas no vault e arquivos acima de 64 MiB são rejeitados.
   - `.omega` valida o arquivo nativo (`omega-page` v2, tipo compatível e documento válido) e cria uma nova nota com novo ID, preservando se é texto ou Canvas.
@@ -17,10 +16,10 @@ Tudo é armazenado internamente como `.omega` (`omega-page` v2): notas de texto 
 
 ## Exportação
 
-- **Nota de texto**: clicar em **Export** abre um modal para escolher `.omega` ou `.md`.
+- **Nota de texto**: clicar em **Export** abre um modal com os botões `.omega` e `.md`.
   - `.omega` grava o arquivo nativo completo da nota.
   - `.md` grava título como `# Título`, corpo textual e imagens anexadas como data URIs.
-- **Canvas**: o Export abre diretamente o seletor de destino para `.omega`; `.md` não é oferecido.
+- **Canvas**: o Export fica desativado; notas de Canvas não são exportadas pela aba Conversor.
 - Antes de exportar, os salvamentos pendentes são descarregados. O nome sugerido vem do título sanitizado e o cancelamento do seletor não é tratado como erro.
 - O `.omega` exportado mantém referências ao vault para mídias; áudio, vídeo e imagens não são embutidos no arquivo nativo.
 
