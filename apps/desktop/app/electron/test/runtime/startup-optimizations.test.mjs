@@ -21,6 +21,11 @@ test('Electron applies background throttling, production DevTools policy and V8 
 	assert.match(main, /Menu\.setApplicationMenu\(null\);/);
 });
 
+test('Electron reports backend startup failures without a second renderer load error', () => {
+	assert.match(main, /startupFailed = true;[\s\S]*?dialog\.showErrorBox\('Ômega Notes', String\(error\)\);/);
+	assert.equal((main.match(/if \(!quitting && !startupFailed\) dialog\.showErrorBox\('Ômega Notes', String\(error\)\);/g) || []).length, 2);
+});
+
 test('Electron defers tray creation and icon decoding until after the main window appears', () => {
 	assert.match(main, /window\.once\('ready-to-show', \(\) => \{[\s\S]*?windowReadyToShow = true;[\s\S]*?show\(\);[\s\S]*?trayInitTimer = setTimeout\(initializeTray, 0\);/);
 	const readyToShowIndex = main.indexOf("window.once('ready-to-show'");

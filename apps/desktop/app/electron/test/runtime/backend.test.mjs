@@ -98,6 +98,17 @@ test('a crashing backend rejects requests instead of leaving pending promises', 
     await assert.rejects(backend.invoke('example'), /Backend exited/);
 });
 
+test('a backend startup failure includes stderr details', { timeout: 30_000 }, async t => {
+    const script = `process.stderr.write('Ômega Notes backend: failed .key permissions\\n', () => process.exit(1))`;
+    const backend = new Backend(process.execPath, ['-e', script], () => {}, () => {});
+    t.after(() => backend.stop());
+    await assert.rejects(backend.ready(), error => {
+        assert.match(error.message, /Backend exited \(1\):/);
+        assert.match(error.message, /failed \.key permissions/);
+        return true;
+    });
+});
+
 test('note summaries remain available after repeated vault round trips', { timeout: 30_000 }, async t => {
     const temp = await mkdtemp(join(tmpdir(), 'omega-vault-roundtrip-'));
     const events = [];

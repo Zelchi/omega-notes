@@ -55,6 +55,7 @@ let trayInitTimer: ReturnType<typeof setTimeout> | undefined;
 let backend: Backend | undefined;
 let storageMigration: StorageMigration | undefined;
 let quitting = false;
+let startupFailed = false;
 let shutdown: Promise<void> | undefined;
 let trayRunning = false;
 let trayMusicPlaying = false;
@@ -527,6 +528,7 @@ if (!app.requestSingleInstanceLock()) {
 			error => {
 				if (quitting) return;
 				if (!backendReady) {
+					startupFailed = true;
 					dialog.showErrorBox('Ômega Notes', String(error));
 					void quit();
 					return;
@@ -552,12 +554,12 @@ if (!app.requestSingleInstanceLock()) {
 			if (devUrl) await window.loadURL(devUrl); else await window.loadFile(join(desktop, 'frontend/dist/index.html'));
 			return window;
 		} catch (error) {
-			dialog.showErrorBox('Ômega Notes', String(error));
+			if (!quitting && !startupFailed) dialog.showErrorBox('Ômega Notes', String(error));
 			await quit();
 			return undefined;
 		}
 	}).catch(async error => {
-		dialog.showErrorBox('Ômega Notes', String(error));
+		if (!quitting && !startupFailed) dialog.showErrorBox('Ômega Notes', String(error));
 		await quit();
 		return undefined;
 	});

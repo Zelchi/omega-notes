@@ -25,6 +25,13 @@ export class Backend {
 	#ready: Promise<void>;
 	#exit: Promise<number | null>;
 	#failure?: Error;
+	#stderrTail = '';
+
+	#exitError(code: number | null): Error {
+		const status = code ?? 'signal';
+		const details = this.#stderrTail.trim();
+		return new Error(details ? `Backend exited (${status}): ${details}` : `Backend exited (${status})`);
+	}
 
 	constructor(
 		executable: string,
@@ -56,9 +63,11 @@ export class Backend {
 				if (!this.#stopping) failed(error);
 			};
 			this.#child.on('error', fail);
-			this.#child.on('close', code => fail(new Error(`Backend exited (${code ?? 'signal'})`)));
+			this.#child.on('close', code => fail(this.#exitError(code)));
 			this.#child.stdin.on('error', fail);
+			const stderrDecoder = new StringDecoder('utf8');
 			this.#child.stderr.on('data', (bytes: Buffer) => {
+				this.#stderrTail = (this.#stderrTail + stderrDecoder.write(bytes)).slice(-4096);
 				try {
 					if (process.stderr.writable) process.stderr.write(bytes);
 				} catch {}

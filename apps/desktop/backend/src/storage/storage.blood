@@ -35,6 +35,24 @@ pub fn is_safe_regular_file(path: str) -> bool needs { std.sys.Fs } {
     }
 }
 
+priv fn repair_key_directory_mode(path: str) -> () needs { std.sys.Fs } fails { StorageError } {
+    let fd_opt: Option<std.os.Fd> = try {
+        .Some(std.sys.Fs.open(path, std.sys.OpenHow.ReadNonBlockNoFollow)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    match fd_opt {
+        .Some(fd) => {
+            let mode_ok: bool = try { std.sys.set_file_mode(fd, 0o700u32)?; true } catch { std.sys.IoError { .. } => false }
+            let _ = try { std.sys.Fs.close(fd)?; true } catch { std.sys.IoError { .. } => false }
+            if !mode_ok {
+                fail StorageError { message: "Não foi possível ajustar as permissões da pasta .key para 0700." }
+            }
+        },
+        .None => fail StorageError { message: "Não foi possível ajustar as permissões da pasta .key para 0700." },
+    }
+}
+
 pub fn ensure_key_directory(app_directory: str) -> () needs { std.sys.Fs } fails { StorageError } {
     let path: str = std.path.join(app_directory, ".key")
     if std.os.target() is .Windows {
@@ -76,7 +94,21 @@ pub fn ensure_key_directory(app_directory: str) -> () needs { std.sys.Fs } fails
                 fail StorageError { message: "A pasta .key precisa ser um diretório local." }
             }
             if (info.mode & 0o777u16) != 0o700u16 {
-                fail StorageError { message: "A pasta .key precisa ter permissões 0700." }
+                repair_key_directory_mode(path)?
+                let updated_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch {
+                    std.sys.IoError { .. } => fail StorageError { message: "Não foi possível acessar a pasta .key." },
+                }
+                match updated_opt {
+                    .Some(updated) => {
+                        if !(updated.kind is .Dir) {
+                            fail StorageError { message: "A pasta .key precisa ser um diretório local." }
+                        }
+                        if (updated.mode & 0o777u16) != 0o700u16 {
+                            fail StorageError { message: "A pasta .key precisa ter permissões 0700." }
+                        }
+                    },
+                    .None => fail StorageError { message: "Não foi possível acessar a pasta .key." },
+                }
             }
         },
         .None => {}

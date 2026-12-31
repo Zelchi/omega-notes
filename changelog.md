@@ -18,6 +18,7 @@
 
 - Blood atualizado para `0.0.28`, com dependências e manifests sincronizados e workflows atualizados com hashes oficiais.
 - Bandage atualizado para `0.3.2`; verificações do backend sem erros nem warnings, complexidade sem achados e 45 sugestões não bloqueantes de parâmetros `str` adjacentes.
+- Inicialização no Linux passa a ajustar automaticamente para `0700` a permissão da pasta `.key` de dados migrados do Windows; falhas de inicialização do backend agora exibem o erro real no diálogo sem o aviso secundário de carregamento da interface.
 - Suítes de testes de frontend, backend Blood e Electron reorganizadas por domínio; timeout dos testes de integração Electron ampliado e bandage sem achados.
 
 ## v0.9.3
