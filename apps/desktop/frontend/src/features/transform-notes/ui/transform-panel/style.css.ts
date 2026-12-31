@@ -34,7 +34,7 @@ export const styles = {
 	modal: style({
 		...motion.dialog,
 		position: "relative", isolation: "isolate", display: "grid", width: "min(360px, 100%)",
-		gap: 11, padding: 20, backgroundColor: "var(--surface-panel)",
+		gap: 17, padding: 20, backgroundColor: "var(--surface-panel)",
 		border: "1px solid var(--border-strong)", borderRadius: 7, color: "var(--ink)",
 	}),
 	modalTitle: style({ margin: 0, fontSize: 15, fontWeight: 600 }),
