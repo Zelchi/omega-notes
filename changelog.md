@@ -1,5 +1,22 @@
 # Histórico de atualizações
 
+## v0.9.5
+
+### Canvas e mídias
+
+- Áudio e vídeo bloqueados no canvas continuam com play/pause, progresso, volume e fullscreen interativos; o bloqueio impede somente movimentação, redimensionamento e rotação.
+- Áudio e vídeo passam a usar a mesma borda e alças de seleção das imagens, sem a alça flutuante de mover; arrastar a mídia move o elemento, o áudio redimensiona apenas na horizontal e o vídeo mantém a proporção.
+
+### Estabilidade e migração
+
+- No Linux, pastas de dados migradas do Windows com a pasta oculta `.key` em permissões diferentes de `0700` passam a ser ajustadas automaticamente para `0700` na inicialização.
+- Falhas de inicialização do backend agora exibem a mensagem real do erro no diálogo do Electron, sem o aviso secundário de carregamento da interface.
+
+### Manutenção e qualidade
+
+- Blood atualizado para `0.0.28`, com capacidades explícitas de TLS (`tls.Tls`/`tls.Unaudited`), dependências e manifests sincronizados e workflows atualizados com hashes oficiais.
+- Bandage atualizado para `0.3.2`; verificações do backend sem erros nem warnings e complexidade sem achados.
+
 ## v0.9.4
 
 ### Conversor de notas Markdown
@@ -10,17 +27,13 @@
 
 ### Interface e desempenho
 
-- Em notas de canvas, elementos de áudio e vídeo bloqueados continuam com os controles de reprodução e volume interativos; o bloqueio impede somente movimentação e redimensionamento.
-- Em notas de canvas, áudio e vídeo passam a usar a mesma borda e alças de seleção das imagens, sem a alça flutuante de mover; arrastar a mídia move o elemento, o áudio redimensiona apenas na horizontal e o vídeo mantém a proporção.
 - O botão de stop agora ocupa o lugar do botão de enviar durante a geração, com ícone de quadrado preenchido.
 - Otimizações de inicialização do app desktop, comportamento de janelas ocultas/em segundo plano e animação ao remover PDFs.
 - Processos renomeados para `omega-client` e `omega-core` no empacotamento desktop.
 
 ### Manutenção e qualidade
 
-- Blood atualizado para `0.0.28`, com dependências e manifests sincronizados e workflows atualizados com hashes oficiais.
-- Bandage atualizado para `0.3.2`; verificações do backend sem erros nem warnings, complexidade sem achados e 45 sugestões não bloqueantes de parâmetros `str` adjacentes.
-- Inicialização no Linux passa a ajustar automaticamente para `0700` a permissão da pasta `.key` de dados migrados do Windows; falhas de inicialização do backend agora exibem o erro real no diálogo sem o aviso secundário de carregamento da interface.
+- Blood atualizado para `0.0.26`, com dependências e manifests sincronizados e workflows atualizados com hashes oficiais.
 - Suítes de testes de frontend, backend Blood e Electron reorganizadas por domínio; timeout dos testes de integração Electron ampliado e bandage sem achados.
 
 ## v0.9.3
