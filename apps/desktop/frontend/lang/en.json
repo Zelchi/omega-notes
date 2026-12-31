@@ -580,5 +580,16 @@
   "markdownImportDone": "Note imported from Markdown.",
   "markdownImportFailed": "Could not import the Markdown file.",
   "markdownExportDone": "Note exported to Markdown.",
-  "markdownExportFailed": "Could not export the note to Markdown."
+  "markdownExportFailed": "Could not export the note to Markdown.",
+  "transformExportTitle": "Export note",
+  "transformExportChoose": "Choose the export format.",
+  "transformExportOmegaDescription": "Native Ômega Notes file, complete and editable.",
+  "transformExportMarkdownDescription": "Markdown file for other editors.",
+  "importNoteFile": "Select a note file",
+  "exportOmegaFile": "Export note as Ômega Notes",
+  "omegaImportDone": "Note imported.",
+  "omegaImportFailed": "Could not import the note.",
+  "omegaExportDone": "Note exported.",
+  "omegaExportFailed": "Could not export the note.",
+  "transformImportFailed": "Could not import the file."
 }

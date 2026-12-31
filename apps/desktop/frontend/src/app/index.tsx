@@ -93,38 +93,51 @@ const AppView: Component = () => {
 			message: () => app.t("saveFailed"),
 		});
 	});
-	const handleExportMarkdown = async () => {
-		const result = await app.exportMarkdown();
+	const handleExportTransform = async (format: "md" | "omega") => {
+		const result = await app.exportTransform(format);
 		if (!result.ok) {
-			if (!result.cancelled) notify({ source: "markdown", kind: "error", message: () => app.t("markdownExportFailed") });
+			if (!result.cancelled) notify({
+				source: "transform",
+				kind: "error",
+				message: () => format === "md" ? app.t("markdownExportFailed") : app.t("omegaExportFailed"),
+			});
 			return;
 		}
-		notify({ source: "markdown", kind: "info", message: () => app.t("markdownExportDone") });
+		notify({
+			source: "transform",
+			kind: "info",
+			message: () => format === "md" ? app.t("markdownExportDone") : app.t("omegaExportDone"),
+		});
 	};
-	const notifyMarkdownImport = (result: Awaited<ReturnType<typeof app.importMarkdown>>) => {
+	const notifyTransformImport = (result: Awaited<ReturnType<typeof app.importTransform>>) => {
 		if (!result.ok) {
-			if (!result.cancelled) notify({ source: "markdown", kind: "error", message: () => app.t("markdownImportFailed") });
+			if (!result.cancelled) notify({
+				source: "transform",
+				kind: "error",
+				message: () => result.format === "md"
+					? app.t("markdownImportFailed")
+					: result.format === "omega" ? app.t("omegaImportFailed") : app.t("transformImportFailed"),
+			});
 			return;
 		}
-		notify({ source: "markdown", kind: "info", message: () => app.t("markdownImportDone") });
+		notify({
+			source: "transform",
+			kind: "info",
+			message: () => result.format === "md" ? app.t("markdownImportDone") : app.t("omegaImportDone"),
+		});
 	};
-	const handleImportMarkdown = async () => {
-		notifyMarkdownImport(await app.importMarkdown());
+	const handleImportTransform = async () => {
+		notifyTransformImport(await app.importTransform());
 	};
-	const handleDroppedMarkdown = async (file: File) => {
+	const handleDroppedNote = async (file: File) => {
 		try {
 			const sourcePath = await pathForFile(file);
-			if (!sourcePath) throw new Error("MARKDOWN_IMPORT_FAILED");
-			notifyMarkdownImport(await app.importMarkdownFromPath(sourcePath));
+			if (!sourcePath) throw new Error("TRANSFORM_IMPORT_FAILED");
+			notifyTransformImport(await app.importTransformFromPath(sourcePath));
 		} catch (error) {
 			console.error(error);
-			notify({ source: "markdown", kind: "error", message: () => app.t("markdownImportFailed") });
+			notify({ source: "transform", kind: "error", message: () => app.t("transformImportFailed") });
 		}
-	};
-	const transformTextNote = () => {
-		if (app.navigation.route() !== "note") return undefined;
-		const note = app.navigation.selectedNote();
-		return note && note.document.format === "omega-document" ? note : undefined;
 	};
 	const studyToolbarVisible = () => Boolean(app.vaults.activeVaultId()) && !app.notes.loading() && app.navigation.mode() === "view" && !app.navigation.navigating();
 	const studyToolbarMounted = mountOnFirstOpen(studyToolbarVisible);
@@ -424,12 +437,12 @@ const AppView: Component = () => {
 					</Show>
 					<Show when={transformMounted()}>
 						<Suspense fallback={null}>
-							<TransformPanel open={app.transformOpen()} busy={app.markdownBusy()} vaultAvailable={Boolean(app.vaults.activeVaultId())}
-								canExport={Boolean(transformTextNote())} t={app.t}
+							<TransformPanel open={app.transformOpen()} busy={app.transformBusy()} vaultAvailable={Boolean(app.vaults.activeVaultId())}
+								noteKind={app.transformNoteKind()} t={app.t}
 								onClose={() => app.setTransformOpen(false)}
-								onExport={() => { void handleExportMarkdown(); }}
-								onImport={() => { void handleImportMarkdown(); }}
-								onImportFile={(file) => { void handleDroppedMarkdown(file); }} />
+								onExport={(format) => { void handleExportTransform(format); }}
+								onImport={() => { void handleImportTransform(); }}
+								onImportFile={(file) => { void handleDroppedNote(file); }} />
 						</Suspense>
 					</Show>
 

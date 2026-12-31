@@ -762,6 +762,14 @@ priv fn dispatch_markdown_commands(
         let result = try { omega_notes.notes.import_markdown_note(app, arg_str(args, "vaultId")?, arg_str(args, "path")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
         return .Some(to_value(result)?)
     }
+    if command == "export_note_omega" {
+        let result = try { omega_notes.notes.export_note_omega(app, arg_str(args, "vaultId")?, arg_str(args, "noteId")?, arg_str(args, "path")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(to_value(result)?)
+    }
+    if command == "import_omega_note" {
+        let result = try { omega_notes.notes.import_omega_note(app, arg_str(args, "vaultId")?, arg_str(args, "path")?)? } catch { omega_notes.app.runtime.RuntimeError { message } => fail derr(message), DispatchError { message } => fail derr(message) }
+        return .Some(to_value(result)?)
+    }
     .None
 }
 

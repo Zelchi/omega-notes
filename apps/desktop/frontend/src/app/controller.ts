@@ -1,6 +1,16 @@
 import { open, saveFile, withCancellableReadsPaused } from "@/shared/lib/desktop";
 import { useCreateNoteFromLink } from "@/features/create-note-from-link";
-import { exportNoteMarkdown as exportNoteMarkdownCommand, importMarkdownNote as importMarkdownNoteCommand, suggestMarkdownFileName } from "@/features/transform-notes";
+import {
+	exportNoteMarkdown as exportNoteMarkdownCommand,
+	exportNoteOmega as exportNoteOmegaCommand,
+	importMarkdownNote as importMarkdownNoteCommand,
+	importOmegaNote as importOmegaNoteCommand,
+	isMarkdownNotePath,
+	isOmegaNotePath,
+	suggestMarkdownFileName,
+	suggestOmegaFileName,
+	type NoteFileExtension,
+} from "@/features/transform-notes";
 import type { StudiesController } from "@/features/study-notes/model/controller";
 import type { StudyKind } from "@/entities/study";
 import { useNoteDeletion } from "@/features/delete-note/model/controller";
@@ -30,9 +40,9 @@ import type { SettingsCategory } from "@/features/change-preferences/model/prefe
 import { createLazyController } from "./model/lazy-controller";
 import { createSaveCheckpoints } from "./model/save-checkpoints";
 
-type MarkdownTransferOutcome =
-	| { ok: true }
-	| { ok: false; cancelled?: boolean; error?: string };
+type TransformTransferOutcome =
+	| { ok: true; format: NoteFileExtension }
+	| { ok: false; cancelled?: boolean; error?: string; format?: NoteFileExtension };
 
 export const useAppController = () => {
 	const lofiPlayer = useLofiPlayer();
@@ -68,7 +78,7 @@ export const useAppController = () => {
 	let saveAiChats: (() => Promise<boolean>) | undefined;
 	let saveStudies: (() => Promise<boolean>) | undefined;
 	const [vaultActionPending, setVaultActionPending] = createSignal(false);
-	const [markdownBusy, setMarkdownBusy] = createSignal(false);
+	const [transformBusy, setTransformBusy] = createSignal(false);
 	const [transformOpen, setTransformOpen] = createSignal(false);
 	createEffect(() => {
 		vaults.activeVaultId();
@@ -545,66 +555,104 @@ export const useAppController = () => {
 			setVaultActionPending(false);
 		}
 	};
-	const selectedTextNote = () => {
+	const transformTransferAvailable = () => !transformBusy() && Boolean(vaults.activeVaultId()) && !notes.loading()
+		&& !vaultActionPending() && !updates.installing() && !canvasHistory.pending() && !notes.resolvingConflict();
+	const selectedTransformNote = () => {
 		if (navigation.route() !== "note") return undefined;
 		const note = navigation.selectedNote();
-		return note && note.document.format === "omega-document" ? note : undefined;
+		return note && (note.document.format === "omega-document" || note.document.format === "omega-canvas") ? note : undefined;
 	};
-	const markdownTransferAvailable = () => !markdownBusy() && Boolean(vaults.activeVaultId()) && !notes.loading()
-		&& !vaultActionPending() && !updates.installing() && !canvasHistory.pending() && !notes.resolvingConflict();
-	const exportMarkdown = async (): Promise<MarkdownTransferOutcome> => {
+	const transformNoteKind = (): "text" | "canvas" | undefined => {
+		const note = selectedTransformNote();
+		if (!note) return undefined;
+		return note.document.format === "omega-canvas" ? "canvas" : "text";
+	};
+	const exportTransform = async (format: NoteFileExtension): Promise<TransformTransferOutcome> => {
 		const vaultId = vaults.activeVaultId();
-		const note = selectedTextNote();
-		if (!vaultId || !note || !markdownTransferAvailable()) return { ok: false, error: "MARKDOWN_TRANSFER_UNAVAILABLE" };
-		setMarkdownBusy(true);
+		const note = selectedTransformNote();
+		const kind = transformNoteKind();
+		if (!vaultId || !note || !kind || !transformTransferAvailable()) {
+			return { ok: false, error: "TRANSFORM_TRANSFER_UNAVAILABLE", format };
+		}
+		if (format === "md" && kind !== "text") {
+			return { ok: false, error: "TRANSFORM_EXPORT_UNSUPPORTED", format };
+		}
+		setTransformBusy(true);
 		try {
-			const selected = await saveFile({
-				title: t("exportMarkdownFile"),
-				defaultPath: suggestMarkdownFileName(note.title),
-				filters: [{ name: "Markdown", extensions: ["md", "markdown"] }],
-			});
-			if (typeof selected !== "string" || !selected) return { ok: false, cancelled: true };
-			if (!(await beforeShutdown()) || vaultId !== vaults.activeVaultId()) return { ok: false, error: "MARKDOWN_EXPORT_FAILED" };
-			await exportNoteMarkdownCommand(vaultId, note.id, selected);
-			return { ok: true };
+			const selected = await saveFile(format === "md"
+				? {
+					title: t("exportMarkdownFile"),
+					defaultPath: suggestMarkdownFileName(note.title),
+					filters: [{ name: "Markdown", extensions: ["md", "markdown"] }],
+				}
+				: {
+					title: t("exportOmegaFile"),
+					defaultPath: suggestOmegaFileName(note.title),
+					filters: [{ name: "Ômega Notes", extensions: ["omega"] }],
+				});
+			if (typeof selected !== "string" || !selected) return { ok: false, cancelled: true, format };
+			if (!(await beforeShutdown()) || vaultId !== vaults.activeVaultId()) {
+				return { ok: false, error: format === "md" ? "MARKDOWN_EXPORT_FAILED" : "OMEGA_EXPORT_FAILED", format };
+			}
+			if (format === "md") await exportNoteMarkdownCommand(vaultId, note.id, selected);
+			else await exportNoteOmegaCommand(vaultId, note.id, selected);
+			return { ok: true, format };
 		} catch (error) {
 			console.error(error);
-			return { ok: false, error: "MARKDOWN_EXPORT_FAILED" };
+			return { ok: false, error: format === "md" ? "MARKDOWN_EXPORT_FAILED" : "OMEGA_EXPORT_FAILED", format };
 		} finally {
-			setMarkdownBusy(false);
+			setTransformBusy(false);
 		}
 	};
-	const runMarkdownImport = async (vaultId: string, sourcePath: string): Promise<MarkdownTransferOutcome> => {
+	const runTransformImport = async (vaultId: string, sourcePath: string): Promise<TransformTransferOutcome> => {
+		const format: NoteFileExtension | undefined = isOmegaNotePath(sourcePath)
+			? "omega"
+			: isMarkdownNotePath(sourcePath) ? "md" : undefined;
+		if (!format) return { ok: false, error: "TRANSFORM_IMPORT_UNSUPPORTED" };
+		if (transformNoteKind() === "canvas" && format !== "omega") {
+			return { ok: false, error: "TRANSFORM_IMPORT_UNSUPPORTED", format };
+		}
 		try {
-			if (!(await beforeShutdown()) || vaultId !== vaults.activeVaultId()) return { ok: false, error: "MARKDOWN_IMPORT_FAILED" };
-			await importMarkdownNoteCommand(vaultId, sourcePath);
+			if (!(await beforeShutdown()) || vaultId !== vaults.activeVaultId()) {
+				return { ok: false, error: format === "md" ? "MARKDOWN_IMPORT_FAILED" : "OMEGA_IMPORT_FAILED", format };
+			}
+			if (format === "md") await importMarkdownNoteCommand(vaultId, sourcePath);
+			else await importOmegaNoteCommand(vaultId, sourcePath);
 			notes.reload();
-			return { ok: true };
+			return { ok: true, format };
 		} catch (error) {
 			console.error(error);
-			return { ok: false, error: "MARKDOWN_IMPORT_FAILED" };
+			return { ok: false, error: format === "md" ? "MARKDOWN_IMPORT_FAILED" : "OMEGA_IMPORT_FAILED", format };
 		}
 	};
-	const importMarkdown = async (): Promise<MarkdownTransferOutcome> => {
+	const importTransform = async (): Promise<TransformTransferOutcome> => {
 		const vaultId = vaults.activeVaultId();
-		if (!vaultId || !markdownTransferAvailable()) return { ok: false, error: "MARKDOWN_TRANSFER_UNAVAILABLE" };
-		setMarkdownBusy(true);
+		if (!vaultId || !transformTransferAvailable()) return { ok: false, error: "TRANSFORM_TRANSFER_UNAVAILABLE" };
+		setTransformBusy(true);
 		try {
-			const selected = await open({ title: t("importMarkdownFile"), filters: [{ name: "Markdown", extensions: ["md", "markdown"] }] });
+			const filters = transformNoteKind() === "canvas"
+				? [{ name: "Ômega Notes", extensions: ["omega"] }]
+				: [{ name: "Notas e Markdown", extensions: ["omega", "md", "markdown"] }];
+			const selected = await open({ title: t("importNoteFile"), filters });
 			if (typeof selected !== "string" || !selected) return { ok: false, cancelled: true };
-			return await runMarkdownImport(vaultId, selected);
+			return await runTransformImport(vaultId, selected);
+		} catch (error) {
+			console.error(error);
+			return { ok: false, error: "TRANSFORM_IMPORT_FAILED" };
 		} finally {
-			setMarkdownBusy(false);
+			setTransformBusy(false);
 		}
 	};
-	const importMarkdownFromPath = async (sourcePath: string): Promise<MarkdownTransferOutcome> => {
+	const importTransformFromPath = async (sourcePath: string): Promise<TransformTransferOutcome> => {
 		const vaultId = vaults.activeVaultId();
-		if (!vaultId || !sourcePath || !markdownTransferAvailable()) return { ok: false, error: "MARKDOWN_TRANSFER_UNAVAILABLE" };
-		setMarkdownBusy(true);
+		if (!vaultId || !sourcePath || !transformTransferAvailable()) {
+			return { ok: false, error: "TRANSFORM_TRANSFER_UNAVAILABLE" };
+		}
+		setTransformBusy(true);
 		try {
-			return await runMarkdownImport(vaultId, sourcePath);
+			return await runTransformImport(vaultId, sourcePath);
 		} finally {
-			setMarkdownBusy(false);
+			setTransformBusy(false);
 		}
 	};
 	return {
@@ -630,10 +678,11 @@ export const useAppController = () => {
 		setSettingsCategory,
 		toggleSettings,
 		vaultActionPending,
-		markdownBusy,
-		exportMarkdown,
-		importMarkdown,
-		importMarkdownFromPath,
+		transformBusy,
+		transformNoteKind,
+		exportTransform,
+		importTransform,
+		importTransformFromPath,
 		deleteMediaFromAllVaults,
 		selectVault,
 		createVault,

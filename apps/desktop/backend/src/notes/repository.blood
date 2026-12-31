@@ -71,20 +71,29 @@ pub fn decode_note_file(stored: str) -> OmegaNoteFile fails { NoteError } {
     }
 }
 
-pub fn note_from_contents(path: str, note_id: str, stored: str) -> StudyNote needs { std.sys.Fs } fails { NoteError } {
-    let note: OmegaNoteFile = decode_note_file(stored)?
-    if note.format != "omega-page" || note.version != 2 {
+pub fn validate_omega_note_file(
+    format: str,
+    version: u8,
+    kind: Option<NoteKind>,
+    document: NoteDocument,
+) -> () fails { NoteError } {
+    if format != "omega-page" || version != 2 {
         fail NoteError { message: "Formato de nota Ômega Notes incompatível." }
     }
-    if note.id != note_id {
-        fail NoteError { message: "O identificador da nota não corresponde ao arquivo." }
-    }
-    if note.kind is .Some(kind) {
-        if kind != document_kind(note.document) {
+    if kind is .Some(value) {
+        if value != document_kind(document) {
             fail NoteError { message: "Formato de nota Ômega Notes incompatível." }
         }
     }
-    validate_document(note.document)?
+    validate_document(document)?
+}
+
+pub fn note_from_contents(path: str, note_id: str, stored: str) -> StudyNote needs { std.sys.Fs } fails { NoteError } {
+    let note: OmegaNoteFile = decode_note_file(stored)?
+    if note.id != note_id {
+        fail NoteError { message: "O identificador da nota não corresponde ao arquivo." }
+    }
+    validate_omega_note_file(note.format, note.version, note.kind, note.document)?
     StudyNote {
         id: note_id.clone(),
         title: note.title.clone(),

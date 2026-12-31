@@ -1,0 +1,147 @@
+namespace omega_notes.notes
+
+priv fn omega_canvas_document(text: str) -> NoteDocument {
+    NoteDocument.Canvas {
+        version: 1,
+        background: "#18181a",
+        grid: false,
+        elements: [CanvasElement {
+            id: "00000000-0000-7000-8000-000000000099",
+            element_type: .Text,
+            x: 40.0,
+            y: 60.0,
+            width: 320.0,
+            height: 80.0,
+            text: .Some(text.clone()),
+            font_size: .Some(18.0),
+        }],
+    }
+}
+
+test "omega export and import preserve text and canvas notes" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-native-transfer")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context_mode(
+            std.path.join(base, "documents"),
+            std.path.join(base, "cache"),
+            false,
+        )
+        omega_notes.app.setup.initialize_app(mut app)?
+        let library: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "Transferência")?
+        let vault_id: str = library.vaults[0].id.clone()
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id)?
+
+        let text_created: StudyNote = omega_notes.notes.commands.create_note(app, "Texto original", .None)?
+        let text_original: StudyNote = omega_notes.notes.commands.get_note(mut app, vault_id, text_created.id, .None)?
+        let text_document: NoteDocument = NoteDocument.Text {
+            version: 1,
+            page: PageSize { width: 794.0, height: 1123.0 },
+            elements: [NoteElement.Text {
+                id: try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail omega_notes.app.runtime.error("uuid") },
+                x: 32.0,
+                y: 32.0,
+                width: 728.0,
+                height: 44.0,
+                text: "Corpo original",
+                alignment: .Left,
+                paragraph_alignments: [],
+            }],
+        }
+        let _ = omega_notes.notes.commands.save_note(
+            app, vault_id, text_original.id, text_original.title, text_document, text_original.title, text_original.document,
+        )?
+
+        let canvas_created: StudyNote = omega_notes.notes.commands.create_note(app, "Canvas original", .Some(.Canvas))?
+        let canvas_original: StudyNote = omega_notes.notes.commands.get_note(mut app, vault_id, canvas_created.id, .None)?
+        let canvas_document: NoteDocument = omega_canvas_document("Texto do canvas")
+        let _ = omega_notes.notes.commands.save_note(
+            app, vault_id, canvas_original.id, canvas_original.title, canvas_document, canvas_original.title, canvas_original.document,
+        )?
+
+        let destination: str = std.path.join(base, "export")
+        std.sys.Fs.make_dir_all(destination)?
+        let text_path: str = std.path.join(destination, "texto.omega")
+        let text_export: OmegaExportResult = export_note_omega(app, vault_id, text_original.id, text_path)?
+        assert text_export.exported
+        let text_file: OmegaNoteFile = std.json.decode<OmegaNoteFile>(std.sys.Fs.read_text(text_path)?)?
+        assert text_file.format == "omega-page" && text_file.version == 2
+        assert text_file.title == "Texto original"
+        assert document_text(text_file.document) == "Corpo original"
+
+        let canvas_path: str = std.path.join(destination, "canvas.omega")
+        let canvas_export: OmegaExportResult = export_note_omega(app, vault_id, canvas_original.id, canvas_path)?
+        assert canvas_export.exported
+        let canvas_file: OmegaNoteFile = std.json.decode<OmegaNoteFile>(std.sys.Fs.read_text(canvas_path)?)?
+        assert canvas_file.kind == .Some(.Canvas)
+        assert document_kind(canvas_file.document) == .Canvas
+        assert document_text(canvas_file.document) == "Texto do canvas"
+
+        let no_extension: str = std.path.join(destination, "canvas-sem-extensao")
+        let _ = export_note_omega(app, vault_id, canvas_original.id, no_extension)?
+        assert omega_notes.storage.is_safe_regular_file("${no_extension}.omega")
+
+        let imported_text: OmegaImportResult = import_omega_note(app, vault_id, text_path)?
+        assert imported_text.note_id != text_original.id
+        let text_copy: StudyNote = omega_notes.notes.commands.get_note(mut app, vault_id, imported_text.note_id, .None)?
+        assert text_copy.title == "Texto original"
+        assert text_copy.document is .Text
+        assert document_text(text_copy.document) == "Corpo original"
+
+        let imported_canvas: OmegaImportResult = import_omega_note(app, vault_id, canvas_path)?
+        assert imported_canvas.note_id != canvas_original.id
+        let canvas_copy: StudyNote = omega_notes.notes.commands.get_note(mut app, vault_id, imported_canvas.note_id, .None)?
+        assert canvas_copy.title == "Canvas original"
+        assert canvas_copy.document is .Canvas
+        assert document_text(canvas_copy.document) == "Texto do canvas"
+    }
+}
+
+test "omega import rejects unsupported and incompatible files" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("omega-native-invalid")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base: str = std.test.TempDir.path(tmp)
+        let app = omega_notes.app.runtime.new_app_context_mode(
+            std.path.join(base, "documents"),
+            std.path.join(base, "cache"),
+            false,
+        )
+        omega_notes.app.setup.initialize_app(mut app)?
+        let library: omega_notes.vaults.VaultLibrary = omega_notes.vaults.commands.create_vault(app, "Inválidos")?
+        let vault_id: str = library.vaults[0].id.clone()
+        let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id)?
+
+        let markdown_path: str = std.path.join(base, "nota.md")
+        std.sys.Fs.write(markdown_path, std.bytes.of_str("# Nota"))?
+        let unsupported: bool = try {
+            let _ = import_omega_note(app, vault_id, markdown_path)?
+            false
+        } catch {
+            omega_notes.app.runtime.RuntimeError { message } => message == "OMEGA_IMPORT_UNSUPPORTED",
+        }
+        assert unsupported
+
+        let invalid_path: str = std.path.join(base, "invalido.omega")
+        std.sys.Fs.write(invalid_path, std.bytes.of_str("{\"format\":\"omega-page\",\"version\":1}"))?
+        let invalid: bool = try {
+            let _ = import_omega_note(app, vault_id, invalid_path)?
+            false
+        } catch {
+            omega_notes.app.runtime.RuntimeError { message } => message == "OMEGA_IMPORT_INVALID",
+        }
+        assert invalid
+
+        let mismatched_path: str = std.path.join(base, "kind-errado.omega")
+        let mismatched_json: str = "{\"format\":\"omega-page\",\"version\":2,\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Errado\",\"kind\":\"canvas\",\"document\":{\"format\":\"omega-document\",\"version\":1,\"page\":{\"width\":794.0,\"height\":1123.0},\"elements\":[]}}"
+        std.sys.Fs.write(mismatched_path, std.bytes.of_str(mismatched_json))?
+        let mismatched: bool = try {
+            let _ = import_omega_note(app, vault_id, mismatched_path)?
+            false
+        } catch {
+            omega_notes.app.runtime.RuntimeError { message } => message == "OMEGA_IMPORT_INVALID",
+        }
+        assert mismatched
+    }
+}

@@ -4,4 +4,17 @@ export {
 	type MarkdownExportResult,
 	type MarkdownImportResult,
 } from "./api/markdown.repository";
-export { suggestMarkdownFileName } from "./model/markdown-file-name";
+export {
+	exportNoteOmega,
+	importOmegaNote,
+	type OmegaExportResult,
+	type OmegaImportResult,
+} from "./api/omega.repository";
+export {
+	isMarkdownNotePath,
+	isOmegaNotePath,
+	suggestMarkdownFileName,
+	suggestNoteFileName,
+	suggestOmegaFileName,
+	type NoteFileExtension,
+} from "./model/markdown-file-name";

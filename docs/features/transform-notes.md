@@ -1,23 +1,40 @@
-# Conversor de notas em Markdown
+# Transferência de notas e Canvas
 
 ## Ciclo de vida
 
 A aba **Conversor**, aberta pelo botão de caixa à esquerda da barra de título, atua no vault ativo e oferece dois botões: **Import** e **Export**. Operações são sempre de um arquivo por vez.
 
-- **Import**: abre um seletor de arquivo sem seleção múltipla, descarrega salvamentos pendentes, cria uma única nota `.omega` no vault ativo a partir do arquivo escolhido e recarrega a biblioteca. Também é possível arrastar um único arquivo `.md`/`.markdown` para cima da aba para importá-lo.
-- **Export**: abre um seletor de arquivo, descarrega salvamentos pendentes e grava a nota de texto aberta em um único arquivo `.md` no caminho escolhido. O botão fica indisponível quando não há nota de texto aberta (canvas ou nenhuma nota).
+Tudo é armazenado internamente como `.omega` (`omega-page` v2): notas de texto usam `omega-document` e notas de Canvas usam `omega-canvas`. O `.omega` é o formato nativo completo, preservando documento, título, tipo, posições, estilos, mídias referenciadas e ordem dos elementos.
 
-Na exportação, o título da nota vira o primeiro título `#` e o texto Markdown da nota vira o corpo. Imagens anexadas à nota são embutidas no próprio `.md` como data URIs (`data:image/...;base64,...`). Na importação, um primeiro título `# Título` vira o título da nota e o restante do arquivo vira o corpo; sem título inicial, o nome do arquivo (sem `.md`/`.markdown`) é usado. Imagens em data URI são restauradas como imagens do vault e removidas do texto. O título é limitado a 64 unidades UTF-16 e arquivos acima de 64 MiB ou com extensão diferente são rejeitados. Áudio, vídeo e notas de canvas não são convertidos.
+## Importação
+
+- **Nota de texto aberta ou sem nota aberta**: o seletor aceita `.omega`, `.md` e `.markdown`; arrastar e soltar um arquivo único também funciona.
+- **Canvas aberto**: o seletor aceita somente `.omega`.
+- A extensão decide o fluxo:
+  - `.md`/`.markdown` cria uma nota de texto: o primeiro `# Título` vira título (sem ele, usa o nome do arquivo), imagens em data URI são restauradas no vault e arquivos acima de 64 MiB são rejeitados.
+  - `.omega` valida o arquivo nativo (`omega-page` v2, tipo compatível e documento válido) e cria uma nova nota com novo ID, preservando se é texto ou Canvas.
+- Após importar, a biblioteca é recarregada; falhas ou formatos não suportados exibem um aviso.
+
+## Exportação
+
+- **Nota de texto**: clicar em **Export** abre um modal para escolher `.omega` ou `.md`.
+  - `.omega` grava o arquivo nativo completo da nota.
+  - `.md` grava título como `# Título`, corpo textual e imagens anexadas como data URIs.
+- **Canvas**: o Export abre diretamente o seletor de destino para `.omega`; `.md` não é oferecido.
+- Antes de exportar, os salvamentos pendentes são descarregados. O nome sugerido vem do título sanitizado e o cancelamento do seletor não é tratado como erro.
+- O `.omega` exportado mantém referências ao vault para mídias; áudio, vídeo e imagens não são embutidos no arquivo nativo.
 
 ## Falhas e cobertura
 
-Falhas de leitura/escrita retornam erro de comando e exibem um aviso. Os testes de conversão e ida e volta pelo vault estão em [markdown_tests.blood](../../apps/desktop/backend/test/notes/markdown_tests.blood).
+Falhas de leitura/escrita retornam erro de comando e exibem um aviso. Os testes de conversão Markdown ficam em [markdown_tests.blood](../../apps/desktop/backend/test/notes/markdown_tests.blood) e os de ida e volta `.omega` em [omega_transfer_tests.blood](../../apps/desktop/backend/test/notes/omega_transfer_tests.blood).
 
 ## Código
 
-- [Conversão e comandos Blood](../../apps/desktop/backend/src/notes/markdown.blood)
+- [Conversão Markdown e comandos Blood](../../apps/desktop/backend/src/notes/markdown.blood)
+- [Transferência nativa `.omega`](../../apps/desktop/backend/src/notes/omega_transfer.blood)
 - [Comandos IPC](../../apps/desktop/backend/src/protocol/dispatch.blood)
-- [API do frontend](../../apps/desktop/frontend/src/features/transform-notes/api/markdown.repository.ts)
+- [API Markdown do frontend](../../apps/desktop/frontend/src/features/transform-notes/api/markdown.repository.ts)
+- [API nativa do frontend](../../apps/desktop/frontend/src/features/transform-notes/api/omega.repository.ts)
 - [Controlador do app](../../apps/desktop/frontend/src/app/controller.ts)
 - [Aba Conversor](../../apps/desktop/frontend/src/features/transform-notes/ui/transform-panel/index.tsx)
 - [Botão de caixa na barra de título](../../apps/desktop/frontend/src/app/ui/window-titlebar/index.tsx)

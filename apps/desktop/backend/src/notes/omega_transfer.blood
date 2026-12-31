@@ -1,0 +1,129 @@
+namespace omega_notes.notes
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "camelCase")
+pub struct OmegaExportResult {
+    pub exported: bool
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct OmegaImportResult {
+    pub note_id: str
+}
+
+priv const OMEGA_MAX_BYTES: u64 = 67_108_864u64 // 64 MiB
+
+priv fn omega_extension(path: str) -> bool {
+    try {
+        let extension: str = std.path.extension(path)?
+        std.text.ascii_lower_str(extension) == "omega"
+    } catch {
+        NotFound { .. } => false,
+    }
+}
+
+priv fn omega_export_destination(path: str) -> str fails { omega_notes.app.runtime.RuntimeError } {
+    let trimmed: str = path.trim().clone()
+    if trimmed.is_empty() { fail omega_notes.app.runtime.error("OMEGA_EXPORT_FAILED") }
+    if omega_extension(trimmed) { trimmed } else { "${trimmed}.omega" }
+}
+
+/// Exports a text or canvas note as a native `.omega` file.
+pub fn export_note_omega(
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    note_id: str,
+    path: str,
+) -> OmegaExportResult
+    needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError }
+{
+    omega_notes.notes.commands.require_vault_active(app, vault_id, "NOTE_LOAD_VAULT_CHANGED")?
+    let valid_id: bool = try {
+        validate_note_id(note_id)?
+        true
+    } catch {
+        NoteError { .. } => false,
+    }
+    if !valid_id { fail omega_notes.app.runtime.error("OMEGA_EXPORT_FAILED") }
+    let (notes_directory, _) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+    let source_path: str = note_path(notes_directory, note_id)
+    if !omega_notes.storage.is_safe_regular_file(source_path) {
+        fail omega_notes.app.runtime.error("OMEGA_EXPORT_FAILED")
+    }
+    let stored: str = try { std.sys.Fs.read_text(source_path)? } catch {
+        std.sys.IoError { .. } => fail omega_notes.app.runtime.error("OMEGA_EXPORT_FAILED"),
+        std.Malformed { .. } => fail omega_notes.app.runtime.error("OMEGA_EXPORT_FAILED"),
+    }
+    let _note: StudyNote = try {
+        note_from_contents(source_path, note_id, stored)?
+    } catch {
+        NoteError { .. } => fail omega_notes.app.runtime.error("OMEGA_EXPORT_FAILED"),
+    }
+    let destination: str = omega_export_destination(path)?
+    let parent: str = try {
+        std.path.parent(destination)?
+    } catch {
+        NotFound { .. } => fail omega_notes.app.runtime.error("OMEGA_EXPORT_FAILED"),
+    }
+    if !omega_notes.storage.is_safe_directory(parent) {
+        fail omega_notes.app.runtime.error("OMEGA_EXPORT_FAILED")
+    }
+    if omega_notes.storage.file_exists(destination)
+        && !omega_notes.storage.is_safe_regular_file(destination) {
+        fail omega_notes.app.runtime.error("OMEGA_EXPORT_FAILED")
+    }
+    try {
+        omega_notes.storage.atomic_write(destination, std.bytes.of_str(stored))?
+    } catch {
+        omega_notes.storage.StorageError { .. } => fail omega_notes.app.runtime.error("OMEGA_EXPORT_FAILED"),
+    }
+    OmegaExportResult { exported: true }
+}
+
+/// Imports one native `.omega` file as a new note in the active vault.
+pub fn import_omega_note(
+    app: omega_notes.app.runtime.AppContext,
+    vault_id: str,
+    source_path: str,
+) -> OmegaImportResult
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { omega_notes.app.runtime.RuntimeError }
+{
+    omega_notes.notes.commands.require_vault_active(app, vault_id, "NOTE_LOAD_VAULT_CHANGED")?
+    if !omega_extension(source_path) {
+        fail omega_notes.app.runtime.error("OMEGA_IMPORT_UNSUPPORTED")
+    }
+    let st: std.sys.Stat = try { std.sys.Fs.lstat(source_path)? } catch {
+        std.sys.IoError { .. } => fail omega_notes.app.runtime.error("OMEGA_IMPORT_READ_FAILED"),
+    }
+    if !(st.kind is .File) || st.len > OMEGA_MAX_BYTES {
+        fail omega_notes.app.runtime.error("OMEGA_IMPORT_READ_FAILED")
+    }
+    let content: str = try { std.sys.Fs.read_text(source_path)? } catch {
+        std.sys.IoError { .. } => fail omega_notes.app.runtime.error("OMEGA_IMPORT_READ_FAILED"),
+        std.Malformed { .. } => fail omega_notes.app.runtime.error("OMEGA_IMPORT_READ_FAILED"),
+    }
+    let file: OmegaNoteFile = try {
+        std.json.decode<OmegaNoteFile>(content)?
+    } catch {
+        std.json.Bad { .. } => fail omega_notes.app.runtime.error("OMEGA_IMPORT_INVALID"),
+    }
+    try {
+        validate_omega_note_file(file.format, file.version, file.kind, file.document)?
+        validate_note_title(file.title)?
+        validate_note_title_length(file.title)?
+    } catch {
+        NoteError { .. } => fail omega_notes.app.runtime.error("OMEGA_IMPORT_INVALID"),
+    }
+    let (notes_directory, backups_directory) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
+    let note_id: str = try { std.Uuid.v7()?.text() } catch {
+        std.os.Errno { .. } => fail omega_notes.app.runtime.error("OMEGA_IMPORT_FAILED"),
+    }
+    let note: StudyNote = try {
+        write_note(notes_directory, backups_directory, note_id, file.title, file.document)?
+    } catch {
+        NoteError { .. } => fail omega_notes.app.runtime.error("OMEGA_IMPORT_FAILED"),
+    }
+    omega_notes.app.library.update_cached_note_summaries(notes_directory, [note.clone()])
+    OmegaImportResult { note_id: note.id.clone() }
+}
