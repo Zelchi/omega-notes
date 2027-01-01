@@ -40,7 +40,7 @@ pub fn decode_default_chat(text: str) -> std.json.Value {
     let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(text)?) } catch { std.json.Bad { .. } => .None }
     match parsed {
         .Some(v) => v,
-        .None => std.json.Value.parse("{\"messages\":[],\"referenceTitles\":{},\"draft\":\"\",\"model\":\"\",\"effort\":\"\",\"fast\":false}") catch { std.json.Bad { .. } => std.json.Value.Null },
+        .None => std.json.Value.parse("{\"messages\":[],\"referenceTitles\":{},\"draft\":\"\",\"model\":\"\",\"effort\":\"\",\"fast\":false}") catch { std.json.Bad { .. } => .Null },
     }
 }
 

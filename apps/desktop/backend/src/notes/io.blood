@@ -52,7 +52,7 @@ pub fn atomic_write_checked(
             fail NoteError { message: "NOTE_EXTERNAL_CONFLICT" }
         }
     }
-    try { std.sys.Fs.write_durable(path, bytes, std.os.SyncMode.Stable)? } catch {
+    try { std.sys.Fs.write_durable(path, bytes, .Stable)? } catch {
         std.sys.IoError { .. } => fail NoteError { message: "Não foi possível gravar o arquivo com segurança." },
     }
 }
@@ -77,7 +77,7 @@ pub fn modified_at_ms(path: str) -> u64 needs { std.sys.Fs } {
 pub fn lstat_is_symlink(path: str) -> bool needs { std.sys.Fs } {
     try {
         let st: std.sys.Stat = std.sys.Fs.lstat(path)?
-        st.kind is std.sys.FileKind.Symlink
+        st.kind is .Symlink
     } catch {
         std.sys.IoError { .. } => false,
     }
@@ -86,7 +86,7 @@ pub fn lstat_is_symlink(path: str) -> bool needs { std.sys.Fs } {
 pub fn stat_is_regular_file(path: str) -> bool needs { std.sys.Fs } {
     try {
         let st: std.sys.Stat = std.sys.Fs.stat(path)?
-        st.kind is std.sys.FileKind.File
+        st.kind is .File
     } catch {
         std.sys.IoError { .. } => false,
     }

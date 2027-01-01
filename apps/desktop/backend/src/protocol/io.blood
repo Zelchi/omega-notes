@@ -10,7 +10,7 @@ pub fn write_line(line: str) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.En
     let pid: u32 = std.os.current_pid()
     let lock_path: str = stdout_lock_path(pid)
     let ok: bool = try {
-        std.sys.Fs.with_lock(lock_path, std.os.FlockMode.Exclusive, || -> bool {
+        std.sys.Fs.with_lock(lock_path, .Exclusive, || -> bool {
             try {
                 std.sys.Stdio.write_out(payload.view_of())?
                 true
@@ -22,7 +22,7 @@ pub fn write_line(line: str) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.En
         std.sys.IoError { .. } => false,
     }
     if !ok {
-        fail std.sys.io(std.sys.IoKind.BrokenPipe, "stdout")
+        fail std.sys.io(.BrokenPipe, "stdout")
     }
 }
 

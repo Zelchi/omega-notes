@@ -12,11 +12,11 @@ priv const VIDEO_EXTENSIONS: [str; 3] = ["mp4", "ogv", "webm"]
 
 pub fn empty_document() -> NoteDocument needs { std.sys.Random, std.sys.Clock } fails { std.os.Errno } {
     let id: str = std.Uuid.v7()?.text()
-    NoteDocument.Text {
+    .Text {
         version: 1,
         page: PageSize { width: 794.0, height: 1123.0 },
         elements: [
-            NoteElement.Text {
+            .Text {
                 id,
                 x: 32.0,
                 y: 32.0,
@@ -31,7 +31,7 @@ pub fn empty_document() -> NoteDocument needs { std.sys.Random, std.sys.Clock } 
 }
 
 pub fn empty_canvas_document() -> NoteDocument {
-    NoteDocument.Canvas {
+    .Canvas {
         version: 1,
         background: "#18181a",
         grid: true,
@@ -242,7 +242,7 @@ priv fn validate_binding(binding: CanvasArrowBinding, owner_id: str, owner_type:
     {
         fail NoteError { message: "Ligação de seta de canvas inválida." }
     }
-    if owner_type != CanvasElementType.Arrow {
+    if owner_type != .Arrow {
         fail NoteError { message: "Ligação de seta em elemento inválido." }
     }
 }
@@ -409,8 +409,8 @@ pub fn validate_document(document: NoteDocument) -> () fails { NoteError } {
 
 pub fn document_kind(document: NoteDocument) -> NoteKind {
     match document {
-        .Text => NoteKind.Note,
-        .Canvas => NoteKind.Canvas,
+        .Text => .Note,
+        .Canvas => .Canvas,
     }
 }
 
@@ -426,7 +426,7 @@ pub fn document_text(document: NoteDocument) -> str {
         }
         .Canvas { elements, .. } => {
             for element in elements {
-                if element.element_type == CanvasElementType.Text {
+                if element.element_type == .Text {
                     if element.text is .Some(text) {
                         parts.push(text.clone())
                     }
@@ -451,7 +451,7 @@ pub fn audio_ids_in_document(document: NoteDocument) -> Set<str> {
         }
         .Canvas { elements, .. } => {
             for element in elements {
-                if element.element_type == CanvasElementType.Audio {
+                if element.element_type == .Audio {
                     if element.audio_id is .Some(id) {
                         ids.insert(id.clone())
                     }
@@ -476,7 +476,7 @@ pub fn video_ids_in_document(document: NoteDocument) -> Set<str> {
         }
         .Canvas { elements, .. } => {
             for element in elements {
-                if element.element_type == CanvasElementType.Video {
+                if element.element_type == .Video {
                     if element.video_id is .Some(id) {
                         ids.insert(id.clone())
                     }
@@ -499,7 +499,7 @@ pub fn image_ids_in_document(document: NoteDocument) -> Set<str> {
         }
         .Canvas { elements, .. } => {
             for element in elements {
-                if element.element_type == CanvasElementType.Image {
+                if element.element_type == .Image {
                     if element.image_id is .Some(id) {
                         ids.insert(id.clone())
                     }
@@ -512,11 +512,11 @@ pub fn image_ids_in_document(document: NoteDocument) -> Set<str> {
 
 priv fn canvas_matches_media(element: CanvasElement, media_type: str, media_id: str) -> bool {
     if media_type == "image" {
-        element.element_type == CanvasElementType.Image && element.image_id == .Some(media_id.clone())
+        element.element_type == .Image && element.image_id == .Some(media_id.clone())
     } else if media_type == "audio" {
-        element.element_type == CanvasElementType.Audio && element.audio_id == .Some(media_id.clone())
+        element.element_type == .Audio && element.audio_id == .Some(media_id.clone())
     } else if media_type == "video" {
-        element.element_type == CanvasElementType.Video && element.video_id == .Some(media_id.clone())
+        element.element_type == .Video && element.video_id == .Some(media_id.clone())
     } else {
         false
     }
@@ -547,7 +547,7 @@ pub fn remove_media_reference_from_document(
                 }
             }
             let changed: bool = out.len() != before
-            (NoteDocument.Text { version, page, elements: out }, changed)
+            (.Text { version, page, elements: out }, changed)
         }
         .Canvas { version, background, grid, elements } => {
             let before: u64 = elements.len()
@@ -558,7 +558,7 @@ pub fn remove_media_reference_from_document(
                 }
             }
             let changed: bool = out.len() != before
-            (NoteDocument.Canvas { version, background, grid, elements: out }, changed)
+            (.Canvas { version, background, grid, elements: out }, changed)
         }
     }
 }

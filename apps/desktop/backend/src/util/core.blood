@@ -111,9 +111,9 @@ pub fn read_net_line_nonblocking(
 
 pub fn detached_spawn_options() -> std.sys.SpawnOptions {
     std.sys.SpawnOptions {
-        stdin: std.sys.StdinMode.Null,
-        stdout: std.sys.Stream.Null,
-        stderr: std.sys.Stream.Null,
+        stdin: .Null,
+        stdout: .Null,
+        stderr: .Null,
         own_group: false,
         reset_sigpipe: false,
         detached: true,

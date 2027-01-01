@@ -33,7 +33,7 @@ pub fn field_str(value: std.json.Value, key: str) -> str {
 }
 
 pub fn field_value(value: std.json.Value, key: str) -> std.json.Value {
-    try { value.get(key)? } catch { NotFound { .. } => std.json.Value.Null }
+    try { value.get(key)? } catch { NotFound { .. } => .Null }
 }
 
 priv fn codex_program_and_cache(app: omega_notes.app.runtime.AppContext) -> (str, str) needs { std.sys.Env, std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
@@ -93,7 +93,7 @@ priv fn codex_call_receive(mut proc: std.sys.PipeChild, mut pending: std.bytes.B
     }
     match failure_opt {
         .Some(message) => .Err(message),
-        .None => .Ok(reply_opt ?? std.json.Value.Null),
+        .None => .Ok(reply_opt ?? .Null),
     }
 }
 
@@ -129,7 +129,7 @@ pub fn codex_status(app: omega_notes.app.runtime.AppContext) -> std.json.Value n
         .Some(id) => id,
         .None => fail aerr("AI_DISCONNECTED"),
     }
-    let result: std.json.Value = codex_call(app, "account/read", std.json.Value.parse("{\"refreshToken\":false}") catch { std.json.Bad { .. } => std.json.Value.Null })?
+    let result: std.json.Value = codex_call(app, "account/read", std.json.Value.parse("{\"refreshToken\":false}") catch { std.json.Bad { .. } => .Null })?
     let account: std.json.Value = field_value(result, "account")
     let account_type: str = field_str(account, "type")
     let email: str = field_str(account, "email")
@@ -138,7 +138,7 @@ pub fn codex_status(app: omega_notes.app.runtime.AppContext) -> std.json.Value n
     let email_json: str = std.json.encode<str>(email)
     let plan_json: str = std.json.encode<str>(plan)
     let encoded: str = "{\"connected\":true,\"connectionId\":\"${connection_id}\",\"authenticated\":${authenticated},\"email\":${email_json},\"plan\":${plan_json}}"
-    std.json.Value.parse(encoded) catch { std.json.Bad { .. } => std.json.Value.Null }
+    std.json.Value.parse(encoded) catch { std.json.Bad { .. } => .Null }
 }
 
 pub fn ai_connect(
@@ -165,7 +165,7 @@ pub fn ai_status(
 pub fn ai_login(
     app: omega_notes.app.runtime.AppContext,
 ) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { omega_notes.app.runtime.RuntimeError } {
-    let result: std.json.Value = codex_call(app, "account/login/start", std.json.Value.parse("{\"type\":\"chatgpt\"}") catch { std.json.Bad { .. } => std.json.Value.Null })?
+    let result: std.json.Value = codex_call(app, "account/login/start", std.json.Value.parse("{\"type\":\"chatgpt\"}") catch { std.json.Bad { .. } => .Null })?
     let url: str = field_str(result, "authUrl")
     if !url.starts_with("https://auth.openai.com/") && !url.starts_with("https://chatgpt.com/") {
         fail aerr("AI_PROTOCOL_ERROR")
@@ -179,9 +179,9 @@ pub fn ai_models(
     if app.ai.codex_connection_id is .None {
         fail aerr("AI_DISCONNECTED")
     }
-    let result: std.json.Value = codex_call(app, "model/list", std.json.Value.parse("{\"limit\":100,\"cursor\":null,\"includeHidden\":false}") catch { std.json.Bad { .. } => std.json.Value.Null })?
+    let result: std.json.Value = codex_call(app, "model/list", std.json.Value.parse("{\"limit\":100,\"cursor\":null,\"includeHidden\":false}") catch { std.json.Bad { .. } => .Null })?
     let data: std.json.Value = field_value(result, "data")
-    if data.is_array() { data } else { std.json.Value.parse("[]") catch { std.json.Bad { .. } => std.json.Value.Null } }
+    if data.is_array() { data } else { std.json.Value.parse("[]") catch { std.json.Bad { .. } => .Null } }
 }
 
 pub fn emit_ai_event(payload_json: str) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
@@ -463,7 +463,7 @@ pub fn ai_send(
         .Ok(_) => {},
         .Err(message) => fail aerr(message),
     }
-    std.json.Value.parse("{\"threadId\":${std.json.encode<str>(thread_id)}}") catch { std.json.Bad { .. } => std.json.Value.Null }
+    std.json.Value.parse("{\"threadId\":${std.json.encode<str>(thread_id)}}") catch { std.json.Bad { .. } => .Null }
 }
 
 pub fn ai_steer(

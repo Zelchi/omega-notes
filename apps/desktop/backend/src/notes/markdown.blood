@@ -164,7 +164,7 @@ priv fn note_images_markdown(notes_directory: str, document: NoteDocument) -> st
                 }
             }
         },
-        .Canvas { .. } => {},
+        .Canvas => {},
     }
     std.text.join(parts, "\n\n")
 }
@@ -319,7 +319,7 @@ priv fn markdown_document(body: str, images: Vec<EmbeddedImage>) -> NoteDocument
 {
     let text_id: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail merr("MARKDOWN_IMPORT_FAILED") }
     let elements: Vec<NoteElement> = Vec.new()
-    elements.push(NoteElement.Text {
+    elements.push(.Text {
         id: text_id,
         x: 32.0,
         y: 32.0,
@@ -332,7 +332,7 @@ priv fn markdown_document(body: str, images: Vec<EmbeddedImage>) -> NoteDocument
     let y: f64 = 32.0 + estimated_text_height(body) + 16.0
     for image in images {
         let element_id: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail merr("MARKDOWN_IMPORT_FAILED") }
-        elements.push(NoteElement.Image {
+        elements.push(.Image {
             id: element_id,
             x: 32.0,
             y: y,
@@ -343,7 +343,7 @@ priv fn markdown_document(body: str, images: Vec<EmbeddedImage>) -> NoteDocument
         y = y + image.height + 16.0
     }
     let page_height: f64 = if y + 32.0 > 1123.0 { y + 32.0 } else { 1123.0 }
-    NoteDocument.Text {
+    .Text {
         version: 1,
         page: PageSize { width: 794.0, height: page_height },
         elements: elements,

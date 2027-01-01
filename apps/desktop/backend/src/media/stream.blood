@@ -184,7 +184,7 @@ priv fn send_media_body(
     range_start: u64,
     range_length: u64,
 ) needs { std.sys.Net, std.sys.Fs } {
-    let file_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(media_path, std.sys.OpenHow.ReadNonBlockNoFollow)?) } catch { std.sys.IoError { .. } => .None }
+    let file_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(media_path, .ReadNonBlockNoFollow)?) } catch { std.sys.IoError { .. } => .None }
     let .Some(file_fd) = file_opt else {
         return
     }

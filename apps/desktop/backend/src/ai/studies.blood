@@ -95,7 +95,7 @@ priv fn study_progress_response_entry_valid(entry: std.json.Value, item_count: u
 priv fn study_progress_responses_valid(responses_val: std.json.Value, kind: str, item_count: u64, progress_items: Vec<std.json.Value>) -> bool {
     if kind != "written" && kind != "cloze" { return false }
     match responses_val {
-        std.json.Value.List { items } => {
+        .List { items } => {
             if items.len() > item_count { return false }
             let seen_entries: Set<u64> = Set.new<u64>()
             let ri: u64 = 0u64
@@ -251,13 +251,13 @@ pub fn study_valid_correction(item: std.json.Value) -> bool {
     let explanation: str = field_str(item, "explanation")
     if !study_valid_text(explanation, 4000u64) { return false }
     match field_value(item, "options") {
-        std.json.Value.List { items } => if items.len() != 0u64 { return false },
+        .List { items } => if items.len() != 0u64 { return false },
         _ => return false,
     }
     if !field_value(item, "correctIndex").is_null() { return false }
     let segments_val: std.json.Value = field_value(item, "segments")
     match segments_val {
-        std.json.Value.List { items: segments } => {
+        .List { items: segments } => {
             if segments.len() < 3u64 || segments.len() > 16u64 { return false }
             let mut_errors: u64 = 0u64
             let mut_original: str = ""
@@ -307,7 +307,7 @@ priv fn study_deck_header_valid(deck: std.json.Value) -> bool {
 
 priv fn study_deck_sources_valid(sources_val: std.json.Value) -> bool {
     match sources_val {
-        std.json.Value.List { items: srcs } => {
+        .List { items: srcs } => {
             if srcs.len() == 0u64 || srcs.len() > 16u64 { return false }
             let si: u64 = 0u64
             while si < srcs.len() {
@@ -325,7 +325,7 @@ priv fn study_deck_sources_valid(sources_val: std.json.Value) -> bool {
 
 priv fn study_deck_options_valid(options_val: std.json.Value) -> bool {
     match options_val {
-        std.json.Value.List { items: opts } => {
+        .List { items: opts } => {
             if opts.len() != 4u64 { return false }
             let oi: u64 = 0u64
             while oi < opts.len() {
@@ -388,7 +388,7 @@ pub fn study_deck_valid(deck: std.json.Value) -> bool {
 
 pub fn study_deck_with_progress(deck: std.json.Value, progress_json: str) -> str {
     match deck {
-        std.json.Value.Object { keys, values } => {
+        .Object { keys, values } => {
             let parts: Vec<str> = Vec.new()
             let count: u64 = keys.len()
             let wrote: bool = false
@@ -448,7 +448,7 @@ priv fn study_events_load_deck(entry: StudyFileEntry) -> Option<std.json.Value> 
 
 priv fn study_progress_has_responses(val: std.json.Value) -> bool {
     match val {
-        std.json.Value.List { items } => items.len() > 0u64,
+        .List { items } => items.len() > 0u64,
         _ => false,
     }
 }
@@ -456,7 +456,7 @@ priv fn study_progress_has_responses(val: std.json.Value) -> bool {
 priv fn study_progress_summary(deck: std.json.Value) -> (str, bool) {
     let progress_val: std.json.Value = field_value(deck, "progress")
     match progress_val {
-        std.json.Value.Object { keys, values } => {
+        .Object { keys, values } => {
             let parts: Vec<str> = Vec.new()
             let count: u64 = keys.len()
             let mut_has_report: bool = false
@@ -483,7 +483,7 @@ priv fn study_event_summary(entry: StudyFileEntry, deck: std.json.Value) -> str 
     let source_val: std.json.Value = field_value(deck, "sourceNoteId")
     let source_json: str = std.json.Value.encode(source_val)
     let items_len: u64 = match field_value(deck, "items") {
-        std.json.Value.List { items } => items.len(),
+        .List { items } => items.len(),
         _ => 0u64,
     }
     let (progress_json, has_report) = study_progress_summary(deck)
@@ -512,7 +512,7 @@ pub fn read_studies_events(app: omega_notes.app.runtime.AppContext, vault_id: st
             events.push("{\"kind\":\"invalidItem\",\"id\":${std.json.encode<str>(entry.id)},\"studyKind\":${std.json.encode<str>(entry.kind)}}")
             continue
         }
-        let deck: std.json.Value = deck_opt ?? std.json.Value.Null
+        let deck: std.json.Value = deck_opt ?? .Null
         events.push("{\"kind\":\"item\",\"item\":${study_event_summary(entry, deck)}}")
     }
     .Ok((events, total))
@@ -581,7 +581,7 @@ pub fn save_study_progress(app: omega_notes.app.runtime.AppContext, vault_id: st
     }
     let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(text)?) } catch { std.json.Bad { .. } => .None }
     if parsed is .None { fail aerr("STUDY_STORAGE_FAILED") }
-    let deck: std.json.Value = parsed ?? std.json.Value.Null
+    let deck: std.json.Value = parsed ?? .Null
     if !study_deck_valid(deck) { fail aerr("STUDY_STORAGE_FAILED") }
     if !study_progress_valid(progress, deck) { fail aerr("STUDY_STORAGE_FAILED") }
     let progress_json: str = std.json.Value.encode(progress)

@@ -4,7 +4,7 @@ namespace omega_notes.protocol
 pub struct Request {
     pub id: u64
     pub command: str
-    pub args: std.json.Value = std.json.Value.Null
+    pub args: std.json.Value = .Null
 }
 
 pub fn channel_id(args: std.json.Value, key: str) -> Option<str> {
@@ -63,7 +63,7 @@ pub fn arg_bool_result(args: std.json.Value, key: str) -> Result<bool, str> {
 
 pub fn json_from<T: std.Json>(value: T) -> std.json.Value {
     let text: str = std.json.encode<T>(value)
-    try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => std.json.Value.Null }
+    try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => .Null }
 }
 
 priv fn is_ai_codex_command(command: str) -> bool {
@@ -301,7 +301,7 @@ priv fn process_complete_ai_link(
         } else if mut_is_cli {
             let _ = cli_link_answers.send(move payload)
         }
-        write_result_quiet(request.id, std.json.Value.Null)
+        write_result_quiet(request.id, .Null)
     }
 }
 

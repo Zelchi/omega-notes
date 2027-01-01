@@ -285,7 +285,7 @@ priv fn antigravity_apply_token_mode(dest: str) -> bool needs { std.sys.Fs } {
     if std.os.target() is .Windows {
         return true
     }
-    let token_fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(dest, std.sys.OpenHow.WriteOnly)?) } catch { std.sys.IoError { .. } => .None }
+    let token_fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(dest, .WriteOnly)?) } catch { std.sys.IoError { .. } => .None }
     match token_fd_opt {
         .Some(token_fd) => {
             let mode_ok: bool = try { std.sys.set_file_mode(token_fd, 0o600u32)?; true } catch { std.sys.IoError { .. } => false }
@@ -515,7 +515,7 @@ priv fn claude_message_text(message: std.json.Value) -> str {
     let out: str = ""
     let content: std.json.Value = omega_notes.ai.field_value(message, "content")
     match content {
-        std.json.Value.List { items } => {
+        .List { items } => {
             let idx: u64 = 0u64
             while idx < items.len() {
                 let block: std.json.Value = items.get(idx)
@@ -538,7 +538,7 @@ priv fn claude_result_error_detail(value: std.json.Value) -> str {
     let out: str = ""
     let errors_val: std.json.Value = omega_notes.ai.field_value(value, "errors")
     match errors_val {
-        std.json.Value.List { items } => {
+        .List { items } => {
             let idx: u64 = 0u64
             while idx < items.len() {
                 let item: std.json.Value = items.get(idx)
@@ -564,12 +564,12 @@ priv fn claude_result_error_detail(value: std.json.Value) -> str {
 priv fn claude_mcp_failed(value: std.json.Value) -> bool {
     let errors: std.json.Value = omega_notes.ai.field_value(value, "mcp_server_errors")
     match errors {
-        std.json.Value.List { items } => if items.len() > 0u64 { return true },
+        .List { items } => if items.len() > 0u64 { return true },
         _ => {},
     }
     let servers: std.json.Value = omega_notes.ai.field_value(value, "mcp_servers")
     match servers {
-        std.json.Value.List { items } => {
+        .List { items } => {
             let found: bool = false
             let idx: u64 = 0u64
             while idx < items.len() {
@@ -937,7 +937,7 @@ priv fn cli_handle_claude_assistant(
     let id_use: str = if mid.is_empty() { "answer" } else { mid }
     let content: std.json.Value = omega_notes.ai.field_value(msg, "content")
     match content {
-        std.json.Value.List { items } => {
+        .List { items } => {
             let ci: u64 = 0u64
             while ci < items.len() {
                 let block: std.json.Value = items.get(ci)
@@ -1112,9 +1112,9 @@ priv fn cli_process_pending_lines(
 priv fn read_proc_state(mut proc: std.sys.PipeChild, mut pending: std.bytes.Bytes) -> BridgeRead needs { std.sys.Process } {
     try {
         let n: u64 = proc.read_within(mut pending, 5_000_000)?
-        if n == 0u64 { BridgeRead.Closed } else { BridgeRead.Data { len: n } }
+        if n == 0u64 { .Closed } else { .Data { len: n } }
     } catch {
-        std.sys.IoError { kind, .. } => if kind is .TimedOut || kind is .WouldBlock { BridgeRead.WouldBlock } else { BridgeRead.Closed },
+        std.sys.IoError { kind, .. } => if kind is .TimedOut || kind is .WouldBlock { .WouldBlock } else { .Closed },
     }
 }
 

@@ -5,10 +5,10 @@ priv const NOTE_B: str = "00000000-0000-7000-8000-000000000002"
 priv const IMAGE_ID: str = "00000000-0000-7000-8000-000000000010"
 
 priv fn text_note_document(text: str) -> NoteDocument {
-    NoteDocument.Text {
+    .Text {
         version: 1,
         page: PageSize { width: 794.0, height: 1123.0 },
-        elements: [NoteElement.Text {
+        elements: [.Text {
             id: "00000000-0000-4000-8000-000000000002",
             x: 32.0,
             y: 32.0,
@@ -22,7 +22,7 @@ priv fn text_note_document(text: str) -> NoteDocument {
 }
 
 priv fn image_canvas_document() -> NoteDocument {
-    NoteDocument.Canvas {
+    .Canvas {
         version: 1,
         background: "#18181a",
         grid: true,

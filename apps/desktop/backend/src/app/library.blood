@@ -58,7 +58,7 @@ priv fn document_content_flags(document: omega_notes.notes.NoteDocument) -> (boo
         .Canvas { elements, .. } => {
             has_content = !elements.is_empty()
             for element in elements {
-                if element.element_type == omega_notes.notes.CanvasElementType.Text {
+                if element.element_type == .Text {
                     if element.text is .Some(text) && !text.trim().is_empty() {
                         has_text = true
                     }

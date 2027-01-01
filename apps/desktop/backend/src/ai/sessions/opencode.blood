@@ -100,9 +100,9 @@ priv fn http_api_parse_headers(view: [u8], prev_len: u64) -> (u64, i64, bool) {
 priv fn http_api_read_state(fd: std.os.Fd, mut data: std.bytes.Bytes, limit: u64) -> NetRead needs { std.sys.Net } {
     try {
         let n: u64 = std.sys.Net.recv_upto(fd, mut data, limit)?
-        if n == 0u64 { NetRead.Closed } else { NetRead.Data { len: n } }
+        if n == 0u64 { .Closed } else { .Data { len: n } }
     } catch {
-        std.sys.IoError { kind, .. } => if kind is .WouldBlock || kind is .TimedOut { NetRead.WouldBlock } else { NetRead.Closed },
+        std.sys.IoError { kind, .. } => if kind is .WouldBlock || kind is .TimedOut { .WouldBlock } else { .Closed },
     }
 }
 
@@ -326,7 +326,7 @@ priv fn opencode_public_json(value: std.json.Value) -> Option<str> {
     match value.as_str() {
         .Some(text) => if text == "***" { .None } else { .Some(encoded) },
         .None => match value {
-            std.json.Value.List { items } => {
+            .List { items } => {
                 let parts: Vec<str> = Vec.new()
                 let i: u64 = 0u64
                 while i < items.len() {
@@ -339,7 +339,7 @@ priv fn opencode_public_json(value: std.json.Value) -> Option<str> {
                 }
                 .Some("[${std.text.join(parts, ",")}]")
             },
-            std.json.Value.Object { keys, values } => {
+            .Object { keys, values } => {
                 let parts: Vec<str> = Vec.new()
                 let i: u64 = 0u64
                 while i < keys.len() {
@@ -362,7 +362,7 @@ priv fn opencode_json_merge(base: std.json.Value, extra: std.json.Value) -> str 
     if base.is_object() && extra.is_object() {
         let parts: Vec<str> = Vec.new()
         match base.clone() {
-            std.json.Value.Object { keys: base_keys, values: base_values } => {
+            .Object { keys: base_keys, values: base_values } => {
                 let i: u64 = 0u64
                 while i < base_keys.len() {
                     let key: str = base_keys.get(i)
@@ -380,7 +380,7 @@ priv fn opencode_json_merge(base: std.json.Value, extra: std.json.Value) -> str 
             _ => {},
         }
         match extra.clone() {
-            std.json.Value.Object { keys: extra_keys, values: extra_values } => {
+            .Object { keys: extra_keys, values: extra_values } => {
                 let j: u64 = 0u64
                 while j < extra_keys.len() {
                     let key: str = extra_keys.get(j)
@@ -441,7 +441,7 @@ priv fn opencode_debug_apply_document(document: std.json.Value, providers_in: st
 pub fn opencode_debug_config_fragments(debug_output: str) -> str {
     let parsed: std.json.Value = opencode_parse_json(debug_output)
     let count: u64 = match parsed.clone() {
-        std.json.Value.List { items } => items.len(),
+        .List { items } => items.len(),
         _ => 0u64,
     }
     let providers_json: str = ""
@@ -449,8 +449,8 @@ pub fn opencode_debug_config_fragments(debug_output: str) -> str {
     let i: u64 = 0u64
     while i < count {
         let document: std.json.Value = match parsed.clone() {
-            std.json.Value.List { items } => items.get(i).clone(),
-            _ => std.json.Value.Null,
+            .List { items } => items.get(i).clone(),
+            _ => .Null,
         }
         let updated = opencode_debug_apply_document(document, providers_json, model_json)
         providers_json = updated.0
@@ -571,7 +571,7 @@ priv fn opencode_parse_enabled_providers(body: str) -> Set<str> {
     let enabled_providers: Set<str> = Set.new<str>()
     let providers_val: std.json.Value = opencode_parse_json(body)
     match omega_notes.ai.field_value(providers_val, "data") {
-        std.json.Value.List { items } => {
+        .List { items } => {
             let idx: u64 = 0u64
             while idx < items.len() {
                 let provider: std.json.Value = items.get(idx).clone()
@@ -615,7 +615,7 @@ priv fn opencode_parse_models_body(body: str, enabled_providers: Set<str>) -> Ve
     let seen: Set<str> = Set.new<str>()
     let models_val: std.json.Value = opencode_parse_json(body)
     match omega_notes.ai.field_value(models_val, "data") {
-        std.json.Value.List { items } => {
+        .List { items } => {
             let idx: u64 = 0u64
             while idx < items.len() {
                 let model: std.json.Value = items.get(idx).clone()
@@ -1221,9 +1221,9 @@ priv fn opencode_process_sse_data(
 priv fn opencode_read_sse(sse_fd: std.os.Fd, mut sse_raw: std.bytes.Bytes) -> NetRead needs { std.sys.Net } {
     try {
         let n: u64 = std.sys.Net.recv_upto(sse_fd, mut sse_raw, 1_048_576u64)?
-        if n == 0u64 { NetRead.Closed } else { NetRead.Data { len: n } }
+        if n == 0u64 { .Closed } else { .Data { len: n } }
     } catch {
-        std.sys.IoError { kind, .. } => if kind is .WouldBlock || kind is .TimedOut { NetRead.WouldBlock } else { NetRead.Closed },
+        std.sys.IoError { kind, .. } => if kind is .WouldBlock || kind is .TimedOut { .WouldBlock } else { .Closed },
     }
 }
 

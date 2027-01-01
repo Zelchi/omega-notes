@@ -37,7 +37,7 @@ pub fn is_safe_regular_file(path: str) -> bool needs { std.sys.Fs } {
 
 priv fn repair_key_directory_mode(path: str) -> () needs { std.sys.Fs } fails { StorageError } {
     let fd_opt: Option<std.os.Fd> = try {
-        .Some(std.sys.Fs.open(path, std.sys.OpenHow.ReadNonBlockNoFollow)?)
+        .Some(std.sys.Fs.open(path, .ReadNonBlockNoFollow)?)
     } catch {
         std.sys.IoError { .. } => .None,
     }
@@ -147,7 +147,7 @@ pub fn atomic_write_checked(
             fail StorageError { message: "NOTE_EXTERNAL_CONFLICT" }
         }
     }
-    try { std.sys.Fs.write_durable(path, bytes, std.os.SyncMode.Stable)? } catch {
+    try { std.sys.Fs.write_durable(path, bytes, .Stable)? } catch {
         std.sys.IoError { .. } => fail StorageError { message: "Não foi possível gravar o arquivo com segurança." },
     }
 }

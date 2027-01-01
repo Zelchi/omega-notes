@@ -131,30 +131,30 @@ pub fn tool_excerpt_json(text: str, offset: u64, limit: u64, id: str, title: str
 
 pub fn ai_kanban_status_name(status: omega_notes.vaults.kanban.Status) -> str {
     match status {
-        omega_notes.vaults.kanban.Status.Backlog => "backlog",
-        omega_notes.vaults.kanban.Status.ToDo => "toDo",
-        omega_notes.vaults.kanban.Status.InProgress => "inProgress",
-        omega_notes.vaults.kanban.Status.Review => "review",
-        omega_notes.vaults.kanban.Status.Finish => "finish",
+        .Backlog => "backlog",
+        .ToDo => "toDo",
+        .InProgress => "inProgress",
+        .Review => "review",
+        .Finish => "finish",
     }
 }
 
 pub fn ai_kanban_priority_name(priority: omega_notes.vaults.kanban.Priority) -> str {
     match priority {
-        omega_notes.vaults.kanban.Priority.None => "none",
-        omega_notes.vaults.kanban.Priority.Low => "low",
-        omega_notes.vaults.kanban.Priority.Medium => "medium",
-        omega_notes.vaults.kanban.Priority.High => "high",
+        .None => "none",
+        .Low => "low",
+        .Medium => "medium",
+        .High => "high",
     }
 }
 
 pub fn ai_kanban_column_index(status: omega_notes.vaults.kanban.Status) -> u64 {
     match status {
-        omega_notes.vaults.kanban.Status.Backlog => 0u64,
-        omega_notes.vaults.kanban.Status.ToDo => 1u64,
-        omega_notes.vaults.kanban.Status.InProgress => 2u64,
-        omega_notes.vaults.kanban.Status.Review => 3u64,
-        omega_notes.vaults.kanban.Status.Finish => 4u64,
+        .Backlog => 0u64,
+        .ToDo => 1u64,
+        .InProgress => 2u64,
+        .Review => 3u64,
+        .Finish => 4u64,
     }
 }
 

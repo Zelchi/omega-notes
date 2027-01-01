@@ -1,7 +1,7 @@
 namespace omega_notes.notes
 
 priv fn omega_canvas_document(text: str) -> NoteDocument {
-    NoteDocument.Canvas {
+    .Canvas {
         version: 1,
         background: "#18181a",
         grid: false,
@@ -35,10 +35,10 @@ test "omega export and import preserve text and canvas notes" {
 
         let text_created: StudyNote = omega_notes.notes.commands.create_note(app, "Texto original", .None)?
         let text_original: StudyNote = omega_notes.notes.commands.get_note(mut app, vault_id, text_created.id, .None)?
-        let text_document: NoteDocument = NoteDocument.Text {
+        let text_document: NoteDocument = .Text {
             version: 1,
             page: PageSize { width: 794.0, height: 1123.0 },
-            elements: [NoteElement.Text {
+            elements: [.Text {
                 id: try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail omega_notes.app.runtime.error("uuid") },
                 x: 32.0,
                 y: 32.0,

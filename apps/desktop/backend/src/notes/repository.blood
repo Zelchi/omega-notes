@@ -262,15 +262,15 @@ priv fn collect_canvas_element_media(
     note_title: str,
     element: CanvasElement,
 ) {
-    if element.element_type == CanvasElementType.Image {
+    if element.element_type == .Image {
         collect_canvas_image_media(mut catalog, note_id, note_title, element)
         return
     }
-    if element.element_type == CanvasElementType.Audio {
+    if element.element_type == .Audio {
         collect_canvas_audio_media(mut catalog, note_id, note_title, element)
         return
     }
-    if element.element_type == CanvasElementType.Video {
+    if element.element_type == .Video {
         collect_canvas_video_media(mut catalog, note_id, note_title, element)
     }
 }

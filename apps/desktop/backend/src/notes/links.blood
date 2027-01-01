@@ -114,7 +114,7 @@ pub fn note_reference_targets(document: NoteDocument) -> Set<str> {
         }
         .Canvas { elements, .. } => {
             for element in elements {
-                if element.element_type == CanvasElementType.Text {
+                if element.element_type == .Text {
                     if element.text is .Some(text) {
                         collect_reference_targets_from_text(text, mut targets)
                     }
@@ -307,7 +307,7 @@ pub fn rename_resolved_note_links(
                     if rewritten != text {
                         changed = true
                     }
-                    out.push(NoteElement.Text {
+                    out.push(.Text {
                         id: id.clone(),
                         x,
                         y,
@@ -321,12 +321,12 @@ pub fn rename_resolved_note_links(
                     out.push(element.clone())
                 }
             }
-            NoteDocument.Text { version, page: page, elements: out }
+            .Text { version, page: page, elements: out }
         }
         .Canvas { version, background, grid, elements } => {
             let out: Vec<CanvasElement> = Vec.new()
             for element in elements {
-                if element.element_type == CanvasElementType.Text && element.text is .Some(text) {
+                if element.element_type == .Text && element.text is .Some(text) {
                     let rewritten: str = rewrite_text_outside_code(text, previous_title, next_title, renamed_id, notes_by_id, notes_by_title)
                     if rewritten != text {
                         changed = true
@@ -336,7 +336,7 @@ pub fn rename_resolved_note_links(
                     out.push(element.clone())
                 }
             }
-            NoteDocument.Canvas { version, background, grid, elements: out }
+            .Canvas { version, background, grid, elements: out }
         }
     }
     (updated, changed)

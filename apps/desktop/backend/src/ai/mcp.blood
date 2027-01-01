@@ -33,7 +33,7 @@ priv fn tools_list_json(purpose: str) -> str {
     let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(definitions_text)?) } catch { std.json.Bad { .. } => .None }
     let tools: Vec<str> = Vec.new()
     match parsed {
-        .Some(std.json.Value.List { items }) => {
+        .Some(.List { items }) => {
             let i: u64 = 0u64
             while i < items.len() {
                 let tool: std.json.Value = items.get(i)
@@ -76,7 +76,7 @@ priv fn forward_tool(port_text: str, token: str, tool: str, arguments: std.json.
     }
     let response: Option<std.json.Value> = try { .Some(std.json.Value.parse(line.trim().clone())?) } catch { std.json.Bad { .. } => .None }
     if response is .None { return .Err("AI_PROTOCOL_ERROR") }
-    let parsed: std.json.Value = response ?? std.json.Value.Null
+    let parsed: std.json.Value = response ?? .Null
     let error_val: std.json.Value = field_value(parsed, "error")
     match error_val.as_str() {
         .Some(message) => return .Err(message),
@@ -130,7 +130,7 @@ priv fn handle_message(
 ) -> Option<str> needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random } {
     let id_opt: Option<std.json.Value> = try { .Some(message.get("id")?) } catch { NotFound { .. } => .None }
     if id_opt is .None { return .None }
-    let id_val: std.json.Value = id_opt ?? std.json.Value.Null
+    let id_val: std.json.Value = id_opt ?? .Null
     let id_text: str = std.json.Value.encode(id_val)
     let method: str = field_str(message, "method")
     if method == "initialize" {

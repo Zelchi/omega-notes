@@ -24,7 +24,7 @@ priv fn model_value(value: std.json.Value) -> str {
 priv fn json_string_array(list_val: std.json.Value, key: str) -> str {
     let items_json: Vec<str> = Vec.new()
     match list_val {
-        std.json.Value.List { items } => {
+        .List { items } => {
             let idx: u64 = 0u64
             while idx < items.len() {
                 let item: std.json.Value = items.get(idx)
@@ -106,7 +106,7 @@ priv fn codex_error_variant(error: std.json.Value) -> str {
     match info.as_str() {
         .Some(text) => std.text.ascii_lower_str(text),
         .None => match info {
-            std.json.Value.Object { keys, .. } => if keys.len() > 0u64 { std.text.ascii_lower_str(keys.get(0u64)) } else { "" },
+            .Object { keys, .. } => if keys.len() > 0u64 { std.text.ascii_lower_str(keys.get(0u64)) } else { "" },
             _ => "",
         },
     }
@@ -208,7 +208,7 @@ priv fn build_codex_config(effective: std.json.Value) -> Result<str, str> {
     let mut_json: str = ""
     let servers_val: std.json.Value = omega_notes.ai.field_value(config_val, "mcp_servers")
     match servers_val {
-        std.json.Value.Object { keys, values } => {
+        .Object { keys, values } => {
             let count: u64 = keys.len()
             let entries: Vec<str> = Vec.new()
             let idx: u64 = 0u64
@@ -306,7 +306,7 @@ priv fn build_link_result(patch: std.json.Value) -> Result<std.json.Value, str> 
     let note_id: str = omega_notes.ai.field_str(patch, "noteId")
     let links_val: std.json.Value = omega_notes.ai.field_value(patch, "links")
     let applied: u64 = match links_val.clone() {
-        std.json.Value.List { items } => items.len(),
+        .List { items } => items.len(),
         _ => 0u64,
     }
     let links_json: str = std.json.Value.encode(links_val)
@@ -423,10 +423,10 @@ priv fn turn_start_params(thread_id: str, model: Option<str>, effort: Option<str
 priv fn read_codex_chunk(mut proc: std.sys.PipeChild, mut pending: std.bytes.Bytes, timeout_ns: u64) -> CodexRead needs { std.sys.Process } {
     try {
         let n: u64 = proc.read_within(mut pending, timeout_ns)?
-        if n == 0u64 { CodexRead.Closed } else { CodexRead.Data { len: n } }
+        if n == 0u64 { .Closed } else { .Data { len: n } }
     } catch {
         std.sys.IoError { kind, .. } => {
-            if kind is .TimedOut || kind is .WouldBlock { CodexRead.Timeout } else { CodexRead.Closed }
+            if kind is .TimedOut || kind is .WouldBlock { .Timeout } else { .Closed }
         },
     }
 }
@@ -968,7 +968,7 @@ priv fn handle_login_response(
 
 priv fn collect_models_page(mut models_json: Vec<str>, data: std.json.Value) {
     match data {
-        std.json.Value.List { items } => {
+        .List { items } => {
             let idx: u64 = 0u64
             let count: u64 = items.len()
             while idx < count {
@@ -1361,20 +1361,20 @@ priv enum AccountHandshake {
 
 priv fn parse_account_line(line_text: str) -> AccountHandshake {
     match omega_notes.util.parse_json_value(line_text) {
-        .None => AccountHandshake.Pending,
+        .None => .Pending,
         .Some(message) => {
             let id_val: std.json.Value = omega_notes.ai.field_value(message, "id")
             let is_acct: bool = match id_val.as_u64() {
                 .Some(v) => v == 2u64,
                 .None => false,
             }
-            if !is_acct { return AccountHandshake.Pending }
+            if !is_acct { return .Pending }
             let err_val: std.json.Value = omega_notes.ai.field_value(message, "error")
             if !err_val.is_null() {
-                return AccountHandshake.Failed { message: codex_error_payload(err_val) }
+                return .Failed { message: codex_error_payload(err_val) }
             }
             let result: std.json.Value = omega_notes.ai.field_value(message, "result")
-            AccountHandshake.Account { account: omega_notes.ai.field_value(result, "account") }
+            .Account { account: omega_notes.ai.field_value(result, "account") }
         },
     }
 }

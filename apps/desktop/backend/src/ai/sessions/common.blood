@@ -4,7 +4,7 @@ namespace omega_notes.ai.sessions
 pub struct SessionRequest {
     pub id: u64
     pub command: str
-    pub args: std.json.Value = std.json.Value.Null
+    pub args: std.json.Value = .Null
 }
 
 pub fn queue_push(sink: std.sync.Sink<str>, move value: str) -> () {
@@ -95,7 +95,7 @@ pub fn chat_has_tool_call_markup(
     }
     let messages_val: std.json.Value = omega_notes.ai.field_value(chat, "messages")
     match messages_val {
-        std.json.Value.List { items } => {
+        .List { items } => {
             let idx: u64 = 0u64
             let len: u64 = items.len()
             while idx < len {
@@ -118,7 +118,7 @@ priv fn transcript_char_count(text: str) -> u64 {
 
 priv fn transcript_end_index(messages: std.json.Value, request_id: str) -> u64 {
     match messages {
-        std.json.Value.List { items } => {
+        .List { items } => {
             let len: u64 = items.len()
             let idx: u64 = 0u64
             while idx < len {
@@ -138,7 +138,7 @@ priv fn collect_transcript(messages: std.json.Value, end: u64) -> Vec<str> {
     let collected: Vec<str> = Vec.new()
     let characters: u64 = 0u64
     match messages {
-        std.json.Value.List { items } => {
+        .List { items } => {
             let i: u64 = end
             while i > 0u64 && collected.len() < 40u64 {
                 i -= 1u64

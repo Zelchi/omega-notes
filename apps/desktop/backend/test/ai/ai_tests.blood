@@ -20,7 +20,7 @@ test "cli versions and antigravity errors map like the Rust provider" {
 test "opencode v2 errors config merge and instructions match the CLI contract" {
     assert omega_notes.cli_session.opencode_model_parts("opencode-go/deepseek-v4.1-flash") == ("opencode-go", "deepseek-v4.1-flash")
     assert omega_notes.cli_session.opencode_error_code_response(401u64, "{\"_tag\":\"UnauthorizedError\",\"message\":\"Authentication required\"}", false) == "AI_OPENCODE_AUTH_FAILED"
-    assert omega_notes.cli_session.opencode_error_code_value(std.json.Value.parse("{\"type\":\"provider.auth\",\"message\":\"Invalid API key provided\",\"status\":401}") catch { std.json.Bad { .. } => std.json.Value.Null }, false) == "AI_OPENCODE_AUTH_FAILED"
+    assert omega_notes.cli_session.opencode_error_code_value(std.json.Value.parse("{\"type\":\"provider.auth\",\"message\":\"Invalid API key provided\",\"status\":401}") catch { std.json.Bad { .. } => .Null }, false) == "AI_OPENCODE_AUTH_FAILED"
     assert omega_notes.cli_session.opencode_error_code_response(0u64, "{\"code\":\"subscription_required\",\"message\":\"subscription required\"}", true) == "AI_OPENCODE_GO_SUBSCRIPTION_REQUIRED"
     assert omega_notes.cli_session.opencode_error_code_response(429u64, "{}", false) == "AI_OPENCODE_LIMIT_REACHED"
     assert omega_notes.cli_session.opencode_error_code_response(503u64, "{}", false) == "AI_OPENCODE_SERVICE_FAILED"
@@ -185,17 +185,17 @@ test "ai note tools list recent and read many with per-note errors" {
         let vault_id: str = lib.vaults[0].id.clone()
         let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id)?
         let note: omega_notes.notes.StudyNote = omega_notes.notes.commands.create_note(app, "Ferramenta", .None)?
-        let empty_args: std.json.Value = std.json.Value.parse("{}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let empty_args: std.json.Value = std.json.Value.parse("{}") catch { std.json.Bad { .. } => .Null }
         let recent_res = omega_notes.ai.run_note_tool(app, vault_id, "get_recent_notes", empty_args)
-        let recent: std.json.Value = match recent_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let recent: std.json.Value = match recent_res { .Ok(v) => v, .Err(_) => .Null }
         let recent_text: str = std.json.Value.encode(recent)
         assert recent_text.contains(note.id) && recent_text.contains("Ferramenta")
-        let ids_args: std.json.Value = std.json.Value.parse("{\"noteIds\":[\"${note.id}\",\"00000000-0000-7000-8000-000000000000\"]}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let ids_args: std.json.Value = std.json.Value.parse("{\"noteIds\":[\"${note.id}\",\"00000000-0000-7000-8000-000000000000\"]}") catch { std.json.Bad { .. } => .Null }
         let many_res = omega_notes.ai.run_note_tool(app, vault_id, "read_notes", ids_args)
-        let many: std.json.Value = match many_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let many: std.json.Value = match many_res { .Ok(v) => v, .Err(_) => .Null }
         let many_text: str = std.json.Value.encode(many)
         assert many_text.contains("AI_CONTENT_EMPTY") && many_text.contains("AI_NOTE_NOT_FOUND")
-        let missing_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"00000000-0000-7000-8000-000000000000\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let missing_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"00000000-0000-7000-8000-000000000000\"}") catch { std.json.Bad { .. } => .Null }
         let missing_res = omega_notes.ai.run_note_tool(app, vault_id, "read_note", missing_args)
         let missing_code: str = match missing_res { .Ok(_) => "", .Err(code) => code }
         assert missing_code == "AI_NOTE_NOT_FOUND"
@@ -214,10 +214,10 @@ test "ai note tools outline and read note section" {
         let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id)?
         let (notes_dir, backups_dir) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
         let markup: str = "Antes\n# Título\ncorpo\n## Sub\nmais\n```\n# não título\n```\nfim"
-        let doc: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+        let doc: omega_notes.notes.NoteDocument = .Text {
             version: 1,
             page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
-            elements: [omega_notes.notes.NoteElement.Text {
+            elements: [.Text {
                 id: std.Uuid.v7()?.text(),
                 x: 0.0,
                 y: 0.0,
@@ -229,18 +229,18 @@ test "ai note tools outline and read note section" {
         }
         let note_id: str = std.Uuid.v7()?.text()
         let _ = omega_notes.notes.write_note(notes_dir, backups_dir, note_id, "Estruturada", doc)?
-        let outline_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let outline_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\"}") catch { std.json.Bad { .. } => .Null }
         let outline_res = omega_notes.ai.run_note_tool(app, vault_id, "get_note_outline", outline_args)
-        let outline: std.json.Value = match outline_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let outline: std.json.Value = match outline_res { .Ok(v) => v, .Err(_) => .Null }
         let outline_text: str = std.json.Value.encode(outline)
         assert outline_text.contains("\"total\":2")
         assert outline_text.contains("Título") && outline_text.contains("Sub")
-        let section_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\",\"sectionId\":1}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let section_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\",\"sectionId\":1}") catch { std.json.Bad { .. } => .Null }
         let section_res = omega_notes.ai.run_note_tool(app, vault_id, "read_note_section", section_args)
-        let section: std.json.Value = match section_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let section: std.json.Value = match section_res { .Ok(v) => v, .Err(_) => .Null }
         let section_text: str = std.json.Value.encode(section)
         assert section_text.contains("corpo") && section_text.contains("## Sub") && section_text.contains("não título")
-        let missing_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\",\"sectionId\":99}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let missing_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\",\"sectionId\":99}") catch { std.json.Bad { .. } => .Null }
         let missing_res = omega_notes.ai.run_note_tool(app, vault_id, "read_note_section", missing_args)
         let missing_code: str = match missing_res { .Ok(_) => "", .Err(code) => code }
         assert missing_code == "AI_SECTION_NOT_FOUND"
@@ -268,13 +268,13 @@ test "ai note tool reads kanban board with filters and positions" {
         let limits: Map<str, u64> = Map.new<str, u64>()
         limits.insert("toDo", 3u64)
         omega_notes.vaults.kanban.save_kanban(app, vault_id, [item], limits)?
-        let args: std.json.Value = std.json.Value.parse("{\"column\":\"toDo\",\"priority\":\"high\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let args: std.json.Value = std.json.Value.parse("{\"column\":\"toDo\",\"priority\":\"high\"}") catch { std.json.Bad { .. } => .Null }
         let result = omega_notes.ai.run_note_tool(app, vault_id, "get_kanban_board", args)
-        let board: std.json.Value = match result { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let board: std.json.Value = match result { .Ok(v) => v, .Err(_) => .Null }
         let text: str = std.json.Value.encode(board)
         assert text.contains("Cartão IA") && text.contains("\"column\":\"toDo\"") && text.contains("\"priority\":\"high\"")
         assert text.contains("2026-01-01") && text.contains("\"wipLimit\":3") && text.contains("\"total\":1")
-        let bad_args: std.json.Value = std.json.Value.parse("{\"offset\":5}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let bad_args: std.json.Value = std.json.Value.parse("{\"offset\":5}") catch { std.json.Bad { .. } => .Null }
         let bad_res = omega_notes.ai.run_note_tool(app, vault_id, "get_kanban_board", bad_args)
         let bad_code: str = match bad_res { .Ok(_) => "", .Err(code) => code }
         assert bad_code == "AI_OFFSET_OUT_OF_RANGE"
@@ -294,10 +294,10 @@ test "ai note tools connections overview unresolved and path" {
         let (notes_dir, backups_dir) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
         let id_a: str = std.Uuid.v7()?.text()
         let id_b: str = std.Uuid.v7()?.text()
-        let doc_a: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+        let doc_a: omega_notes.notes.NoteDocument = .Text {
             version: 1,
             page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
-            elements: [omega_notes.notes.NoteElement.Text {
+            elements: [.Text {
                 id: std.Uuid.v7()?.text(),
                 x: 0.0,
                 y: 0.0,
@@ -307,10 +307,10 @@ test "ai note tools connections overview unresolved and path" {
                 alignment: .Left,
             }],
         }
-        let doc_b: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+        let doc_b: omega_notes.notes.NoteDocument = .Text {
             version: 1,
             page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
-            elements: [omega_notes.notes.NoteElement.Text {
+            elements: [.Text {
                 id: std.Uuid.v7()?.text(),
                 x: 0.0,
                 y: 0.0,
@@ -322,30 +322,30 @@ test "ai note tools connections overview unresolved and path" {
         }
         let _ = omega_notes.notes.write_note(notes_dir, backups_dir, id_a, "Origem", doc_a)?
         let _ = omega_notes.notes.write_note(notes_dir, backups_dir, id_b, "Destino", doc_b)?
-        let overview_args: std.json.Value = std.json.Value.parse("{}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let overview_args: std.json.Value = std.json.Value.parse("{}") catch { std.json.Bad { .. } => .Null }
         let overview_res = omega_notes.ai.run_note_tool(app, vault_id, "get_vault_overview", overview_args)
-        let overview: std.json.Value = match overview_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let overview: std.json.Value = match overview_res { .Ok(v) => v, .Err(_) => .Null }
         let overview_text: str = std.json.Value.encode(overview)
         assert overview_text.contains("\"noteCount\":2") && overview_text.contains("\"directedReferences\":1")
         assert overview_text.contains("\"connectionCount\":1") && overview_text.contains("\"unresolvedLinkCount\":1")
-        let conn_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${id_a}\",\"direction\":\"outgoing\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let conn_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${id_a}\",\"direction\":\"outgoing\"}") catch { std.json.Bad { .. } => .Null }
         let conn_res = omega_notes.ai.run_note_tool(app, vault_id, "list_note_connections", conn_args)
-        let conn: std.json.Value = match conn_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let conn: std.json.Value = match conn_res { .Ok(v) => v, .Err(_) => .Null }
         let conn_text: str = std.json.Value.encode(conn)
         assert conn_text.contains(id_b) && conn_text.contains("\"outgoing\":true")
-        let unresolved_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${id_a}\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let unresolved_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${id_a}\"}") catch { std.json.Bad { .. } => .Null }
         let unresolved_res = omega_notes.ai.run_note_tool(app, vault_id, "find_unresolved_links", unresolved_args)
-        let unresolved: std.json.Value = match unresolved_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let unresolved: std.json.Value = match unresolved_res { .Ok(v) => v, .Err(_) => .Null }
         let unresolved_text: str = std.json.Value.encode(unresolved)
         assert unresolved_text.contains("missing-target") && unresolved_text.contains("\"total\":1")
-        let path_args: std.json.Value = std.json.Value.parse("{\"sourceId\":\"${id_a}\",\"targetId\":\"${id_b}\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let path_args: std.json.Value = std.json.Value.parse("{\"sourceId\":\"${id_a}\",\"targetId\":\"${id_b}\"}") catch { std.json.Bad { .. } => .Null }
         let path_res = omega_notes.ai.run_note_tool(app, vault_id, "find_connection_path", path_args)
-        let path: std.json.Value = match path_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let path: std.json.Value = match path_res { .Ok(v) => v, .Err(_) => .Null }
         let path_text: str = std.json.Value.encode(path)
         assert path_text.contains("\"found\":true") && path_text.contains("\"distance\":1")
-        let rev_args: std.json.Value = std.json.Value.parse("{\"sourceId\":\"${id_b}\",\"targetId\":\"${id_a}\",\"direction\":\"outgoing\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let rev_args: std.json.Value = std.json.Value.parse("{\"sourceId\":\"${id_b}\",\"targetId\":\"${id_a}\",\"direction\":\"outgoing\"}") catch { std.json.Bad { .. } => .Null }
         let rev_res = omega_notes.ai.run_note_tool(app, vault_id, "find_connection_path", rev_args)
-        let rev: std.json.Value = match rev_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let rev: std.json.Value = match rev_res { .Ok(v) => v, .Err(_) => .Null }
         let rev_text: str = std.json.Value.encode(rev)
         assert rev_text.contains("\"found\":false")
     }
@@ -363,10 +363,10 @@ test "ai note tools index and read markdown segments" {
         let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id)?
         let (notes_dir, backups_dir) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
         let markup: str = "# Seção\nparágrafo\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n```\n# não título\n```\nfim"
-        let doc: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+        let doc: omega_notes.notes.NoteDocument = .Text {
             version: 1,
             page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
-            elements: [omega_notes.notes.NoteElement.Text {
+            elements: [.Text {
                 id: std.Uuid.v7()?.text(),
                 x: 0.0,
                 y: 0.0,
@@ -378,18 +378,18 @@ test "ai note tools index and read markdown segments" {
         }
         let note_id: str = std.Uuid.v7()?.text()
         let _ = omega_notes.notes.write_note(notes_dir, backups_dir, note_id, "Segmentos", doc)?
-        let segs_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let segs_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\"}") catch { std.json.Bad { .. } => .Null }
         let segs_res = omega_notes.ai.run_note_tool(app, vault_id, "get_note_segments", segs_args)
-        let segs: std.json.Value = match segs_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let segs: std.json.Value = match segs_res { .Ok(v) => v, .Err(_) => .Null }
         let segs_text: str = std.json.Value.encode(segs)
         assert segs_text.contains("\"total\":3") && segs_text.contains("\"kind\":\"table\"")
         assert segs_text.contains("Seção") && segs_text.contains("Tabela 1")
-        let read_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\",\"segmentId\":2}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let read_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\",\"segmentId\":2}") catch { std.json.Bad { .. } => .Null }
         let read_res = omega_notes.ai.run_note_tool(app, vault_id, "read_note_segment", read_args)
-        let read: std.json.Value = match read_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let read: std.json.Value = match read_res { .Ok(v) => v, .Err(_) => .Null }
         let read_text: str = std.json.Value.encode(read)
         assert read_text.contains("| 1 | 2 |") && read_text.contains("\"segmentId\":2")
-        let bad_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\",\"segmentId\":99}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let bad_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_id}\",\"segmentId\":99}") catch { std.json.Bad { .. } => .Null }
         let bad_res = omega_notes.ai.run_note_tool(app, vault_id, "read_note_segment", bad_args)
         let bad_code: str = match bad_res { .Ok(_) => "", .Err(code) => code }
         assert bad_code == "AI_SEGMENT_NOT_FOUND"
@@ -409,43 +409,43 @@ test "ai link note mentions prepares patches, validates revision and protection,
         let (notes_dir, backups_dir) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
         let id_a: str = std.Uuid.v7()?.text()
         let id_b: str = std.Uuid.v7()?.text()
-        let doc_a: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+        let doc_a: omega_notes.notes.NoteDocument = .Text {
             version: 1,
             page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
-            elements: [omega_notes.notes.NoteElement.Text { id: std.Uuid.v7()?.text(), x: 0.0, y: 0.0, width: 100.0, height: 100.0, text: "Ver agente confiável", alignment: .Left }],
+            elements: [.Text { id: std.Uuid.v7()?.text(), x: 0.0, y: 0.0, width: 100.0, height: 100.0, text: "Ver agente confiável", alignment: .Left }],
         }
-        let doc_b: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+        let doc_b: omega_notes.notes.NoteDocument = .Text {
             version: 1,
             page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
-            elements: [omega_notes.notes.NoteElement.Text { id: std.Uuid.v7()?.text(), x: 0.0, y: 0.0, width: 100.0, height: 100.0, text: "Destino", alignment: .Left }],
+            elements: [.Text { id: std.Uuid.v7()?.text(), x: 0.0, y: 0.0, width: 100.0, height: 100.0, text: "Destino", alignment: .Left }],
         }
         let note_a = omega_notes.notes.write_note(notes_dir, backups_dir, id_a, "Origem", doc_a)?
         let _ = omega_notes.notes.write_note(notes_dir, backups_dir, id_b, "Destino", doc_b)?
         let rev: str = omega_notes.ai.ai_note_revision(note_a)
-        let args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${id_a}\",\"revision\":\"${rev}\",\"mentions\":[{\"start\":4,\"end\":10,\"text\":\"agente\",\"targetId\":\"${id_b}\"}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${id_a}\",\"revision\":\"${rev}\",\"mentions\":[{\"start\":4,\"end\":10,\"text\":\"agente\",\"targetId\":\"${id_b}\"}]}") catch { std.json.Bad { .. } => .Null }
         let patch_res = omega_notes.ai.run_note_tool(app, vault_id, "link_note_mentions", args)
-        let patch: std.json.Value = match patch_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let patch: std.json.Value = match patch_res { .Ok(v) => v, .Err(_) => .Null }
         let patch_text: str = std.json.Value.encode(patch)
         assert patch_text.contains("[[${id_b}|agente]]") && patch_text.contains("\"label\":\"agente\"") && patch_text.contains("\"operation\":\"link\"")
-        let stale_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${id_a}\",\"revision\":\"stale\",\"mentions\":[{\"start\":4,\"end\":10,\"text\":\"agente\",\"targetId\":\"${id_b}\"}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let stale_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${id_a}\",\"revision\":\"stale\",\"mentions\":[{\"start\":4,\"end\":10,\"text\":\"agente\",\"targetId\":\"${id_b}\"}]}") catch { std.json.Bad { .. } => .Null }
         let stale_res = omega_notes.ai.run_note_tool(app, vault_id, "link_note_mentions", stale_args)
         let stale_code: str = match stale_res { .Ok(_) => "", .Err(code) => code }
         assert stale_code.starts_with("AI_NOTE_REVISION_MISMATCH")
-        let doc_link: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+        let doc_link: omega_notes.notes.NoteDocument = .Text {
             version: 1,
             page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
-            elements: [omega_notes.notes.NoteElement.Text { id: std.Uuid.v7()?.text(), x: 0.0, y: 0.0, width: 100.0, height: 100.0, text: "Ver [[${id_b}|agente]] fim", alignment: .Left }],
+            elements: [.Text { id: std.Uuid.v7()?.text(), x: 0.0, y: 0.0, width: 100.0, height: 100.0, text: "Ver [[${id_b}|agente]] fim", alignment: .Left }],
         }
         let note_c = omega_notes.notes.write_note(notes_dir, backups_dir, std.Uuid.v7()?.text(), "Com link", doc_link)?
         let rev_c: str = omega_notes.ai.ai_note_revision(note_c)
-        let protected_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_c.id}\",\"revision\":\"${rev_c}\",\"mentions\":[{\"start\":${4 + 2 + id_b.len() + 1},\"end\":${4 + 2 + id_b.len() + 1 + 6},\"text\":\"agente\",\"targetId\":\"${id_b}\"}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let protected_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_c.id}\",\"revision\":\"${rev_c}\",\"mentions\":[{\"start\":${4 + 2 + id_b.len() + 1},\"end\":${4 + 2 + id_b.len() + 1 + 6},\"text\":\"agente\",\"targetId\":\"${id_b}\"}]}") catch { std.json.Bad { .. } => .Null }
         let protected_res = omega_notes.ai.run_note_tool(app, vault_id, "link_note_mentions", protected_args)
         let protected_code: str = match protected_res { .Ok(_) => "", .Err(code) => code }
         assert protected_code.starts_with("AI_PROTECTED_TEXT")
         let link_text: str = "[[${id_b}|agente]]"
-        let unlink_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_c.id}\",\"revision\":\"${rev_c}\",\"operation\":\"unlink\",\"mentions\":[{\"start\":4,\"end\":${4 + link_text.len()},\"text\":\"[[${id_b}|agente]]\",\"targetId\":\"${id_b}\"}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let unlink_args: std.json.Value = std.json.Value.parse("{\"noteId\":\"${note_c.id}\",\"revision\":\"${rev_c}\",\"operation\":\"unlink\",\"mentions\":[{\"start\":4,\"end\":${4 + link_text.len()},\"text\":\"[[${id_b}|agente]]\",\"targetId\":\"${id_b}\"}]}") catch { std.json.Bad { .. } => .Null }
         let unlink_res = omega_notes.ai.run_note_tool(app, vault_id, "link_note_mentions", unlink_args)
-        let unlink: std.json.Value = match unlink_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let unlink: std.json.Value = match unlink_res { .Ok(v) => v, .Err(_) => .Null }
         let unlink_text: str = std.json.Value.encode(unlink)
         assert unlink_text.contains("\"operation\":\"unlink\"") && unlink_text.contains("Ver agente fim")
     }
@@ -463,39 +463,39 @@ test "ai study context prepare validate read and release lifecycle" {
         let _ = omega_notes.vaults.commands.switch_vault(mut app, vault_id)?
         let (notes_dir, backups_dir) = omega_notes.app.runtime.notes_and_backups_dirs(app)?
         let text: str = "Linha um com muitas palavras para estudar e revisar o conteúdo com calma agora.\nLinha dois com muitas palavras para estudar e revisar o conteúdo com calma agora.\nLinha três com muitas palavras para estudar e revisar o conteúdo com calma agora.\nLinha quatro com muitas palavras para estudar e revisar o conteúdo com calma agora."
-        let doc: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+        let doc: omega_notes.notes.NoteDocument = .Text {
             version: 1,
             page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
-            elements: [omega_notes.notes.NoteElement.Text { id: std.Uuid.v7()?.text(), x: 0.0, y: 0.0, width: 100.0, height: 100.0, text: text.clone(), alignment: .Left }],
+            elements: [.Text { id: std.Uuid.v7()?.text(), x: 0.0, y: 0.0, width: 100.0, height: 100.0, text: text.clone(), alignment: .Left }],
         }
         let note_id: str = std.Uuid.v7()?.text()
         let _ = omega_notes.notes.write_note(notes_dir, backups_dir, note_id, "Estudo", doc)?
         let request_id: str = std.Uuid.v7()?.text()
-        let items: std.json.Value = std.json.Value.parse("[{\"itemId\":\"item-1\",\"candidateId\":\"${note_id}\",\"noteId\":\"${note_id}\",\"sourceIds\":[\"${note_id}\"],\"supportingNoteIds\":[]}]") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let items: std.json.Value = std.json.Value.parse("[{\"itemId\":\"item-1\",\"candidateId\":\"${note_id}\",\"noteId\":\"${note_id}\",\"sourceIds\":[\"${note_id}\"],\"supportingNoteIds\":[]}]") catch { std.json.Bad { .. } => .Null }
         let prepared: std.json.Value = omega_notes.ai.prepare_study_context(app, vault_id, request_id, items)?
         assert prepared.is_null()
         let validated: std.json.Value = omega_notes.ai.validate_study_context(app, vault_id, request_id)?
         assert validated.is_null()
-        let list_args: std.json.Value = std.json.Value.parse("{\"itemId\":\"item-1\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let list_args: std.json.Value = std.json.Value.parse("{\"itemId\":\"item-1\"}") catch { std.json.Bad { .. } => .Null }
         let listed_res = omega_notes.ai.read_study_context_tool(app, vault_id, request_id, list_args)
-        let listed: std.json.Value = match listed_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let listed: std.json.Value = match listed_res { .Ok(v) => v, .Err(_) => .Null }
         let listed_text: str = std.json.Value.encode(listed)
         assert listed_text.contains("prepared-study-context") && listed_text.contains("\"sourceId\":\"N1\"")
         assert listed_text.contains("\"primarySourceId\":\"N1\"") && listed_text.contains("\"totalNotes\":1")
-        let source_args: std.json.Value = std.json.Value.parse("{\"itemId\":\"item-1\",\"sourceId\":\"N1\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let source_args: std.json.Value = std.json.Value.parse("{\"itemId\":\"item-1\",\"sourceId\":\"N1\"}") catch { std.json.Bad { .. } => .Null }
         let source_res = omega_notes.ai.read_study_context_tool(app, vault_id, request_id, source_args)
-        let source: std.json.Value = match source_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let source: std.json.Value = match source_res { .Ok(v) => v, .Err(_) => .Null }
         let source_text: str = std.json.Value.encode(source)
         assert source_text.contains("Linha um com muitas palavras") && source_text.contains("\"totalSegments\"")
-        let segment_args: std.json.Value = std.json.Value.parse("{\"itemId\":\"item-1\",\"sourceId\":\"N1\",\"segmentId\":1}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let segment_args: std.json.Value = std.json.Value.parse("{\"itemId\":\"item-1\",\"sourceId\":\"N1\",\"segmentId\":1}") catch { std.json.Bad { .. } => .Null }
         let segment_res = omega_notes.ai.read_study_context_tool(app, vault_id, request_id, segment_args)
-        let segment: std.json.Value = match segment_res { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+        let segment: std.json.Value = match segment_res { .Ok(v) => v, .Err(_) => .Null }
         let segment_text: str = std.json.Value.encode(segment)
         assert segment_text.contains("\"segmentId\":1") && segment_text.contains("Linha um")
-        let doc_changed: omega_notes.notes.NoteDocument = omega_notes.notes.NoteDocument.Text {
+        let doc_changed: omega_notes.notes.NoteDocument = .Text {
             version: 1,
             page: omega_notes.notes.PageSize { width: 794.0, height: 1123.0 },
-            elements: [omega_notes.notes.NoteElement.Text { id: std.Uuid.v7()?.text(), x: 0.0, y: 0.0, width: 100.0, height: 100.0, text: "${text} mudou", alignment: .Left }],
+            elements: [.Text { id: std.Uuid.v7()?.text(), x: 0.0, y: 0.0, width: 100.0, height: 100.0, text: "${text} mudou", alignment: .Left }],
         }
         let _ = omega_notes.notes.write_note(notes_dir, backups_dir, note_id, "Estudo", doc_changed)?
         let changed_code: str = try { let _ = omega_notes.ai.validate_study_context(app, vault_id, request_id)?; "" } catch { omega_notes.app.runtime.RuntimeError { message } => message }
@@ -517,9 +517,9 @@ test "studies streaming events and progress save validate and round trip" {
         let vault_id: str = lib.vaults[0].id.clone()
         let study_id: str = std.Uuid.v7()?.text()
         let source_id: str = std.Uuid.v7()?.text()
-        let deck: std.json.Value = std.json.Value.parse("{\"id\":\"${study_id}\",\"kind\":\"flashcards\",\"title\":\"Deck\",\"createdAt\":1700000000000,\"sourceNoteId\":\"${source_id}\",\"items\":[{\"question\":\"Pergunta?\",\"answer\":\"Resposta\",\"options\":[],\"correctIndex\":null,\"explanation\":\"\",\"sources\":[\"${source_id}\"]}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let deck: std.json.Value = std.json.Value.parse("{\"id\":\"${study_id}\",\"kind\":\"flashcards\",\"title\":\"Deck\",\"createdAt\":1700000000000,\"sourceNoteId\":\"${source_id}\",\"items\":[{\"question\":\"Pergunta?\",\"answer\":\"Resposta\",\"options\":[],\"correctIndex\":null,\"explanation\":\"\",\"sources\":[\"${source_id}\"]}]}") catch { std.json.Bad { .. } => .Null }
         omega_notes.ai.save_study(app, vault_id, deck)?
-        let progress: std.json.Value = std.json.Value.parse("{\"items\":[{\"itemIndex\":0,\"attempts\":1,\"correct\":1,\"timeouts\":0,\"lastOutcome\":\"correct\",\"lastReviewedAt\":1700000000000,\"dueAt\":1700086400000,\"intervalDays\":1,\"streak\":1}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let progress: std.json.Value = std.json.Value.parse("{\"items\":[{\"itemIndex\":0,\"attempts\":1,\"correct\":1,\"timeouts\":0,\"lastOutcome\":\"correct\",\"lastReviewedAt\":1700000000000,\"dueAt\":1700086400000,\"intervalDays\":1,\"streak\":1}]}") catch { std.json.Bad { .. } => .Null }
         omega_notes.ai.save_study_progress(app, vault_id, study_id, "flashcards", progress)?
         let read: std.json.Value = omega_notes.ai.read_study(app, vault_id, study_id, "flashcards")?
         let read_text: str = std.json.Value.encode(read)
@@ -528,7 +528,7 @@ test "studies streaming events and progress save validate and round trip" {
         assert total == 1u64
         let joined: str = std.text.join(events, ",")
         assert joined.contains("\"kind\":\"item\"") && joined.contains("\"hasReport\":false") && joined.contains("\"attempts\":1")
-        let invalid_progress: std.json.Value = std.json.Value.parse("{\"items\":[{\"itemIndex\":0,\"attempts\":0,\"correct\":0,\"timeouts\":0,\"lastOutcome\":\"correct\",\"lastReviewedAt\":1700000000000,\"dueAt\":1700086400000,\"intervalDays\":1,\"streak\":0}]}") catch { std.json.Bad { .. } => std.json.Value.Null }
+        let invalid_progress: std.json.Value = std.json.Value.parse("{\"items\":[{\"itemIndex\":0,\"attempts\":0,\"correct\":0,\"timeouts\":0,\"lastOutcome\":\"correct\",\"lastReviewedAt\":1700000000000,\"dueAt\":1700086400000,\"intervalDays\":1,\"streak\":0}]}") catch { std.json.Bad { .. } => .Null }
         let invalid_code: str = try { omega_notes.ai.save_study_progress(app, vault_id, study_id, "flashcards", invalid_progress)?; "" } catch { omega_notes.app.runtime.RuntimeError { message } => message }
         assert invalid_code == "STUDY_STORAGE_FAILED"
     }

@@ -164,7 +164,7 @@ pub fn study_source_ids_match(ids: Vec<str>, target: str) -> bool {
 pub fn study_json_u64_array(value: std.json.Value) -> Vec<u64> {
     let out: Vec<u64> = Vec.new()
     match value {
-        std.json.Value.List { items } => {
+        .List { items } => {
             let i: u64 = 0u64
             while i < items.len() {
                 let item: std.json.Value = items.get(i)
@@ -179,7 +179,7 @@ pub fn study_json_u64_array(value: std.json.Value) -> Vec<u64> {
 
 priv fn study_ctx_raw_items(items: std.json.Value) -> Vec<std.json.Value> fails { omega_notes.app.runtime.RuntimeError } {
     match items {
-        std.json.Value.List { items: list } => {
+        .List { items: list } => {
             let out: Vec<std.json.Value> = Vec.new()
             let i: u64 = 0u64
             while i < list.len() {
@@ -363,7 +363,7 @@ pub fn prepare_study_context(app: omega_notes.app.runtime.AppContext, vault_id: 
     try { omega_notes.storage.atomic_write(path, std.bytes.of_str(context_json))? } catch {
         omega_notes.storage.StorageError { .. } => fail aerr("AI_REQUEST_FAILED"),
     }
-    std.json.Value.Null
+    .Null
 }
 
 pub fn validate_study_context(app: omega_notes.app.runtime.AppContext, vault_id: str, request_id: str) -> std.json.Value needs { std.sys.Fs } fails { omega_notes.app.runtime.RuntimeError } {
@@ -373,12 +373,12 @@ pub fn validate_study_context(app: omega_notes.app.runtime.AppContext, vault_id:
     let directory: str = directory_opt ?? ""
     let ctx_opt: Option<std.json.Value> = study_load_context(app, request_id)
     if ctx_opt is .None { fail aerr("AI_STUDY_CONTEXT_UNAVAILABLE") }
-    let ctx: std.json.Value = ctx_opt ?? std.json.Value.Null
+    let ctx: std.json.Value = ctx_opt ?? .Null
     let ctx_dir: str = field_str(ctx, "directory")
     if ctx_dir != directory { fail aerr("AI_STUDY_VAULT_MISMATCH") }
     let notes_val: std.json.Value = field_value(ctx, "notes")
     match notes_val {
-        std.json.Value.List { items } => {
+        .List { items } => {
             let i: u64 = 0u64
             while i < items.len() {
                 let note: std.json.Value = items.get(i)
@@ -398,7 +398,7 @@ pub fn validate_study_context(app: omega_notes.app.runtime.AppContext, vault_id:
     }
     let dir_now: Option<str> = resolve_vault_dir_for_ai(app, vault_id)
     if dir_now != .Some(directory) { fail aerr("AI_STUDY_VALIDATION_VAULT_CHANGED") }
-    std.json.Value.Null
+    .Null
 }
 
 pub fn release_study_context(app: omega_notes.app.runtime.AppContext, request_id: str) -> () needs { std.sys.Fs } {
@@ -430,7 +430,7 @@ priv fn study_ctx_tool_context(
     let directory: str = directory_opt ?? ""
     let ctx_opt: Option<std.json.Value> = study_load_context(app, request_id)
     if ctx_opt is .None { return .Err("AI_STUDY_CONTEXT_UNAVAILABLE") }
-    let ctx: std.json.Value = ctx_opt ?? std.json.Value.Null
+    let ctx: std.json.Value = ctx_opt ?? .Null
     let ctx_dir: str = field_str(ctx, "directory")
     if ctx_dir != directory { return .Err("AI_STUDY_VAULT_MISMATCH") }
     .Ok(ctx)
@@ -439,7 +439,7 @@ priv fn study_ctx_tool_context(
 priv fn study_ctx_find_item(ctx: std.json.Value, item_id: str) -> Option<(std.json.Value, u64)> {
     let items_val: std.json.Value = field_value(ctx, "items")
     match items_val {
-        std.json.Value.List { items } => {
+        .List { items } => {
             let i: u64 = 0u64
             while i < items.len() {
                 let item: std.json.Value = items.get(i)
@@ -533,7 +533,7 @@ priv fn study_ctx_source_response(
 ) -> Result<std.json.Value, str> {
     let found_opt: Option<std.json.Value> = study_ctx_find_note_by_alias(notes_items, source_arg)
     if found_opt is .None { return .Err("AI_NOTE_NOT_FOUND") }
-    let note: std.json.Value = found_opt ?? std.json.Value.Null
+    let note: std.json.Value = found_opt ?? .Null
     let note_id: str = field_str(note, "id")
     if !study_source_ids_match(source_ids, note_id) { return .Err("AI_STUDY_SOURCE_NOT_ASSIGNED") }
     let text: str = field_str(note, "text")
@@ -653,7 +653,7 @@ pub fn read_study_context_tool(
     if item_id.is_empty() { return .Err("AI_STUDY_ITEM_NOT_FOUND") }
     let item_opt: Option<(std.json.Value, u64)> = study_ctx_find_item(ctx, item_id)
     if item_opt is .None { return .Err("AI_STUDY_ITEM_NOT_FOUND") }
-    let found_pair: (std.json.Value, u64) = item_opt ?? (std.json.Value.Null, 0u64)
+    let found_pair: (std.json.Value, u64) = item_opt ?? (.Null, 0u64)
     let item: std.json.Value = found_pair.0
     let mut_number: u64 = found_pair.1
     let source_arg: str = field_str(args, "sourceId")

@@ -2,7 +2,7 @@ namespace omega_notes.ai
 
 pub fn executable_file(path: str) -> bool needs { std.sys.Fs } {
     let st: std.sys.Stat = try { std.sys.Fs.stat(path)? } catch { std.sys.IoError { .. } => return false }
-    if !(st.kind is std.sys.FileKind.File) {
+    if !(st.kind is .File) {
         return false
     }
     if std.os.target() is .Windows {
@@ -227,7 +227,7 @@ pub fn cli_program(provider: str) -> Option<str> {
 }
 
 pub fn json_value(text: str) -> std.json.Value {
-    try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => std.json.Value.Null }
+    try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => .Null }
 }
 
 pub fn claude_authenticated(program: str) -> Result<bool, str> needs { std.sys.Process } {
@@ -593,8 +593,8 @@ pub fn launch_windows_login(powershell: str, binary: str, provider: str) -> bool
     let spawned: Option<std.sys.IoChild> = try { .Some(std.sys.spawn_io(cmd, opts)?) } catch { std.sys.IoError { .. } => .None }
     match spawned {
         .Some(child) => match child.detach() {
-            std.Result.Ok { value: _pid } => true,
-            std.Result.Err { error } => {
+            .Ok { value: _pid } => true,
+            .Err { error } => {
                 let std.sys.IoDetachError { child: lingering, error: _ } = error
                 lingering.abort()
                 false

@@ -256,7 +256,7 @@ priv fn tool_kanban_column_json(
 
 priv fn tool_kanban_columns_json(data: omega_notes.vaults.kanban.KanbanData) -> Vec<str> {
     let columns_json: Vec<str> = Vec.new()
-    for status in [omega_notes.vaults.kanban.Status.Backlog, omega_notes.vaults.kanban.Status.ToDo, omega_notes.vaults.kanban.Status.InProgress, omega_notes.vaults.kanban.Status.Review, omega_notes.vaults.kanban.Status.Finish] {
+    for status in [omega_notes.vaults.kanban.Status.Backlog, .ToDo, .InProgress, .Review, .Finish] {
         columns_json.push(tool_kanban_column_json(status, data.items, data.wip_limits))
     }
     columns_json
@@ -413,7 +413,7 @@ priv fn tool_read_notes(directory: str, args: std.json.Value) -> Result<std.json
     let notes_out: Vec<str> = Vec.new()
     let errors_out: Vec<str> = Vec.new()
     match ids_val {
-        std.json.Value.List { items } => {
+        .List { items } => {
             if items.len() == 0u64 || items.len() > 8u64 {
                 return .Err("AI_INVALID_ARGUMENTS")
             }

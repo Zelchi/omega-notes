@@ -187,7 +187,7 @@ pub fn verify_minisign_file(path: str, signature_b64: str, public_key_b64: str) 
         return false
     }
     let parsed: MinisignParsed = parsed_opt ?? MinisignParsed { public_key: [0u8; 32], signature: [0u8; 64], global_signature: [0u8; 64], trusted_body: "", prehashed: false, legacy: false }
-    let fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(path, std.sys.OpenHow.ReadNonBlockNoFollow)?) } catch { std.sys.IoError { .. } => .None }
+    let fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(path, .ReadNonBlockNoFollow)?) } catch { std.sys.IoError { .. } => .None }
     let message_ok: bool = match fd_opt {
         .None => false,
         .Some(fd) => verify_fd_and_close(move fd, parsed.prehashed, parsed.legacy, parsed.public_key, parsed.signature),

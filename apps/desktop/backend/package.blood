@@ -3,10 +3,6 @@ Package {
     version: "0.9.7"
     src: "."
     entry: "omega_notes.main.main"
-    batches: [
-        Batch { name: "tests", marks: [.Test, .Leaf], include: ["test"] }
-        Batch { name: "src", include: ["src"] }
-    ]
     ffi: Ffi {}
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

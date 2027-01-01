@@ -413,7 +413,7 @@ pub fn download(mut app: omega_notes.app.runtime.AppContext, version: str) -> ()
         fail uerr("Update package too large")
     }
     emit_update_event(started_update_payload(content_length_opt))
-    let fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(path, std.sys.OpenHow.CreateNew)?) } catch { std.sys.IoError { .. } => .None }
+    let fd_opt: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(path, .CreateNew)?) } catch { std.sys.IoError { .. } => .None }
     match fd_opt {
         .None => {
             http.Client.close_body_quiet(move body)
@@ -461,8 +461,8 @@ pub fn install(mut app: omega_notes.app.runtime.AppContext, version: str) -> Ins
         match spawned {
             .None => fail uerr("Installation canceled or failed"),
             .Some(child) => match child.detach() {
-                std.Result.Ok { value: _pid } => return InstallResult { installed: true },
-                std.Result.Err { error } => {
+                .Ok { value: _pid } => return InstallResult { installed: true },
+                .Err { error } => {
                     let std.sys.IoDetachError { child: lingering, error: _ } = error
                     lingering.abort()
                     fail uerr("Installation canceled or failed")

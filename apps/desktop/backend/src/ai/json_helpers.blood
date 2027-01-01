@@ -2,7 +2,7 @@ namespace omega_notes.ai
 
 pub fn json_list_values(value: std.json.Value) -> Option<Vec<std.json.Value>> {
     match value {
-        std.json.Value.List { items } => {
+        .List { items } => {
             let out: Vec<std.json.Value> = Vec.new()
             let i: u64 = 0u64
             while i < items.len() { out.push(items.get(i).clone()); i += 1u64 }
@@ -14,7 +14,7 @@ pub fn json_list_values(value: std.json.Value) -> Option<Vec<std.json.Value>> {
 
 pub fn json_str_list(value: std.json.Value) -> Option<Vec<str>> {
     match value {
-        std.json.Value.List { items } => {
+        .List { items } => {
             let out: Vec<str> = Vec.new()
             let i: u64 = 0u64
             while i < items.len() {

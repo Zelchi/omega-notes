@@ -1,10 +1,10 @@
 namespace omega_notes.notes
 
 priv fn markdown_test_document(text: str) -> NoteDocument {
-    NoteDocument.Text {
+    .Text {
         version: 1,
         page: PageSize { width: 794.0, height: 1123.0 },
-        elements: [NoteElement.Text {
+        elements: [.Text {
             id: "00000000-0000-4000-8000-000000000099",
             x: 32.0,
             y: 32.0,
@@ -121,11 +121,11 @@ test "markdown export embeds images as data URIs and import restores them as vau
         }
         let image_id: str = omega_notes.images.commands.import_note_image(app, png_path)?
         let image_element_id: str = try { std.Uuid.v7()?.text() } catch { std.os.Errno { .. } => fail omega_notes.app.runtime.error("uuid") }
-        let document: NoteDocument = NoteDocument.Text {
+        let document: NoteDocument = .Text {
             version: 1,
             page: PageSize { width: 794.0, height: 1123.0 },
             elements: [
-                NoteElement.Text {
+                .Text {
                     id: "00000000-0000-4000-8000-000000000099",
                     x: 32.0,
                     y: 32.0,
@@ -135,7 +135,7 @@ test "markdown export embeds images as data URIs and import restores them as vau
                     alignment: .Left,
                     paragraph_alignments: [],
                 },
-                NoteElement.Image {
+                .Image {
                     id: image_element_id,
                     x: 32.0,
                     y: 240.0,
@@ -173,7 +173,7 @@ test "markdown export embeds images as data URIs and import restores them as vau
                     }
                 }
             },
-            .Canvas { .. } => {},
+            .Canvas => {},
         }
         assert image_count == 1u64
         assert omega_notes.util.canonical_uuid(imported_image_id)

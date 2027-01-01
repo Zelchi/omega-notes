@@ -390,7 +390,7 @@ priv fn ai_parse_mention(item: std.json.Value) -> Option<AiMention> {
 priv fn ai_parse_mentions(mentions_val: std.json.Value) -> Result<Vec<AiMention>, str> {
     let mentions: Vec<AiMention> = Vec.new()
     match mentions_val {
-        std.json.Value.List { items } => {
+        .List { items } => {
             let idx: u64 = 0u64
             let count: u64 = items.len()
             while idx < count {
@@ -420,7 +420,7 @@ priv fn ai_mentions_valid_ranges(mentions: Vec<AiMention>) -> bool {
 
 priv fn ai_document_text_elements(document: omega_notes.notes.NoteDocument) -> Option<Vec<omega_notes.notes.NoteElement>> {
     match document.clone() {
-        omega_notes.notes.NoteDocument.Text { elements, .. } => .Some(elements),
+        .Text { elements, .. } => .Some(elements),
         _ => .None,
     }
 }
@@ -528,8 +528,8 @@ priv fn ai_apply_edits(text: str, edits: Vec<(u64, u64, str)>) -> str {
 
 priv fn ai_updated_document(note_document: omega_notes.notes.NoteDocument, out_elements: Vec<omega_notes.notes.NoteElement>) -> omega_notes.notes.NoteDocument {
     match note_document.clone() {
-        omega_notes.notes.NoteDocument.Text { version, page, .. } => omega_notes.notes.NoteDocument.Text { version, page, elements: out_elements.clone() },
-        omega_notes.notes.NoteDocument.Canvas { version, background, grid, .. } => omega_notes.notes.NoteDocument.Canvas { version, background, grid, elements: [] },
+        .Text { version, page, .. } => .Text { version, page, elements: out_elements.clone() },
+        .Canvas { version, background, grid, .. } => .Canvas { version, background, grid, elements: [] },
     }
 }
 
@@ -582,7 +582,7 @@ pub fn ai_prepare_link_mentions(directory: str, args: std.json.Value) -> Result<
     let links_json: Vec<str> = Vec.new()
     for element in elements {
         match element.clone() {
-            omega_notes.notes.NoteElement.Text { id, x, y, width, height, text, alignment, paragraph_alignments } => {
+            .Text { id, x, y, width, height, text, alignment, paragraph_alignments } => {
                 let boundaries: Vec<u64> = ai_boundaries(text)
                 let count: u64 = boundaries.len() - 1u64
                 let (mask, wiki) = ai_protected(text)
@@ -604,7 +604,7 @@ pub fn ai_prepare_link_mentions(directory: str, args: std.json.Value) -> Result<
                 applied += edits.len()
                 for link in element_links { links_json.push(link.clone()) }
                 let mutated: str = ai_apply_edits(text, edits)
-                out_elements.push(omega_notes.notes.NoteElement.Text { id, x, y, width, height, text: mutated, alignment, paragraph_alignments })
+                out_elements.push(.Text { id, x, y, width, height, text: mutated, alignment, paragraph_alignments })
             },
             other => out_elements.push(other.clone()),
         }
