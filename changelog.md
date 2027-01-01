@@ -1,10 +1,11 @@
 # Histórico de atualizações
 
-## Não lançado
+## v0.9.8
 
 ### Manutenção e qualidade
 
 - Blood atualizado para `0.0.30`, com dependências e lock sincronizados e workflows atualizados com hashes oficiais.
+- Código do backend migrado para a sintaxe do Blood 0.0.30.
 - Bandage permanece em `0.3.2` (versão mais recente disponível), com verificações do backend sem erros nem warnings.
 
 ## v0.9.7
