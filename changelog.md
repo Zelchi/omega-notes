@@ -1,5 +1,12 @@
 # Histórico de atualizações
 
+## v0.9.7
+
+### Conversor de notas
+
+- O botão **Import** fica desativado enquanto uma nota de texto ou Canvas está aberta, incluindo o arrastar e soltar arquivos.
+- O botão **Export** fica ativo apenas em notas de texto e desativado em notas de Canvas.
+
 ## v0.9.6
 
 ### Transferência de notas e Canvas
