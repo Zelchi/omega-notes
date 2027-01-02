@@ -190,6 +190,28 @@ const applyStrokeDash = (ctx: CanvasRenderingContext2D, element: CanvasElement):
 	}
 };
 
+const renderStraightLine = (ctx: Konva.Context, element: CanvasElement): void => {
+	const points = element.points?.length
+		? element.points
+		: ([[0, 0], [element.width, element.height]] as CanvasPoint[]);
+	if (points.length < 2) return;
+
+	const nativeCtx = ctx._context;
+	nativeCtx.save();
+	nativeCtx.beginPath();
+	nativeCtx.lineCap = "round";
+	nativeCtx.lineJoin = "round";
+	applyStrokeDash(nativeCtx, element);
+	nativeCtx.strokeStyle = element.stroke;
+	nativeCtx.lineWidth = element.strokeWidth;
+	nativeCtx.moveTo(points[0][0], points[0][1]);
+	for (let index = 1; index < points.length; index += 1) {
+		nativeCtx.lineTo(points[index][0], points[index][1]);
+	}
+	nativeCtx.stroke();
+	nativeCtx.restore();
+};
+
 const renderFreehand = (ctx: Konva.Context, element: CanvasElement): void => {
 	const rawPoints = element.points ?? [];
 	if (rawPoints.length === 0) return;
@@ -224,6 +246,10 @@ const renderFreehand = (ctx: Konva.Context, element: CanvasElement): void => {
 };
 
 export const renderCanvasElementScene = (ctx: Konva.Context, element: CanvasElement): void => {
+	if (element.type === "line") {
+		renderStraightLine(ctx, element);
+		return;
+	}
 	if (element.type === "freedraw") {
 		renderFreehand(ctx, element);
 		return;

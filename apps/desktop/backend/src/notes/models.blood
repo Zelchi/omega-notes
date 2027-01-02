@@ -145,6 +145,7 @@ pub struct CanvasElement {
     @std.Json(omit_empty: true) pub points: Option<Vec<Vec<f64>>> = .None
     @std.Json(omit_empty: true) pub pressures: Option<Vec<f64>> = .None
     @std.Json(omit_empty: true) pub text: Option<str> = .None
+    @std.Json(omit_empty: true) pub text_align: Option<str> = .None
     @std.Json(omit_empty: true) pub font_size: Option<f64> = .None
     @std.Json(omit_empty: true) pub bold: Option<bool> = .None
     @std.Json(omit_empty: true) pub italic: Option<bool> = .None
@@ -152,6 +153,7 @@ pub struct CanvasElement {
     @std.Json(omit_empty: true) pub strike: Option<bool> = .None
     @std.Json(omit_empty: true) pub text_box: Option<bool> = .None
     @std.Json(omit_empty: true) pub auto_text_box: Option<bool> = .None
+    @std.Json(omit_empty: true) pub container_id: Option<str> = .None
     @std.Json(omit_empty: true) pub image_id: Option<str> = .None
     @std.Json(omit_empty: true) pub audio_id: Option<str> = .None
     @std.Json(omit_empty: true) pub video_id: Option<str> = .None

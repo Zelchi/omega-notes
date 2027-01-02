@@ -15,6 +15,7 @@ import { documentMediaSources, documentText, documentTextElements, summarizeNote
 import { renameResolvedNoteLinks } from '../../src/entities/note/model/note-links.ts';
 import * as browserNotes from '../../src/entities/note/api/browser-notes.repository.ts';
 import { mockDesktop } from '../support/helpers.mjs';
+import { renderCanvasElementScene } from '../../src/features/manage-canvas-note/model/rough-renderer.ts';
 
 const source = async path => (await readFile(new URL(path, import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
 const uuid = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -67,7 +68,7 @@ test('canvas document defaults and decoder validate shapes, text, and media', ()
 		version: 1,
 		elements: [
 			{ id: uuid(1), type: 'rectangle', x: 0, y: 0, width: 10, height: 20 },
-			{ id: uuid(2), type: 'text', x: 5, y: 5, text: 'Hello', fontSize: 22, bold: true, italic: true, underline: true, strike: true, textBox: true, autoTextBox: true },
+			{ id: uuid(2), type: 'text', x: 5, y: 5, text: 'Hello', fontSize: 22, bold: true, italic: true, underline: true, strike: true, textBox: true, autoTextBox: true, containerId: uuid(1), textAlign: 'center' },
 			{ id: uuid(3), type: 'image', x: 0, y: 0, width: 120, height: 80, imageId: uuid(9), locked: true },
 			{ id: uuid(4), type: 'audio', x: 0, y: 0, width: 340, height: 54, audioId: uuid(8), extension: 'mp3' },
 			{ id: uuid(5), type: 'video', x: 0, y: 0, width: 360, height: 203, dataUrl: 'data:video/mp4;base64,AAAA', extension: 'mp4' },
@@ -82,6 +83,8 @@ test('canvas document defaults and decoder validate shapes, text, and media', ()
 	assert.equal(document.elements[1].strike, true);
 	assert.equal(document.elements[1].textBox, true);
 	assert.equal(document.elements[1].autoTextBox, true);
+	assert.equal(document.elements[1].containerId, uuid(1));
+	assert.equal(document.elements[1].textAlign, 'center');
 	assert.equal(CANVAS_MAX_TEXT_LENGTH, 4000);
 	assert.equal(decodeCanvasNoteDocument({
 		format: 'omega-canvas',
@@ -116,6 +119,9 @@ test('canvas document defaults and decoder validate shapes, text, and media', ()
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'text', text: 'Hello', strike: 0 })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'text', text: 'Hello', textBox: 'yes' })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'text', text: 'Hello', autoTextBox: true })] },
+		{ format: 'omega-canvas', elements: [sampleElement({ type: 'text', text: 'Hello', containerId: 'bad' })] },
+		{ format: 'omega-canvas', elements: [sampleElement({ type: 'text', text: 'Hello', containerId: uuid(99) })] },
+		{ format: 'omega-canvas', elements: [sampleElement({ type: 'text', text: 'Hello', textAlign: 'justify' })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'image', width: 100, height: 100, imageId: 'bad' })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'image', width: 0, height: 100, imageId: uuid(9) })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'audio', width: 100, height: 30, audioId: uuid(8), extension: 'exe' })] },
@@ -443,6 +449,13 @@ test('clicking away with the text tool clears the previous text selection', asyn
 	assert.match(engine, /if \(existing\?\.type === "text" && !existing\.locked\)/);
 });
 
+test('holding Shift while resizing canvas text scales font size; normal resize preserves it', async () => {
+	const engine = await source('../../src/features/manage-canvas-note/model/canvas-engine.ts');
+	assert.match(engine, /this\.transformer\.on\("transform", \(event\) => \{/);
+	assert.match(engine, /if \(event\.evt\.shiftKey\) \{[\s\S]*?const fontScale = Math\.max\(scaleX, scaleY\);[\s\S]*?textNode\.fontSize\(roundTenth\(clamp\(textNode\.fontSize\(\) \* fontScale, 8, 128\)\)\);/);
+	assert.match(engine, /fontSize: nextFontSize/);
+});
+
 test('text box resizing is clamped and never flips through negative dimensions', async () => {
 	const engine = await source('../../src/features/manage-canvas-note/model/canvas-engine.ts');
 	assert.match(engine, /private hasSelectedTextNode\(\): boolean/);
@@ -487,6 +500,27 @@ test('font size control is an upward preset dropdown with default 16', async () 
 	assert.match(menu, /data-omega-text-format=""/);
 	assert.match(style, /fontSizeTrigger/);
 	assert.match(style, /fontSizePopover/);
+});
+
+test('canvas line tool renders exactly one clean stroke instead of a rough double stroke', () => {
+	let strokeCount = 0;
+	const commands = [];
+	const nativeContext = {
+		save() {},
+		restore() {},
+		beginPath() {},
+		setLineDash() {},
+		moveTo: (x, y) => commands.push(['moveTo', x, y]),
+		lineTo: (x, y) => commands.push(['lineTo', x, y]),
+		stroke: () => { strokeCount += 1; },
+	};
+	renderCanvasElementScene({ _context: nativeContext }, sampleElement({
+		type: 'line',
+		points: [[2, 4], [90, 120]],
+		strokeStyle: 'solid',
+	}));
+	assert.equal(strokeCount, 1);
+	assert.deepEqual(commands, [['moveTo', 2, 4], ['lineTo', 90, 120]]);
 });
 
 test('arrows support editable quadratic curves persisted as three points', async () => {
@@ -565,7 +599,7 @@ test('arrow endpoints bind to shape edges and follow moved shapes', async () => 
 	assert.match(engine, /if \(node instanceof Group\) \{\s*const background = node\.findOne<Rect>\("\.text-background"\);/);
 	assert.match(engine, /this\.syncBoundArrowsLive\(id\);/);
 	assert.match(engine, /if \(endSnap\) nextDraft\.endBinding = endSnap\.binding;/);
-	assert.match(engine, /const resolvedElements = this\.resolveArrowBindings\(elements\);/);
+	assert.match(engine, /const resolvedElements = this\.resolveArrowBindings\(this\.normalizeTextContainers\(elements\)\);/);
 });
 
 test('canvas stage resizes and redraws all layers after window or container size changes', async () => {
@@ -661,6 +695,34 @@ test('opening the canvas context menu keeps the active drawing tool and ignores 
 	assert.match(engine, /deleteElements\(ids: readonly string\[\], allowLocked = false\): void/);
 	assert.match(engine, /moveSelectedLayer\(direction: 1 \| -1, ids\?: readonly string\[\], allowLocked = false\): void/);
 	assert.doesNotMatch(editor, /disabled=\{!editable\(\) \|\| contextMenuAllLocked\(\)\}/);
+});
+
+test('text and shapes can be paired from their context menus and remain linked', async () => {
+	const [editor, engine, schema, pt, en] = await Promise.all([
+		source('../../src/features/manage-canvas-note/ui/canvas-note-editor/index.tsx'),
+		source('../../src/features/manage-canvas-note/model/canvas-engine.ts'),
+		source('../../src/entities/note/model/canvas-document.ts'),
+		source('../../lang/pt-br.json').then(JSON.parse),
+		source('../../lang/en.json').then(JSON.parse),
+	]);
+	assert.match(editor, /canvasContextAddShape/);
+	assert.match(editor, /canvasContextAddText/);
+	assert.match(editor, /anchorId: resolvedId/);
+	assert.match(engine, /addShapeToText\(textId: string\): boolean/);
+	assert.match(engine, /addTextToShape\(shapeId: string\): void/);
+	assert.match(engine, /containerId: shapeId/);
+	assert.match(engine, /textAlign: "center"/);
+	assert.match(engine, /align: element\.textAlign \?\? "left"/);
+	assert.match(editor, /"text-align": request\(\)\.textAlign \?\? "left"/);
+	assert.match(engine, /private linkedElementIds\(id: string/);
+	assert.match(engine, /this\.nodeMap\.get\(linkedId\)\?\.position/);
+	assert.match(engine, /this\.expandLinkedElementIds\(\[\.\.\.this\.selectedIds\]\)/);
+	assert.match(schema, /containerId\?: string/);
+	assert.equal(pt.canvasContextAddShape, 'Adicionar forma');
+	assert.equal(pt.canvasContextAddText, 'Adicionar texto');
+	assert.equal(en.canvasContextAddShape, 'Add shape');
+	assert.equal(en.canvasContextAddText, 'Add text');
+	assert.equal(Object.keys(pt).length, Object.keys(en).length);
 });
 
 test('shape tools share one toolbar subbar following the existing note toolbar subbar pattern', async () => {

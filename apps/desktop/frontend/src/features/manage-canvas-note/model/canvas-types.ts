@@ -45,12 +45,14 @@ export type CanvasTextEditRequest = {
 	initialText: string;
 	fontSize: number;
 	color: string;
+	textAlign?: "left" | "center" | "right";
 	bold: boolean;
 	italic: boolean;
 	underline: boolean;
 	strike: boolean;
 	zoom: number;
 	textBox?: boolean;
+	containerId?: string;
 	width?: number;
 	height?: number;
 	rotation?: number;

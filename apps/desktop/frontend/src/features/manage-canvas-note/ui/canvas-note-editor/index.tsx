@@ -97,10 +97,13 @@ const TOOLS_AFTER_SHAPES: readonly { id: CanvasTool; labelKey: TranslationKey; k
 const isShapeTool = (tool: CanvasTool): tool is CanvasShapeTool =>
 	tool === "rectangle" || tool === "ellipse" || tool === "diamond";
 
+const isCanvasShapeElement = (element: CanvasElement | undefined): element is CanvasElement & { type: CanvasShapeTool } =>
+	Boolean(element && (element.type === "rectangle" || element.type === "ellipse" || element.type === "diamond"));
+
 const isLockTool = (tool: CanvasTool): tool is CanvasLockTool =>
 	tool === "lock" || tool === "unlock";
 
-type ContextMenuState = { x: number; y: number; targetIds: string[] };
+type ContextMenuState = { x: number; y: number; targetIds: string[]; anchorId: string };
 
 const STROKE_WIDTHS = [2, 4, 7] as const;
 const FONT_SIZE_MIN = 8;
@@ -263,6 +266,16 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		const ids = new Set(menu.targetIds);
 		return props.document.elements.filter((element) => ids.has(element.id));
 	});
+	const contextMenuAnchor = () => props.document.elements.find((element) => element.id === contextMenu()?.anchorId);
+	const canAddShapeToContextText = () => {
+		const anchor = contextMenuAnchor();
+		return editable() && anchor?.type === "text" && !anchor.containerId && !anchor.locked;
+	};
+	const canAddTextToContextShape = () => {
+		const anchor = contextMenuAnchor();
+		return editable() && isCanvasShapeElement(anchor) && !anchor.locked
+			&& !props.document.elements.some((element) => element.type === "text" && element.containerId === anchor.id);
+	};
 	const contextMenuAllLocked = () => {
 		const targets = contextMenuTargets();
 		return targets.length > 0 && targets.every((element) => element.locked === true);
@@ -642,8 +655,8 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 		if (!locked && !engine.getSelectedIds().includes(resolvedId)) engine.selectElement(resolvedId, false);
 		const targetIds = locked ? [resolvedId] : engine.getSelectedIds();
 		const x = Math.min(Math.max(8, clientX), Math.max(8, window.innerWidth - 204));
-		const y = Math.min(Math.max(8, clientY), Math.max(8, window.innerHeight - 164));
-		setContextMenu({ x, y, targetIds });
+		const y = Math.min(Math.max(8, clientY), Math.max(8, window.innerHeight - 204));
+		setContextMenu({ x, y, targetIds, anchorId: resolvedId });
 	};
 
 	const handleCanvasContextMenu = (event: MouseEvent) => {
@@ -660,6 +673,19 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	};
 
 	const closeContextMenu = () => setContextMenu(null);
+
+	const addShapeToContextText = () => {
+		if (!canAddShapeToContextText()) return;
+		engine?.addShapeToText(contextMenu()!.anchorId);
+		closeContextMenu();
+	};
+
+	const addTextToContextShape = () => {
+		if (!canAddTextToContextShape()) return;
+		const anchorId = contextMenu()!.anchorId;
+		closeContextMenu();
+		engine?.addTextToShape(anchorId);
+	};
 
 	const deleteContextTargets = () => {
 		if (!editable()) return;
@@ -1239,6 +1265,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 								"font-size": `${Math.max(10, request().fontSize * camera().zoom)}px`,
 								"font-weight": request().bold ? 700 : 400,
 								"font-style": request().italic ? "italic" : "normal",
+								"text-align": request().textAlign ?? "left",
 								"text-decoration": [
 									request().underline ? "underline" : "",
 									request().strike ? "line-through" : "",
@@ -1337,6 +1364,18 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 							style={{ left: `${menu().x}px`, top: `${menu().y}px` }}
 							onContextMenu={(event) => event.preventDefault()}
 						>
+							<Show when={canAddShapeToContextText()}>
+								<button type="button" role="menuitem" class={styles.contextMenuButton} onClick={addShapeToContextText}>
+									<ToolIcon tool="rectangle" />
+									<span>{props.t("canvasContextAddShape")}</span>
+								</button>
+							</Show>
+							<Show when={canAddTextToContextShape()}>
+								<button type="button" role="menuitem" class={styles.contextMenuButton} onClick={addTextToContextShape}>
+									<ToolIcon tool="text" />
+									<span>{props.t("canvasContextAddText")}</span>
+								</button>
+							</Show>
 							<button
 								type="button"
 								role="menuitem"

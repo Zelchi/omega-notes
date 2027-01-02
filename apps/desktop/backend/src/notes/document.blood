@@ -298,6 +298,14 @@ priv fn validate_canvas_text_options(element: CanvasElement) -> () fails { NoteE
     if element.auto_text_box is .Some(true) && !(element.text_box is .Some(true)) {
         fail NoteError { message: "Configuração de caixa automática de texto inválida." }
     }
+    if element.container_id is .Some(_) && element.element_type != .Text {
+        fail NoteError { message: "Texto associado a forma inválido." }
+    }
+    if element.text_align is .Some(alignment) {
+        if element.element_type != .Text || (alignment != "left" && alignment != "center" && alignment != "right") {
+            fail NoteError { message: "Alinhamento de texto de canvas inválido." }
+        }
+    }
     if element.font_size is .Some(font_size) && !in_range(font_size, 8.0, 128.0) {
         fail NoteError { message: "Tamanho de texto de canvas inválido." }
     }
@@ -383,13 +391,31 @@ priv fn validate_canvas_document(version: u8, background: str, elements: Vec<Can
         by_id.insert(element.id.clone(), element.element_type)
         validate_canvas_element(element)?
     }
+    let assigned_containers: Set<str> = Set.new<str>()
     for element in elements {
+        if element.container_id is .Some(container_id) {
+            if assigned_containers.contains(container_id) {
+                fail NoteError { message: "Uma forma não pode conter mais de um texto." }
+            }
+            assigned_containers.insert(container_id.clone())
+            validate_shape_target(container_id, by_id)?
+        }
         if element.start_binding is .Some(binding) {
             validate_arrow_target(binding.element_id, by_id)?
         }
         if element.end_binding is .Some(binding) {
             validate_arrow_target(binding.element_id, by_id)?
         }
+    }
+}
+
+priv fn validate_shape_target(target_id: str, by_id: Map<str, CanvasElementType>) -> () fails { NoteError } {
+    match by_id.lookup(target_id) {
+        .None => fail NoteError { message: "Texto aponta para forma inexistente." },
+        .Some(target_type) => match target_type {
+            .Rectangle | .Ellipse | .Diamond => {}
+            _ => fail NoteError { message: "Texto aponta para elemento que não é uma forma." },
+        },
     }
 }
 

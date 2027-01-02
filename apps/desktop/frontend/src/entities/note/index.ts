@@ -58,6 +58,7 @@ export type {
 	CanvasNoteDocument,
 	CanvasPoint,
 	CanvasStrokeStyle,
+	CanvasTextAlign,
 } from "./model/canvas-document";
 export {
 	createNoteTitleIndex,

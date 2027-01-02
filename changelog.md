@@ -1,5 +1,13 @@
 # Histórico de atualizações
 
+## v0.9.10
+
+### Canvas
+
+- O menu de contexto permite adicionar uma forma ao redor de um texto e adicionar um rótulo centralizado a uma forma; os itens ficam vinculados para mover, redimensionar, bloquear, apagar e duplicar em conjunto.
+- Redimensionar texto segurando Shift também ajusta o tamanho da fonte; sem Shift, a fonte permanece igual.
+- A ferramenta de linha agora desenha um único traço reto, mantendo o estilo irregular nas outras formas e nas setas.
+
 ## v0.9.9
 
 ### Canvas

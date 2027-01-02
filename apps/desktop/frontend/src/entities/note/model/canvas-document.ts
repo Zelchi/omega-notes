@@ -19,6 +19,7 @@ export type CanvasElementType = (typeof CANVAS_ELEMENT_TYPES)[number];
 export type CanvasStrokeStyle = (typeof CANVAS_STROKE_STYLES)[number];
 export type CanvasFillStyle = (typeof CANVAS_FILL_STYLES)[number];
 export type CanvasPoint = [number, number];
+export type CanvasTextAlign = "left" | "center" | "right";
 
 export type CanvasArrowBinding = {
 	elementId: string;
@@ -44,6 +45,7 @@ export type CanvasElement = {
 	points?: CanvasPoint[];
 	pressures?: number[];
 	text?: string;
+	textAlign?: CanvasTextAlign;
 	fontSize?: number;
 	bold?: boolean;
 	italic?: boolean;
@@ -51,6 +53,7 @@ export type CanvasElement = {
 	strike?: boolean;
 	textBox?: boolean;
 	autoTextBox?: boolean;
+	containerId?: string;
 	imageId?: string;
 	audioId?: string;
 	videoId?: string;
@@ -128,8 +131,9 @@ const decodePressures = (value: unknown): number[] => {
 };
 
 const isMediaType = (type: CanvasElementType): boolean => type === "image" || type === "audio" || type === "video";
-const isBindableTargetType = (type: CanvasElementType): boolean =>
-	type === "rectangle" || type === "ellipse" || type === "diamond" || type === "text";
+const isShapeType = (type: CanvasElementType): boolean =>
+	type === "rectangle" || type === "ellipse" || type === "diamond";
+const isBindableTargetType = (type: CanvasElementType): boolean => isShapeType(type) || type === "text";
 
 const decodeArrowBinding = (value: unknown): CanvasArrowBinding => {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return fail();
@@ -209,6 +213,10 @@ const decodeElement = (value: unknown): CanvasElement => {
 		if (typeof raw.text !== "string" || raw.text.length > CANVAS_MAX_TEXT_LENGTH) return fail();
 		element.text = raw.text;
 	}
+	if (raw.textAlign !== undefined && raw.textAlign !== null) {
+		if (type !== "text" || !["left", "center", "right"].includes(raw.textAlign as string)) return fail();
+		element.textAlign = raw.textAlign as CanvasTextAlign;
+	}
 	if (raw.fontSize !== undefined && raw.fontSize !== null) {
 		if (!isNumberInRange(raw.fontSize, 8, 128)) return fail();
 		element.fontSize = raw.fontSize;
@@ -226,6 +234,10 @@ const decodeElement = (value: unknown): CanvasElement => {
 	if (raw.autoTextBox !== undefined && raw.autoTextBox !== null) {
 		if (typeof raw.autoTextBox !== "boolean" || (raw.autoTextBox && !element.textBox)) return fail();
 		if (raw.autoTextBox) element.autoTextBox = true;
+	}
+	if (raw.containerId !== undefined && raw.containerId !== null) {
+		if (typeof raw.containerId !== "string" || !UUID_PATTERN.test(raw.containerId) || type !== "text") return fail();
+		element.containerId = raw.containerId;
 	}
 	if (raw.locked !== undefined && raw.locked !== null) {
 		if (typeof raw.locked !== "boolean") return fail();
@@ -303,7 +315,13 @@ export function decodeCanvasNoteDocument(value: unknown): CanvasNoteDocument {
 		return element;
 	});
 	const byId = new Map(elements.map((element) => [element.id, element]));
+	const assignedContainers = new Set<string>();
 	for (const element of elements) {
+		if (element.containerId) {
+			const container = byId.get(element.containerId);
+			if (element.type !== "text" || !container || !isShapeType(container.type) || assignedContainers.has(container.id)) return fail();
+			assignedContainers.add(container.id);
+		}
 		for (const binding of [element.startBinding, element.endBinding]) {
 			if (!binding) continue;
 			const target = byId.get(binding.elementId);

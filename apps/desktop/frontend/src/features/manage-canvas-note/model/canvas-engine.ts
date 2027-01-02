@@ -60,6 +60,11 @@ type BindableCanvasElement = CanvasElement & { type: "rectangle" | "ellipse" | "
 const isBindableElement = (element: CanvasElement | undefined): element is BindableCanvasElement =>
 	Boolean(element && BINDABLE_ELEMENT_TYPES.has(element.type));
 
+const isShapeElement = (element: CanvasElement | undefined): element is CanvasElement & { type: "rectangle" | "ellipse" | "diamond" } =>
+	Boolean(element && (element.type === "rectangle" || element.type === "ellipse" || element.type === "diamond"));
+
+const TEXT_CONTAINER_PADDING = 16;
+
 type ElementSnap = {
 	element: CanvasElement;
 	binding: CanvasArrowBinding;
@@ -332,6 +337,7 @@ export class CanvasEngine {
 	private elementMap = new Map<string, CanvasElement>();
 	private nodeMap = new Map<string, Konva.Shape | KonvaText | Group>();
 	private selectedIds = new Set<string>();
+	private linkedDragOrigin: { id: string; positions: Map<string, CanvasPoint> } | null = null;
 
 	private draftElement: CanvasElement | null = null;
 	private draftOrigin: CanvasPoint = [0, 0];
@@ -714,7 +720,7 @@ export class CanvasEngine {
 
 	deleteElements(ids: readonly string[], allowLocked = false): void {
 		if (!this.canEdit || ids.length === 0) return;
-		const requested = new Set(ids);
+		const requested = this.expandLinkedElementIds(ids);
 		const removable = new Set([...requested].filter((id) => {
 			const element = this.elementMap.get(id);
 			return Boolean(element && (allowLocked || !element.locked));
@@ -730,14 +736,16 @@ export class CanvasEngine {
 	duplicateSelected(): void {
 		if (!this.canEdit || this.selectedIds.size === 0) return;
 		const remainingSlots = Math.max(0, CANVAS_MAX_ELEMENTS - this.state.elements.length);
-		if (remainingSlots === 0) return;
+		const originalIds = this.expandLinkedElementIds([...this.selectedIds]);
+		const originals = this.state.elements.filter((element) => originalIds.has(element.id));
+		if (remainingSlots === 0 || originals.length === 0 || originals.length > remainingSlots || originals.some((element) => element.locked)) return;
+		const idMap = new Map(originals.map((element) => [element.id, createElementId()]));
 		const duplicates: CanvasElement[] = [];
 		const newIds: string[] = [];
-		for (const element of this.state.elements) {
-			if (duplicates.length >= remainingSlots) break;
-			if (!this.selectedIds.has(element.id) || element.locked) continue;
-			const id = createElementId();
-			duplicates.push({
+		for (const element of originals) {
+			if (element.locked) continue;
+			const id = idMap.get(element.id)!;
+			const duplicate: CanvasElement = {
 				...element,
 				id,
 				x: element.x + 20,
@@ -745,7 +753,9 @@ export class CanvasEngine {
 				seed: createSeed(),
 				...(element.points ? { points: element.points.map(([px, py]) => [px, py] as CanvasPoint) } : {}),
 				...(element.pressures ? { pressures: [...element.pressures] } : {}),
-			});
+			};
+			if (element.containerId) duplicate.containerId = idMap.get(element.containerId);
+			duplicates.push(duplicate);
 			newIds.push(id);
 		}
 		if (duplicates.length === 0) return;
@@ -787,7 +797,7 @@ export class CanvasEngine {
 
 	setElementsLocked(ids: readonly string[], locked: boolean): void {
 		if (!this.canEdit || ids.length === 0) return;
-		const targets = new Set(ids);
+		const targets = this.expandLinkedElementIds(ids);
 		let changed = false;
 		const nextElements = this.state.elements.map((element) => {
 			if (!targets.has(element.id)) return element;
@@ -816,7 +826,7 @@ export class CanvasEngine {
 
 	moveSelectedLayer(direction: 1 | -1, ids?: readonly string[], allowLocked = false): void {
 		if (!this.canEdit) return;
-		const selected = ids ? new Set(ids) : this.selectedIds;
+		const selected = this.expandLinkedElementIds(ids ? [...ids] : [...this.selectedIds]);
 		if (selected.size === 0) return;
 		const next = [...this.state.elements];
 		let changed = false;
@@ -1198,10 +1208,81 @@ export class CanvasEngine {
 		this.commitElements([...this.state.elements, ...elements.slice(0, remaining)]);
 	}
 
+	addShapeToText(textId: string): boolean {
+		if (!this.canEdit || this.state.elements.length >= CANVAS_MAX_ELEMENTS) return false;
+		const text = this.elementMap.get(textId);
+		if (text?.type !== "text" || text.locked || text.containerId) return false;
+		const padding = TEXT_CONTAINER_PADDING;
+		const localOrigin = shapeLocalToWorld(text, [-padding, -padding]);
+		const shapeId = createElementId();
+		const shape: CanvasElement = {
+			id: shapeId,
+			type: "rectangle",
+			x: localOrigin[0],
+			y: localOrigin[1],
+			width: Math.max(1, text.width) + padding * 2,
+			height: Math.max(1, text.height) + padding * 2,
+			rotation: text.rotation,
+			stroke: text.stroke,
+			fill: text.fill !== "transparent" ? text.fill : this.style.fill,
+			strokeWidth: this.style.strokeWidth,
+			strokeStyle: this.style.strokeStyle,
+			fillStyle: this.style.fillStyle,
+			roughness: this.style.roughness,
+			opacity: text.opacity,
+			seed: createSeed(),
+		};
+		const linkedText: CanvasElement = { ...text, fill: "transparent", textBox: true, containerId: shapeId };
+		delete linkedText.autoTextBox;
+		const index = this.state.elements.findIndex((element) => element.id === textId);
+		const elements = [...this.state.elements];
+		elements.splice(index, 1, shape, linkedText);
+		this.selectedIds = new Set([shapeId]);
+		this.commitElements(elements);
+		this.callbacks.onSelectionChange?.([...this.selectedIds]);
+		return true;
+	}
+
+	addTextToShape(shapeId: string): void {
+		if (!this.canEdit) return;
+		const shape = this.elementMap.get(shapeId);
+		if (!isShapeElement(shape) || shape.locked) return;
+		const existingText = this.state.elements.find((element) => element.type === "text" && element.containerId === shapeId);
+		if (existingText?.type === "text") {
+			this.requestTextEdit(existingText);
+			return;
+		}
+		const padding = TEXT_CONTAINER_PADDING;
+		const [worldX, worldY] = shapeLocalToWorld(shape, [padding, padding]);
+		const [screenX, screenY] = this.worldToScreen(worldX, worldY);
+		this.callbacks.onTextEditRequest?.({
+			elementId: null,
+			containerId: shapeId,
+			worldX,
+			worldY,
+			screenX,
+			screenY,
+			initialText: "",
+			fontSize: this.style.fontSize,
+			color: this.style.stroke,
+			textAlign: "center",
+			bold: this.style.bold,
+			italic: this.style.italic,
+			underline: this.style.underline,
+			strike: this.style.strike,
+			zoom: this.camera.zoom,
+			textBox: true,
+			width: Math.max(MIN_TEXT_BOX_WIDTH, shape.width - padding * 2),
+			height: Math.max(MIN_TEXT_BOX_HEIGHT, shape.height - padding * 2),
+			rotation: shape.rotation,
+		});
+	}
+
 	removeElement(id: string): void {
 		if (!this.canEdit || !this.elementMap.has(id)) return;
-		this.selectedIds.delete(id);
-		this.commitElements(this.state.elements.filter((element) => element.id !== id));
+		const removedIds = this.expandLinkedElementIds([id]);
+		for (const removedId of removedIds) this.selectedIds.delete(removedId);
+		this.commitElements(this.state.elements.filter((element) => !removedIds.has(element.id)));
 		this.syncTransformer();
 		this.callbacks.onSelectionChange?.([...this.selectedIds]);
 	}
@@ -1234,9 +1315,11 @@ export class CanvasEngine {
 		textStyle?: {
 			bold?: boolean;
 			italic?: boolean;
+			textAlign?: "left" | "center" | "right";
 			underline?: boolean;
 			strike?: boolean;
 			textBox?: boolean;
+			containerId?: string;
 			width?: number;
 			height?: number;
 		},
@@ -1364,12 +1447,14 @@ export class CanvasEngine {
 			seed: createSeed(),
 			text,
 			fontSize,
+			...(textStyle?.textAlign ? { textAlign: textStyle.textAlign } : {}),
 			...(bold ? { bold: true } : {}),
 			...(italic ? { italic: true } : {}),
 			...(underline ? { underline: true } : {}),
 			...(strike ? { strike: true } : {}),
 			...(boxed ? { textBox: true } : {}),
 			...(autoBoxed ? { autoTextBox: true } : {}),
+			...(textStyle?.containerId ? { containerId: textStyle.containerId } : {}),
 		};
 		this.applyElements([...this.state.elements, newElement], recordHistory);
 		return newElement.id;
@@ -1572,13 +1657,46 @@ export class CanvasEngine {
 		return [worldX * this.camera.zoom + this.camera.x, worldY * this.camera.zoom + this.camera.y];
 	}
 
+	private linkedElementIds(id: string, elements: readonly CanvasElement[] = this.state.elements): string[] {
+		const element = elements.find((item) => item.id === id);
+		if (!element) return [id];
+		if (element.type === "text" && element.containerId) return [element.containerId, id];
+		const textChild = elements.find((item) => item.type === "text" && item.containerId === id);
+		return textChild ? [id, textChild.id] : [id];
+	}
+
+	private expandLinkedElementIds(ids: readonly string[], elements: readonly CanvasElement[] = this.state.elements): Set<string> {
+		const expanded = new Set<string>();
+		for (const id of ids) for (const linkedId of this.linkedElementIds(id, elements)) expanded.add(linkedId);
+		return expanded;
+	}
+
+	private normalizeTextContainers(elements: CanvasElement[]): CanvasElement[] {
+		const textByContainer = new Map(
+			elements.filter((element) => element.type === "text" && element.containerId)
+				.map((element) => [element.containerId!, element]),
+		);
+		let changed = false;
+		const next = elements.map((element) => {
+			if (!isShapeElement(element)) return element;
+			const text = textByContainer.get(element.id);
+			if (!text) return element;
+			const width = Math.max(element.width, text.width + TEXT_CONTAINER_PADDING * 2);
+			const height = Math.max(element.height, text.height + TEXT_CONTAINER_PADDING * 2);
+			if (width === element.width && height === element.height) return element;
+			changed = true;
+			return { ...element, width, height };
+		});
+		return changed ? next : elements;
+	}
+
 	private commitElements(elements: CanvasElement[]): void {
 		this.resetSelectionCycle();
 		this.applyElements(elements, true);
 	}
 
 	private applyElements(elements: CanvasElement[], recordHistory: boolean): void {
-		const resolvedElements = this.resolveArrowBindings(elements);
+		const resolvedElements = this.resolveArrowBindings(this.normalizeTextContainers(elements));
 		this.state = { ...this.state, elements: resolvedElements };
 		if (recordHistory) this.history.push(resolvedElements);
 		else this.history.syncExternal(resolvedElements);
@@ -2024,7 +2142,8 @@ export class CanvasEngine {
 			return;
 		}
 		const nodes: Konva.Node[] = [];
-		for (const id of this.selectedIds) {
+		const transformerIds = this.expandLinkedElementIds([...this.selectedIds]);
+		for (const id of transformerIds) {
 			const element = this.elementMap.get(id);
 			if (element?.locked) continue;
 			if (activeToolType && element?.type !== activeToolType && id !== this.editingTextId) continue;
@@ -2107,6 +2226,7 @@ export class CanvasEngine {
 							fill: element.stroke,
 							fontStyle: textFontStyle(element),
 							textDecoration: textDecoration(element),
+							align: element.textAlign ?? "left",
 							width: boxWidth,
 							height: undefined,
 							wrap: "word",
@@ -2345,20 +2465,41 @@ export class CanvasEngine {
 			this.pendingTextClick = null;
 			this.lastTextClick = null;
 			this.resetSelectionCycle();
+			const positions = new Map<string, CanvasPoint>();
+			for (const linkedId of this.linkedElementIds(id)) {
+				const linkedNode = this.nodeMap.get(linkedId);
+				if (linkedNode) positions.set(linkedId, [linkedNode.x(), linkedNode.y()]);
+			}
+			this.linkedDragOrigin = { id, positions };
 		});
 
 		node.on("dragmove", () => {
 			if (isBindableElement(this.elementMap.get(id))) this.syncBoundArrowsLive(id);
+			const drag = this.linkedDragOrigin;
+			const origin = drag?.id === id ? drag.positions.get(id) : undefined;
+			if (drag && origin) {
+				const dx = node.x() - origin[0];
+				const dy = node.y() - origin[1];
+				for (const [linkedId, position] of drag.positions) {
+					if (linkedId === id) continue;
+					this.nodeMap.get(linkedId)?.position({ x: position[0] + dx, y: position[1] + dy });
+				}
+			}
 			if (this.curveEditableArrow()?.id === id) this.syncArrowHandles();
 		});
 
 		node.on("dragend", () => {
 			this.pendingTextClick = null;
 			this.lastTextClick = null;
+			const linkedIds = new Set(this.linkedElementIds(id));
+			if (this.linkedDragOrigin?.id === id) {
+				for (const linkedId of this.linkedDragOrigin.positions.keys()) linkedIds.add(linkedId);
+			}
+			this.linkedDragOrigin = null;
 			if (!this.canEdit) return;
 			const nextElements = this.state.elements.map((element) => {
 				const movedNode = this.nodeMap.get(element.id);
-				if (!movedNode || (element.id !== id && !this.selectedIds.has(element.id))) return element;
+				if (!movedNode || (!linkedIds.has(element.id) && !this.selectedIds.has(element.id))) return element;
 				return {
 					...element,
 					x: Math.round(movedNode.x() * 10) / 10,
@@ -2429,8 +2570,10 @@ export class CanvasEngine {
 			screenX,
 			screenY,
 			initialText: element.text ?? "",
+			containerId: element.containerId,
 			fontSize: element.fontSize ?? CANVAS_DEFAULT_FONT_SIZE,
 			color: element.stroke,
+			textAlign: element.textAlign,
 			bold: element.bold === true,
 			italic: element.italic === true,
 			underline: element.underline === true,
@@ -2467,7 +2610,7 @@ export class CanvasEngine {
 	}
 
 	private bindStageEvents(): void {
-		this.transformer.on("transform", () => {
+		this.transformer.on("transform", (event) => {
 			if (!this.canEdit) return;
 			for (const node of this.transformer.nodes()) {
 				if (!(node instanceof Group)) continue;
@@ -2482,6 +2625,13 @@ export class CanvasEngine {
 				if (Math.abs(scaleX - 1) < 0.0001 && Math.abs(scaleY - 1) < 0.0001) continue;
 				const background = node.findOne<Rect>(".text-background");
 				if (!background) continue;
+				if (event.evt.shiftKey) {
+					const textNode = node.findOne<KonvaText>(".text-glyph");
+					if (textNode) {
+						const fontScale = Math.max(scaleX, scaleY);
+					textNode.fontSize(roundTenth(clamp(textNode.fontSize() * fontScale, 8, 128)));
+					}
+				}
 				this.layoutTextBox(node, background.width() * scaleX, background.height() * scaleY);
 				node.scaleX(1);
 				node.scaleY(1);
@@ -2514,7 +2664,10 @@ export class CanvasEngine {
 				if (element.type === "text") {
 					let nextWidth = Math.max(MIN_TEXT_BOX_WIDTH, element.width);
 					let nextHeight = Math.max(MIN_TEXT_BOX_HEIGHT, element.height);
+					let nextFontSize = element.fontSize ?? CANVAS_DEFAULT_FONT_SIZE;
 					if (node instanceof Group) {
+						const textNode = node.findOne<KonvaText>(".text-glyph");
+						if (textNode) nextFontSize = roundTenth(clamp(textNode.fontSize(), 8, 128));
 						const background = node.findOne<Rect>(".text-background");
 						if (background) {
 							const layout = this.layoutTextBox(
@@ -2535,6 +2688,7 @@ export class CanvasEngine {
 						rotation: Math.round(node.rotation() * 10) / 10,
 						width: nextWidth,
 						height: nextHeight,
+						fontSize: nextFontSize,
 						textBox: true,
 						autoTextBox: false,
 					};
@@ -3182,7 +3336,7 @@ export class CanvasEngine {
 		this.isErasing = false;
 		this.eraseLastPointer = null;
 		if (this.pendingEraseIds.size === 0) return;
-		const erased = new Set(this.pendingEraseIds);
+		const erased = this.expandLinkedElementIds([...this.pendingEraseIds]);
 		this.pendingEraseIds.clear();
 		const remaining = this.state.elements.filter((element) => !erased.has(element.id));
 		for (const id of erased) this.selectedIds.delete(id);
