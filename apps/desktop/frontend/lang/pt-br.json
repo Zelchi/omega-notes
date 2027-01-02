@@ -563,6 +563,7 @@
   "canvasZoomOut": "Diminuir zoom",
   "canvasZoomReset": "Redefinir zoom",
   "canvasTextPlaceholder": "Digite...",
+  "canvasTextLimitReached": "O texto no Canvas pode ter no máximo 4.000 caracteres. Divida o conteúdo em caixas de texto menores.",
   "canvasMediaLoadFailed": "Não foi possível carregar a mídia.",
   "canvasContextDelete": "Apagar",
   "canvasContextLock": "Bloquear",

@@ -151,6 +151,7 @@ pub struct CanvasElement {
     @std.Json(omit_empty: true) pub underline: Option<bool> = .None
     @std.Json(omit_empty: true) pub strike: Option<bool> = .None
     @std.Json(omit_empty: true) pub text_box: Option<bool> = .None
+    @std.Json(omit_empty: true) pub auto_text_box: Option<bool> = .None
     @std.Json(omit_empty: true) pub image_id: Option<str> = .None
     @std.Json(omit_empty: true) pub audio_id: Option<str> = .None
     @std.Json(omit_empty: true) pub video_id: Option<str> = .None

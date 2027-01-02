@@ -563,6 +563,7 @@
   "canvasZoomOut": "Zoom out",
   "canvasZoomReset": "Reset zoom",
   "canvasTextPlaceholder": "Type...",
+  "canvasTextLimitReached": "Canvas text is limited to 4,000 characters. Split the content across smaller text boxes.",
   "canvasMediaLoadFailed": "Could not load the media.",
   "canvasContextDelete": "Delete",
   "canvasContextLock": "Lock",

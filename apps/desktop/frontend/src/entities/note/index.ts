@@ -40,6 +40,7 @@ export {
 	CANVAS_FILL_STYLES,
 	CANVAS_MAX_ELEMENTS,
 	CANVAS_MAX_POINTS,
+	CANVAS_MAX_TEXT_LENGTH,
 	CANVAS_STROKE_STYLES,
 	canvasElementMediaSource,
 	cloneCanvasElements,

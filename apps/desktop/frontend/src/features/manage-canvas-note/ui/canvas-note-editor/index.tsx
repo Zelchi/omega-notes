@@ -10,6 +10,7 @@ import { createUuidV7 } from "@/shared/lib/ids";
 import { isDesktopRuntime } from "@/shared/lib/desktop";
 import {
 	listNoteMedia,
+	CANVAS_MAX_TEXT_LENGTH,
 	type CanvasElement,
 	type CanvasNoteDocument,
 	type NoteMediaType,
@@ -169,6 +170,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	const [textEdit, setTextEdit] = createSignal<CanvasTextEditRequest | null>(null);
 	const [textDraft, setTextDraft] = createSignal("");
 	const [pasteError, setPasteError] = createSignal(false);
+	const [textLimitError, setTextLimitError] = createSignal(false);
 	const [mediaImportError, setMediaImportError] = createSignal(false);
 	const [catalogOpen, setCatalogOpen] = createSignal(false);
 	const [contextMenu, setContextMenu] = createSignal<ContextMenuState | null>(null);
@@ -186,6 +188,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 	let lockButtonRef: HTMLButtonElement | undefined;
 	let lockPanelRef: HTMLDivElement | undefined;
 	let pasteErrorTimer: ReturnType<typeof setTimeout> | undefined;
+	let textLimitErrorTimer: ReturnType<typeof setTimeout> | undefined;
 	let mediaImportErrorTimer: ReturnType<typeof setTimeout> | undefined;
 	let lastEditTool: CanvasTool = "select";
 	let suppressNextTextOpen = false;
@@ -327,6 +330,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 
 	onCleanup(() => {
 		clearTimeout(pasteErrorTimer);
+		clearTimeout(textLimitErrorTimer);
 		clearTimeout(mediaImportErrorTimer);
 		setMarqueeActive(false);
 		const current = textEdit();
@@ -397,6 +401,12 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 			setTextEdit(withTextElementDimensions({ ...current, fontSize: next }));
 		}
 		return next;
+	};
+
+	const reportTextLimitError = () => {
+		setTextLimitError(true);
+		clearTimeout(textLimitErrorTimer);
+		textLimitErrorTimer = setTimeout(() => setTextLimitError(false), 4000);
 	};
 
 	const updateTextDraft = (value: string) => {
@@ -1220,6 +1230,7 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 							ref={textareaRef}
 							class={styles.textArea}
 							value={textDraft()}
+							maxLength={CANVAS_MAX_TEXT_LENGTH}
 							spellcheck={false}
 							style={{
 								left: `${request().worldX * camera().zoom + camera().x}px`,
@@ -1246,7 +1257,24 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 							}}
 							onPointerDown={(event) => event.stopPropagation()}
 							onMouseDown={(event) => event.stopPropagation()}
-							onInput={(event) => updateTextDraft(event.currentTarget.value)}
+							onPaste={(event) => {
+								const pastedText = event.clipboardData?.getData("text/plain") ?? "";
+								const textarea = event.currentTarget;
+								const nextLength = textarea.value.length - (textarea.selectionEnd - textarea.selectionStart) + pastedText.length;
+								if (nextLength <= CANVAS_MAX_TEXT_LENGTH) return;
+								event.preventDefault();
+								reportTextLimitError();
+							}}
+							onInput={(event) => {
+								const textarea = event.currentTarget;
+								let value = textarea.value;
+								if (value.length > CANVAS_MAX_TEXT_LENGTH) {
+									value = value.slice(0, CANVAS_MAX_TEXT_LENGTH);
+									textarea.value = value;
+									reportTextLimitError();
+								}
+								updateTextDraft(value);
+							}}
 							onBlur={(event) => {
 								const next = event.relatedTarget;
 								if (next instanceof Element && next.closest("[data-omega-text-format]")) return;
@@ -1278,6 +1306,9 @@ const CanvasNoteEditor: Component<Props> = (props) => {
 
 				<Show when={pasteError()}>
 					<p role="alert" class={styles.importError}>{props.t("pasteImageFailed")}</p>
+				</Show>
+				<Show when={textLimitError()}>
+					<p role="alert" class={styles.importError}>{props.t("canvasTextLimitReached")}</p>
 				</Show>
 				<Show when={mediaImportError()}>
 					<p role="alert" class={styles.importError}>{props.t("mediaImportFailed")}</p>

@@ -3,6 +3,7 @@ import { test } from '../support/bun-test.mjs';
 import { readFile } from 'node:fs/promises';
 import {
 	CANVAS_MAX_POINTS,
+	CANVAS_MAX_TEXT_LENGTH,
 	canvasElementMediaSource,
 	cloneCanvasNoteDocument,
 	computeCanvasPointsBounds,
@@ -66,7 +67,7 @@ test('canvas document defaults and decoder validate shapes, text, and media', ()
 		version: 1,
 		elements: [
 			{ id: uuid(1), type: 'rectangle', x: 0, y: 0, width: 10, height: 20 },
-			{ id: uuid(2), type: 'text', x: 5, y: 5, text: 'Hello', fontSize: 22, bold: true, italic: true, underline: true, strike: true, textBox: true },
+			{ id: uuid(2), type: 'text', x: 5, y: 5, text: 'Hello', fontSize: 22, bold: true, italic: true, underline: true, strike: true, textBox: true, autoTextBox: true },
 			{ id: uuid(3), type: 'image', x: 0, y: 0, width: 120, height: 80, imageId: uuid(9), locked: true },
 			{ id: uuid(4), type: 'audio', x: 0, y: 0, width: 340, height: 54, audioId: uuid(8), extension: 'mp3' },
 			{ id: uuid(5), type: 'video', x: 0, y: 0, width: 360, height: 203, dataUrl: 'data:video/mp4;base64,AAAA', extension: 'mp4' },
@@ -80,6 +81,16 @@ test('canvas document defaults and decoder validate shapes, text, and media', ()
 	assert.equal(document.elements[1].underline, true);
 	assert.equal(document.elements[1].strike, true);
 	assert.equal(document.elements[1].textBox, true);
+	assert.equal(document.elements[1].autoTextBox, true);
+	assert.equal(CANVAS_MAX_TEXT_LENGTH, 4000);
+	assert.equal(decodeCanvasNoteDocument({
+		format: 'omega-canvas',
+		elements: [sampleElement({ id: uuid(6), type: 'text', text: 'x'.repeat(CANVAS_MAX_TEXT_LENGTH) })],
+	}).elements[0].text.length, CANVAS_MAX_TEXT_LENGTH);
+	assert.throws(() => decodeCanvasNoteDocument({
+		format: 'omega-canvas',
+		elements: [sampleElement({ id: uuid(7), type: 'text', text: 'x'.repeat(CANVAS_MAX_TEXT_LENGTH + 1) })],
+	}), /INVALID_CANVAS_DOCUMENT/);
 	assert.equal(document.elements[2].imageId, uuid(9));
 	assert.equal(document.elements[2].locked, true);
 	assert.equal(document.elements[3].volume, 0.5);
@@ -104,6 +115,7 @@ test('canvas document defaults and decoder validate shapes, text, and media', ()
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'text', text: 'Hello', underline: 'yes' })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'text', text: 'Hello', strike: 0 })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'text', text: 'Hello', textBox: 'yes' })] },
+		{ format: 'omega-canvas', elements: [sampleElement({ type: 'text', text: 'Hello', autoTextBox: true })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'image', width: 100, height: 100, imageId: 'bad' })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'image', width: 0, height: 100, imageId: uuid(9) })] },
 		{ format: 'omega-canvas', elements: [sampleElement({ type: 'audio', width: 100, height: 30, audioId: uuid(8), extension: 'exe' })] },
@@ -349,7 +361,7 @@ test('canvas text editing keeps trailing line breaks and grows the box height', 
 		source('../../src/features/manage-canvas-note/ui/canvas-note-editor/index.tsx'),
 		source('../../src/features/manage-canvas-note/model/canvas-engine.ts'),
 	]);
-	assert.match(engine, /const text = rawText;/);
+	assert.match(engine, /const text = rawText\.slice\(0, CANVAS_MAX_TEXT_LENGTH\);/);
 	assert.doesNotMatch(engine, /rawText\.trimEnd\(\)/);
 	assert.match(engine, /previousContentHeight/);
 	assert.match(engine, /existing\.height \+ \(nextContentHeight - previousContentHeight\)/);
@@ -359,6 +371,37 @@ test('canvas text editing keeps trailing line breaks and grows the box height', 
 	assert.match(editor, /transform: request\(\)\.rotation \? `rotate\(\$\{request\(\)\.rotation\}deg\)` : undefined/);
 	assert.match(editor, /request\(\)\.worldX \* camera\(\)\.zoom \+ camera\(\)\.x/);
 	assert.match(editor, /"overflow-wrap": request\(\)\.textBox \? "break-word" : undefined/);
+});
+
+test('canvas text paste respects the persisted text limit before measuring or saving', async () => {
+	const [editor, engine, schema] = await Promise.all([
+		source('../../src/features/manage-canvas-note/ui/canvas-note-editor/index.tsx'),
+		source('../../src/features/manage-canvas-note/model/canvas-engine.ts'),
+		source('../../src/entities/note/model/canvas-document.ts'),
+	]);
+	assert.match(schema, /CANVAS_MAX_TEXT_LENGTH = 4000/);
+	assert.match(schema, /raw\.text\.length > CANVAS_MAX_TEXT_LENGTH/);
+	assert.match(editor, /maxLength=\{CANVAS_MAX_TEXT_LENGTH\}/);
+	assert.match(editor, /const nextLength = textarea\.value\.length - \(textarea\.selectionEnd - textarea\.selectionStart\) \+ pastedText\.length/);
+	assert.match(editor, /if \(nextLength <= CANVAS_MAX_TEXT_LENGTH\) return;\s*event\.preventDefault\(\);\s*reportTextLimitError\(\);/);
+	assert.match(editor, /value = value\.slice\(0, CANVAS_MAX_TEXT_LENGTH\)/);
+	assert.match(engine, /const text = rawText\.slice\(0, CANVAS_MAX_TEXT_LENGTH\)/);
+});
+
+test('long canvas text auto-wraps into a balanced box and manual resizing disables auto-fit', async () => {
+	const [engine, schema] = await Promise.all([
+		source('../../src/features/manage-canvas-note/model/canvas-engine.ts'),
+		source('../../src/entities/note/model/canvas-document.ts'),
+	]);
+	assert.match(engine, /AUTO_TEXT_BOX_TRIGGER_WIDTH = 360/);
+	assert.match(engine, /AUTO_TEXT_BOX_MIN_WIDTH = 280/);
+	assert.match(engine, /AUTO_TEXT_BOX_MAX_WIDTH = 720/);
+	assert.match(engine, /Math\.sqrt\(bounds\.width \* bounds\.height\)/);
+	assert.match(engine, /existing\.autoTextBox === true/);
+	assert.match(engine, /\.\.\.\(autoBoxed \? \{ autoTextBox: true \} : \{\}\)/);
+	assert.match(engine, /autoTextBox: false/);
+	assert.match(schema, /autoTextBox\?: boolean/);
+	assert.match(schema, /raw\.autoTextBox && !element\.textBox/);
 });
 
 test('text formatting while editing refreshes box dimensions and textarea size', async () => {

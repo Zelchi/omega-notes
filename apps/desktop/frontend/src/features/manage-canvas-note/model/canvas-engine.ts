@@ -1,6 +1,7 @@
 import {
 	CANVAS_MAX_ELEMENTS,
 	CANVAS_MAX_POINTS,
+	CANVAS_MAX_TEXT_LENGTH,
 	type CanvasArrowBinding,
 	type CanvasElement,
 	type CanvasNoteDocument,
@@ -37,6 +38,9 @@ const GRID_SPACING = 28;
 const TEXT_PADDING = 4;
 const MIN_TEXT_BOX_WIDTH = 24;
 const MIN_TEXT_BOX_HEIGHT = 20;
+const AUTO_TEXT_BOX_TRIGGER_WIDTH = 360;
+const AUTO_TEXT_BOX_MIN_WIDTH = 280;
+const AUTO_TEXT_BOX_MAX_WIDTH = 720;
 const TEXT_FONT_FAMILY = "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
 const SELECTION_COLOR = "#e7e7e8";
 const SELECTION_ANCHOR_SIZE = 8;
@@ -281,6 +285,12 @@ const measureTextLayout = (
 		height: measuredHeight,
 	};
 };
+
+const autoTextBoxWidth = (bounds: { width: number; height: number }): number =>
+	Math.max(
+		AUTO_TEXT_BOX_MIN_WIDTH,
+		Math.min(AUTO_TEXT_BOX_MAX_WIDTH, roundTenth(Math.sqrt(bounds.width * bounds.height))),
+	);
 
 const cursorValue = (tool: CanvasTool, panning: boolean, spacePressed: boolean): string => {
 	if (panning) return "grabbing";
@@ -634,7 +644,15 @@ export class CanvasEngine {
 				const nextFontSize = nextPatch.fontSize ?? element.fontSize ?? CANVAS_DEFAULT_FONT_SIZE;
 				const nextBold = nextPatch.bold ?? element.bold;
 				const nextItalic = nextPatch.italic ?? element.italic;
-				if (element.textBox) {
+				if (element.autoTextBox) {
+					const naturalBounds = measureTextLayout(element.text ?? "", nextFontSize, { bold: nextBold, italic: nextItalic });
+					const width = autoTextBoxWidth(naturalBounds);
+					nextElement.width = width;
+					nextElement.height = Math.max(
+						MIN_TEXT_BOX_HEIGHT,
+						measureTextLayout(element.text ?? "", nextFontSize, { bold: nextBold, italic: nextItalic }, width).height,
+					);
+				} else if (element.textBox) {
 					const width = Math.max(MIN_TEXT_BOX_WIDTH, element.width);
 					const previousContentHeight = measureTextLayout(
 						element.text ?? "",
@@ -1224,7 +1242,7 @@ export class CanvasEngine {
 		},
 	): string | null {
 		if (!this.canEdit) return elementId;
-		const text = rawText;
+		const text = rawText.slice(0, CANVAS_MAX_TEXT_LENGTH);
 		if (elementId) {
 			const existing = this.elementMap.get(elementId);
 			if (existing?.type === "text") {
@@ -1245,16 +1263,40 @@ export class CanvasEngine {
 				) {
 					return elementId;
 				}
+				let boxed = existing.textBox === true || textStyle?.textBox === true;
+				let autoBoxed = existing.autoTextBox === true;
 				let bounds: { width: number; height: number };
-				if (existing.textBox) {
-					const width = Math.max(MIN_TEXT_BOX_WIDTH, existing.width);
+				const naturalBounds = !boxed || autoBoxed
+					? measureTextLayout(text, fontSize, existing)
+					: undefined;
+				if (autoBoxed) {
+					const width = autoTextBoxWidth(naturalBounds!);
+					bounds = {
+						width,
+						height: Math.max(MIN_TEXT_BOX_HEIGHT, measureTextLayout(text, fontSize, existing, width).height),
+					};
+				} else if (!boxed) {
+					bounds = naturalBounds!;
+					if (bounds.width > AUTO_TEXT_BOX_TRIGGER_WIDTH) {
+						boxed = true;
+						autoBoxed = true;
+						const width = autoTextBoxWidth(bounds);
+						bounds = {
+							width,
+							height: Math.max(MIN_TEXT_BOX_HEIGHT, measureTextLayout(text, fontSize, existing, width).height),
+						};
+					}
+				} else {
+					const width = existing.textBox === true
+						? Math.max(MIN_TEXT_BOX_WIDTH, existing.width)
+						: Math.max(MIN_TEXT_BOX_WIDTH, textStyle?.width ?? MIN_TEXT_BOX_WIDTH);
+					const nextContentHeight = measureTextLayout(text, fontSize, existing, width).height;
 					const previousContentHeight = measureTextLayout(
 						existing.text ?? "",
 						existing.fontSize ?? fontSize,
 						existing,
 						width,
 					).height;
-					const nextContentHeight = measureTextLayout(text, fontSize, existing, width).height;
 					bounds = {
 						width,
 						height: Math.max(
@@ -1263,8 +1305,6 @@ export class CanvasEngine {
 							existing.height + (nextContentHeight - previousContentHeight),
 						),
 					};
-				} else {
-					bounds = measureTextLayout(text, fontSize, existing);
 				}
 				const nextElements = this.state.elements.map((element) =>
 					element.id === elementId
@@ -1274,6 +1314,8 @@ export class CanvasEngine {
 								fontSize,
 								stroke: color,
 								...bounds,
+								...(boxed ? { textBox: true } : {}),
+								...(autoBoxed ? { autoTextBox: true } : {}),
 							}
 						: element,
 				);
@@ -1288,8 +1330,13 @@ export class CanvasEngine {
 		const italic = textStyle?.italic ?? this.style.italic;
 		const underline = textStyle?.underline ?? this.style.underline;
 		const strike = textStyle?.strike ?? this.style.strike;
-		const boxed = textStyle?.textBox === true;
-		const width = boxed ? Math.max(MIN_TEXT_BOX_WIDTH, textStyle?.width ?? MIN_TEXT_BOX_WIDTH) : undefined;
+		const requestedBox = textStyle?.textBox === true;
+		const naturalBounds = measureTextLayout(text, fontSize, { bold, italic });
+		const autoBoxed = !requestedBox && naturalBounds.width > AUTO_TEXT_BOX_TRIGGER_WIDTH;
+		const boxed = requestedBox || autoBoxed;
+		const width = requestedBox
+			? Math.max(MIN_TEXT_BOX_WIDTH, textStyle?.width ?? MIN_TEXT_BOX_WIDTH)
+			: autoBoxed ? autoTextBoxWidth(naturalBounds) : undefined;
 		const bounds = width !== undefined
 			? {
 					width,
@@ -1299,7 +1346,7 @@ export class CanvasEngine {
 						measureTextLayout(text, fontSize, { bold, italic }, width).height,
 					),
 				}
-			: measureTextLayout(text, fontSize, { bold, italic });
+			: naturalBounds;
 		const newElement: CanvasElement = {
 			id: createElementId(),
 			type: "text",
@@ -1322,6 +1369,7 @@ export class CanvasEngine {
 			...(underline ? { underline: true } : {}),
 			...(strike ? { strike: true } : {}),
 			...(boxed ? { textBox: true } : {}),
+			...(autoBoxed ? { autoTextBox: true } : {}),
 		};
 		this.applyElements([...this.state.elements, newElement], recordHistory);
 		return newElement.id;
@@ -2488,6 +2536,7 @@ export class CanvasEngine {
 						width: nextWidth,
 						height: nextHeight,
 						textBox: true,
+						autoTextBox: false,
 					};
 				}
 

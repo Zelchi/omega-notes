@@ -295,6 +295,9 @@ priv fn validate_canvas_text_options(element: CanvasElement) -> () fails { NoteE
     if element.text is .Some(text) && char_count(text) > 4000 {
         fail NoteError { message: "Texto de canvas inválido." }
     }
+    if element.auto_text_box is .Some(true) && !(element.text_box is .Some(true)) {
+        fail NoteError { message: "Configuração de caixa automática de texto inválida." }
+    }
     if element.font_size is .Some(font_size) && !in_range(font_size, 8.0, 128.0) {
         fail NoteError { message: "Tamanho de texto de canvas inválido." }
     }

@@ -1,5 +1,12 @@
 # Histórico de atualizações
 
+## v0.9.9
+
+### Canvas
+
+- Caixas de texto passam a quebrar linhas e ajustar largura e altura de forma equilibrada quando o texto fica longo; o redimensionamento manual mantém o controle da pessoa.
+- Colagens que ultrapassariam o limite de 4.000 caracteres são recusadas com uma mensagem clara, evitando deixar a nota Canvas inválida ou travar a renderização.
+
 ## v0.9.8
 
 ### Manutenção e qualidade

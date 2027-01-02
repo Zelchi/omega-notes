@@ -50,6 +50,7 @@ export type CanvasElement = {
 	underline?: boolean;
 	strike?: boolean;
 	textBox?: boolean;
+	autoTextBox?: boolean;
 	imageId?: string;
 	audioId?: string;
 	videoId?: string;
@@ -81,6 +82,7 @@ export type CanvasPointBounds = {
 export const CANVAS_DEFAULT_BACKGROUND = "#18181a";
 export const CANVAS_MAX_ELEMENTS = 2000;
 export const CANVAS_MAX_POINTS = 5000;
+export const CANVAS_MAX_TEXT_LENGTH = 4000;
 
 const COORDINATE_LIMIT = 100000;
 const ROTATION_LIMIT = 3600;
@@ -204,7 +206,7 @@ const decodeElement = (value: unknown): CanvasElement => {
 	if (raw.points !== undefined && raw.points !== null) element.points = decodePoints(raw.points);
 	if (raw.pressures !== undefined && raw.pressures !== null) element.pressures = decodePressures(raw.pressures);
 	if (raw.text !== undefined && raw.text !== null) {
-		if (typeof raw.text !== "string" || raw.text.length > 4000) return fail();
+		if (typeof raw.text !== "string" || raw.text.length > CANVAS_MAX_TEXT_LENGTH) return fail();
 		element.text = raw.text;
 	}
 	if (raw.fontSize !== undefined && raw.fontSize !== null) {
@@ -220,6 +222,10 @@ const decodeElement = (value: unknown): CanvasElement => {
 	if (raw.textBox !== undefined && raw.textBox !== null) {
 		if (typeof raw.textBox !== "boolean") return fail();
 		if (raw.textBox) element.textBox = true;
+	}
+	if (raw.autoTextBox !== undefined && raw.autoTextBox !== null) {
+		if (typeof raw.autoTextBox !== "boolean" || (raw.autoTextBox && !element.textBox)) return fail();
+		if (raw.autoTextBox) element.autoTextBox = true;
 	}
 	if (raw.locked !== undefined && raw.locked !== null) {
 		if (typeof raw.locked !== "boolean") return fail();

@@ -108,12 +108,18 @@ test "canvas element defaults omit false flags and preserve true flags" {
     assert !encoded.contains("bold")
     assert !encoded.contains("textBox")
 
-    let flagged: str = raw.replace("\"fontSize\": 22.0", "\"fontSize\": 22.0, \"bold\": true, \"textBox\": true")
+    let flagged: str = raw.replace("\"fontSize\": 22.0", "\"fontSize\": 22.0, \"bold\": true, \"textBox\": true, \"autoTextBox\": true")
     let flagged_doc: NoteDocument = std.json.decode<NoteDocument>(flagged)?
     validate_document(flagged_doc)?
     let flagged_encoded: str = std.json.encode<NoteDocument>(flagged_doc)
     assert flagged_encoded.contains("\"bold\":true")
     assert flagged_encoded.contains("\"textBox\":true")
+    assert flagged_encoded.contains("\"autoTextBox\":true")
+
+    let invalid_auto: str = raw.replace("\"fontSize\": 22.0", "\"fontSize\": 22.0, \"autoTextBox\": true")
+    let invalid_auto_doc: NoteDocument = std.json.decode<NoteDocument>(invalid_auto)?
+    let rejected_auto: bool = try { validate_document(invalid_auto_doc)?; false } catch { NoteError { .. } => true }
+    assert rejected_auto
 }
 
 test "text document default and validation" {
